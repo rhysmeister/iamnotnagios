@@ -1,0 +1,79 @@
+# ─────────────────────────────────────────────────────────────────────────────
+#  Commands say HOW to run something; checks are reusable WHAT + WHEN.
+#
+#  Built-in commands are always available by name, no definition needed:
+#    ping tcp http tls dns ssh dummy    – run from the IANN server
+#    disk inodes load memory procs      – run on the host (over SSH if it has
+#    cpu swap diskio uptime clock         an `ssh:` block, otherwise locally);
+#    systemd                              no plugins needed on the target.
+#
+#  `profiles: [linux]` on a host uses the built-in checks linux-cpu,
+#  linux-disk, … To change their thresholds everywhere, define a check with
+#  the same name here, e.g.:
+#    linux-disk: { command: disk, args: { path: all, warn: 85, crit: 95 } }
+#
+#  Shell commands are Nagios-plugin compatible: exit 0=OK 1=WARNING
+#  2=CRITICAL 3=UNKNOWN, first line of stdout is the status text, optional
+#  "| perfdata". Macros: $HOSTNAME$ $HOSTADDRESS$ $SERVICENAME$ $ENVIRONMENT$
+#  $ARG1$.. (list args), $NAME$ (map args / host & service vars). $$ = "$".
+#
+#  run_on: auto (default) runs on the host over SSH when the host has SSH
+#  configured, otherwise on the IANN server. Use local/remote to force it.
+# ─────────────────────────────────────────────────────────────────────────────
+
+commands:
+  # Classic Nagios plugin, run on the IANN server
+  check_http_plugin:
+    line: /usr/lib/nagios/plugins/check_http -H $HOSTADDRESS$ -u $URI$
+    run_on: local
+    description: monitoring-plugins check_http
+
+  # Any shell one-liner works. This one runs wherever run_on resolves to.
+  check_file_age:
+    line: >-
+      f=$ARG1$; max=$ARG2$;
+      [ -e "$f" ] || { echo "CRITICAL - $f missing"; exit 2; };
+      age=$(( $$(date +%s) - $$(stat -c %Y "$f" 2>/dev/null || stat -f %m "$f") ));
+      if [ $$age -gt $$max ]; then echo "WARNING - $f is $${age}s old | age=$${age}s;$$max"; exit 1; fi;
+      echo "OK - $f is $${age}s old | age=$${age}s;$$max"
+    description: Warn when a file is older than ARG2 seconds
+
+checks:
+  root-disk:
+    command: disk
+    args: { path: /, warn: 80, crit: 90 }
+    description: Root filesystem usage
+
+  data-disk:
+    command: disk
+    args: { path: /var, warn: 85, crit: 95 }
+
+  cpu-load:
+    command: load
+    interval: 2m
+
+  memory:
+    command: memory
+    args: { warn: 90, crit: 97 }
+
+  nginx-running:
+    command: procs
+    args: { name: nginx, min: 1 }
+
+  https:
+    command: http
+    args:
+      url: https://$HOSTADDRESS$/
+      expect_status: 200-399
+      warn_ms: 1000
+      crit_ms: 3000
+    interval: 30s
+    max_attempts: 2
+
+  ssh-port:
+    command: tcp
+    args: { port: 22 }
+
+  ssh-login:
+    command: ssh
+    interval: 5m

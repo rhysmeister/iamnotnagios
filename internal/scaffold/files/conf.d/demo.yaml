@@ -1,0 +1,64 @@
+# ─────────────────────────────────────────────────────────────────────────────
+#  DEMO – simulated infrastructure so you can explore the UI straight away.
+#  Every check here uses the `dummy` builtin (state: random flips between
+#  states now and then). Delete this file when you add your real hosts;
+#  IANN will reload automatically.
+# ─────────────────────────────────────────────────────────────────────────────
+
+checks:
+  demo-up:
+    command: dummy
+    args: { state: OK, output: "host is up (simulated)" }
+  demo-down:
+    command: dummy
+    args: { state: CRITICAL, output: "100% packet loss (simulated)" }
+  demo-random:
+    command: dummy
+    args: { state: random, output: "simulated check", warn_output: "response slow (simulated)", crit_output: "service unavailable (simulated)" }
+    interval: 20s
+    retry_interval: 10s
+    max_attempts: 2
+  demo-disk-warn:
+    command: dummy
+    args: { state: WARNING, output: "/var 87.2% used (12.1GiB free) (simulated)" }
+
+hosts:
+  - { name: web-prod-01, address: 10.0.1.11, environment: prod, groups: [web], check: demo-up }
+  - { name: web-prod-02, address: 10.0.1.12, environment: prod, groups: [web], check: demo-up }
+  - { name: web-prod-03, address: 10.0.1.13, environment: prod, groups: [web], check: demo-up }
+  - { name: db-prod-01, address: 10.0.2.21, environment: prod, groups: [databases], check: demo-up }
+  - { name: db-prod-02, address: 10.0.2.22, environment: prod, groups: [databases], check: demo-up }
+  - { name: web-stg-01, address: 10.1.1.11, environment: staging, groups: [web], check: demo-up }
+  - { name: db-stg-01, address: 10.1.2.21, environment: staging, groups: [databases], check: demo-up }
+  - { name: web-test-01, address: 10.2.1.11, environment: test, groups: [web], check: demo-up }
+  - { name: db-test-02, address: 10.2.2.22, environment: test, groups: [databases], check: demo-down,
+      description: "Simulated outage: its services are flagged as 'host down' instead of alerting" }
+  - { name: build-dev-01, address: 10.3.0.5, environment: dev, groups: [ci], check: demo-up }
+
+host_groups:
+  - name: web
+    description: Nginx front-end servers
+  - name: databases
+    description: PostgreSQL cluster nodes
+  - name: ci
+    description: Build agents
+
+services:
+  - { name: http, host_groups: [web], check: demo-random, groups: [frontend] }
+  - { name: disk, host_groups: [web, databases, ci], check: demo-random, groups: [capacity] }
+  - { name: postgres, host_groups: [databases], check: demo-random, groups: [backend] }
+  - { name: replication-lag, hosts: ["db-*"], check: demo-random, groups: [backend] }
+  - { name: disk-var, hosts: [db-prod-02], check: demo-disk-warn, groups: [capacity] }
+  - { name: queue-depth, hosts: [build-dev-01], check: demo-random }
+  - name: checkout-api
+    environment: prod
+    check: demo-random
+    groups: [frontend]
+    notes: Synthetic transaction against the checkout API
+    notes_url: https://wiki.example.com/runbooks/checkout
+
+service_groups:
+  - name: frontend
+    description: Customer-facing web tier
+  - name: backend
+    description: Databases and replication

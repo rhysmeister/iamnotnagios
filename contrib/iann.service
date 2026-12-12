@@ -1,0 +1,21 @@
+[Unit]
+Description=IANN - I Am Not Nagios
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+User=iann
+Group=iann
+Environment=IANN_CONFIG=/etc/iann/iann.yaml
+Environment=IANN_DATA_DIR=/var/lib/iann
+# EnvironmentFile=/etc/iann/env   # e.g. IANN_SMTP_PASSWORD=...
+ExecStart=/usr/local/bin/iann serve
+Restart=on-failure
+AmbientCapabilities=CAP_NET_RAW
+NoNewPrivileges=true
+ProtectSystem=strict
+ReadWritePaths=/var/lib/iann
+PrivateTmp=true
+
+[Install]
+WantedBy=multi-user.target

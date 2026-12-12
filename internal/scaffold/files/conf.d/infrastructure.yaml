@@ -1,0 +1,82 @@
+# ─────────────────────────────────────────────────────────────────────────────
+#  Hosts, host groups, services and service groups.
+#
+#  Services can be attached to hosts (`hosts:` / `host_groups:` – globs
+#  allowed) or stand alone (no hosts – e.g. a public website). Host-bound
+#  services inherit the host's environment.
+# ─────────────────────────────────────────────────────────────────────────────
+
+hosts:
+  - name: localhost
+    address: 127.0.0.1
+    environment: dev
+    description: The machine running IANN
+    groups: [iann]
+    # No ssh: block, so host checks (disk/load/memory) run locally.
+
+  # A real remote host would look like this:
+  # - name: web01
+  #   address: 10.0.1.11
+  #   environment: prod
+  #   groups: [web]
+  #   ssh: { user: iann }        # then: iann ssh-install web01
+  #   profiles: [linux]          # CPU, load, memory, swap, disk space, inodes,
+  #                              # disk I/O, processes, uptime, clock, systemd
+  #   vars: { role: frontend }   # available as $ROLE$
+  #   notes_url: https://wiki.example.com/runbooks/web
+
+host_groups:
+  - name: iann
+    description: The monitoring server itself
+
+  # Every member of a group can get the linux profile at once:
+  # - name: linux-servers
+  #   members: ["web*", "db*"]
+  #   profiles: [linux]
+
+services:
+  # Runs on every host in the group.
+  - name: disk
+    host_groups: [iann]
+    check: root-disk
+    groups: [capacity]
+
+  - name: load
+    hosts: [localhost]
+    check: cpu-load
+    groups: [capacity]
+
+  - name: memory
+    hosts: [localhost]
+    check: memory
+    groups: [capacity]
+
+  # Host-less services: not tied to any machine.
+  - name: example.com
+    environment: prod
+    command: http
+    args: { url: https://example.com/, contains: Example Domain, warn_ms: 1500 }
+    groups: [public-websites]
+    notes: Public marketing site
+    interval: 1m
+
+  - name: example.com-cert
+    environment: prod
+    command: tls
+    args: { host: example.com, warn_days: 21, crit_days: 7 }
+    groups: [public-websites, certificates]
+    interval: 1h
+
+  - name: dns-example.com
+    environment: prod
+    command: dns
+    args: { name: example.com }
+    groups: [public-websites]
+
+service_groups:
+  - name: capacity
+    description: Disk, CPU and memory headroom
+  - name: public-websites
+    description: Customer facing endpoints
+  - name: certificates
+    description: TLS certificate expiry

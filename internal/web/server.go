@@ -1,0 +1,864 @@
+// Package web serves IANN's REST API, live event stream and embedded UI.
+package web
+
+import (
+	"context"
+	"embed"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"io/fs"
+	"log"
+	"net"
+	"net/http"
+	"net/url"
+	"os"
+	"path/filepath"
+	"sort"
+	"strings"
+	"time"
+
+	"github.com/iann/iann/internal/auth"
+	"github.com/iann/iann/internal/config"
+	"github.com/iann/iann/internal/engine"
+	"github.com/iann/iann/internal/notify"
+	"github.com/iann/iann/internal/sshx"
+	"github.com/iann/iann/internal/status"
+)
+
+//go:embed static
+var staticFS embed.FS
+
+const cookieName = "iann_session"
+
+// Server is the HTTP front end.
+type Server struct {
+	Engine   *engine.Engine
+	Users    *auth.Store
+	SSH      *sshx.Manager
+	Notifier *notify.Notifier
+	Secure   bool
+	Version  string
+
+	limiter *auth.RateLimiter
+}
+
+type ctxKey struct{}
+
+// Handler builds the HTTP handler.
+func (s *Server) Handler() http.Handler {
+	s.limiter = auth.NewRateLimiter()
+	mux := http.NewServeMux()
+	sub, _ := fs.Sub(staticFS, "static")
+	files := http.FileServer(http.FS(sub))
+	mux.Handle("GET /", http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Cache-Control", "no-cache")
+		files.ServeHTTP(w, r)
+	}))
+
+	mux.HandleFunc("POST /api/login", s.login)
+	mux.HandleFunc("POST /api/logout", s.logout)
+	mux.HandleFunc("GET /api/health", func(w http.ResponseWriter, r *http.Request) { writeJSON(w, map[string]any{"ok": true}) })
+
+	h := func(pattern string, act auth.Action, fn func(http.ResponseWriter, *http.Request, *auth.User)) {
+		mux.Handle(pattern, s.authed(act, fn))
+	}
+	h("GET /api/me", auth.ActView, s.me)
+	h("POST /api/me/password", "", s.changePassword)
+	h("PUT /api/me/profile", auth.ActView, s.updateProfile)
+	h("GET /api/me/subscriptions", auth.ActView, s.getSubs)
+	h("PUT /api/me/subscriptions", auth.ActView, s.putSubs)
+	h("GET /api/snapshot", auth.ActView, s.snapshot)
+	h("GET /api/stream", auth.ActView, s.stream)
+	h("GET /api/events", auth.ActView, s.events)
+	h("POST /api/action", auth.ActView, s.action)
+	h("POST /api/test", auth.ActRecheck, s.testCheck)
+	h("GET /api/config", auth.ActViewConfig, s.configStatus)
+	h("GET /api/config/file", auth.ActViewConfig, s.configFile)
+	h("POST /api/config/reload", auth.ActReload, s.reload)
+	h("GET /api/ssh", auth.ActTestSSH, s.sshInfo)
+	h("POST /api/ssh/approve", auth.ActManageSSH, s.sshApprove)
+	h("POST /api/ssh/reject", auth.ActManageSSH, s.sshReject)
+	h("POST /api/ssh/forget", auth.ActManageSSH, s.sshForget)
+	h("POST /api/ssh/install", auth.ActManageSSH, s.sshInstall)
+	h("POST /api/ssh/diagnose", auth.ActTestSSH, s.sshDiagnose)
+	h("GET /api/users", auth.ActManageUsers, s.listUsers)
+	h("POST /api/users", auth.ActManageUsers, s.createUser)
+	h("PUT /api/users/{name}", auth.ActManageUsers, s.updateUser)
+	h("DELETE /api/users/{name}", auth.ActManageUsers, s.deleteUser)
+	h("POST /api/users/{name}/reset", auth.ActManageUsers, s.resetPassword)
+	h("GET /api/notifications", auth.ActViewConfig, s.notifications)
+	h("POST /api/notifications/test", auth.ActTestEmail, s.testEmail)
+	h("GET /api/k8s", auth.ActView, s.k8sList)
+	h("GET /api/k8s/clusters/{name}", auth.ActView, s.k8sCluster)
+	h("GET /api/k8s/contexts", auth.ActManageK8s, s.k8sContexts)
+	h("POST /api/k8s/test", auth.ActManageK8s, s.k8sTest)
+	h("POST /api/k8s/clusters", auth.ActManageK8s, s.k8sAdd)
+	h("DELETE /api/k8s/clusters/{name}", auth.ActManageK8s, s.k8sRemove)
+	h("GET /api/k8s/rbac", auth.ActView, s.k8sRBAC)
+
+	return s.secure(mux)
+}
+
+// secure adds security headers and CSRF protection.
+func (s *Server) secure(next http.Handler) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		hd := w.Header()
+		hd.Set("X-Content-Type-Options", "nosniff")
+		hd.Set("X-Frame-Options", "DENY")
+		hd.Set("Referrer-Policy", "same-origin")
+		hd.Set("Content-Security-Policy", "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; connect-src 'self'; frame-ancestors 'none'; base-uri 'none'; form-action 'self'")
+		if s.Secure {
+			hd.Set("Strict-Transport-Security", "max-age=31536000")
+		}
+		if r.Method != http.MethodGet && r.Method != http.MethodHead {
+			// Custom header cannot be sent cross-origin without a CORS preflight, which we never grant.
+			if r.Header.Get("X-IANN") != "1" {
+				httpErr(w, http.StatusForbidden, "missing X-IANN header (CSRF protection)")
+				return
+			}
+			if o := r.Header.Get("Origin"); o != "" {
+				if u, err := url.Parse(o); err != nil || u.Host != r.Host {
+					httpErr(w, http.StatusForbidden, "cross-origin request refused")
+					return
+				}
+			}
+			r.Body = http.MaxBytesReader(w, r.Body, 1<<20)
+		}
+		next.ServeHTTP(w, r)
+	})
+}
+
+func (s *Server) authed(act auth.Action, fn func(http.ResponseWriter, *http.Request, *auth.User)) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		c, err := r.Cookie(cookieName)
+		if err != nil {
+			httpErr(w, http.StatusUnauthorized, "not logged in")
+			return
+		}
+		u, ok := s.Users.Lookup(c.Value)
+		if !ok {
+			httpErr(w, http.StatusUnauthorized, "session expired")
+			return
+		}
+		if u.MustChangePW && act != "" && r.URL.Path != "/api/me" {
+			httpErr(w, http.StatusForbidden, "password change required")
+			return
+		}
+		if act != "" && !u.Can(act) {
+			httpErr(w, http.StatusForbidden, fmt.Sprintf("your role (%s) does not allow this", u.Role))
+			return
+		}
+		fn(w, r, &u)
+	})
+}
+
+func writeJSON(w http.ResponseWriter, v any) {
+	w.Header().Set("Content-Type", "application/json")
+	w.Header().Set("Cache-Control", "no-store")
+	_ = json.NewEncoder(w).Encode(v)
+}
+
+func httpErr(w http.ResponseWriter, code int, msg string) {
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(code)
+	_ = json.NewEncoder(w).Encode(map[string]string{"error": msg})
+}
+
+func readJSON(r *http.Request, v any) error {
+	dec := json.NewDecoder(r.Body)
+	return dec.Decode(v)
+}
+
+func clientIP(r *http.Request) string {
+	host, _, err := net.SplitHostPort(r.RemoteAddr)
+	if err != nil {
+		return r.RemoteAddr
+	}
+	return host
+}
+
+// ------------------------------------------------------------------ auth
+
+func (s *Server) login(w http.ResponseWriter, r *http.Request) {
+	var req struct{ Username, Password string }
+	if err := readJSON(r, &req); err != nil {
+		httpErr(w, http.StatusBadRequest, "bad request")
+		return
+	}
+	ip := clientIP(r)
+	if !s.limiter.Allow(ip) || !s.limiter.Allow("u:"+req.Username) {
+		httpErr(w, http.StatusTooManyRequests, "too many failed attempts, try again in a few minutes")
+		return
+	}
+	u, err := s.Users.Authenticate(req.Username, req.Password)
+	if err != nil {
+		s.limiter.Fail(ip)
+		s.limiter.Fail("u:" + req.Username)
+		log.Printf("auth: failed login for %q from %s", req.Username, ip)
+		time.Sleep(300 * time.Millisecond)
+		httpErr(w, http.StatusUnauthorized, err.Error())
+		return
+	}
+	s.limiter.Reset(ip)
+	s.limiter.Reset("u:" + req.Username)
+	tok := s.Users.NewSession(u.Username, ip)
+	http.SetCookie(w, &http.Cookie{Name: cookieName, Value: tok, Path: "/", HttpOnly: true, Secure: s.Secure,
+		SameSite: http.SameSiteStrictMode, MaxAge: int(s.Users.TTL.Seconds())})
+	s.Engine.AddEvent(engine.Event{Type: "system", User: u.Username, Message: "logged in from " + ip})
+	writeJSON(w, s.meDoc(&u))
+}
+
+func (s *Server) logout(w http.ResponseWriter, r *http.Request) {
+	if c, err := r.Cookie(cookieName); err == nil {
+		s.Users.EndSession(c.Value)
+	}
+	http.SetCookie(w, &http.Cookie{Name: cookieName, Value: "", Path: "/", MaxAge: -1, HttpOnly: true, Secure: s.Secure, SameSite: http.SameSiteStrictMode})
+	writeJSON(w, map[string]bool{"ok": true})
+}
+
+func (s *Server) meDoc(u *auth.User) map[string]any {
+	var perms []auth.Action
+	for _, a := range []auth.Action{auth.ActView, auth.ActAck, auth.ActRecheck, auth.ActTestSSH, auth.ActManageSSH, auth.ActManageUsers, auth.ActReload, auth.ActViewConfig, auth.ActTestEmail, auth.ActManageK8s} {
+		if u.Can(a) {
+			perms = append(perms, a)
+		}
+	}
+	title := "IANN"
+	if m := s.Engine.Model(); m != nil {
+		title = m.Cfg.Server.Title
+	}
+	return map[string]any{"user": u.Public(), "permissions": perms, "title": title, "version": s.Version, "environments": sortedEnvNames(s.Engine.Model())}
+}
+
+func (s *Server) me(w http.ResponseWriter, r *http.Request, u *auth.User) { writeJSON(w, s.meDoc(u)) }
+
+func (s *Server) changePassword(w http.ResponseWriter, r *http.Request, u *auth.User) {
+	var req struct{ Current, New string }
+	if err := readJSON(r, &req); err != nil {
+		httpErr(w, http.StatusBadRequest, "bad request")
+		return
+	}
+	if _, err := s.Users.Authenticate(u.Username, req.Current); err != nil {
+		httpErr(w, http.StatusBadRequest, "current password is incorrect")
+		return
+	}
+	if err := s.Users.SetPassword(u.Username, req.New, false); err != nil {
+		httpErr(w, http.StatusBadRequest, err.Error())
+		return
+	}
+	// SetPassword ends all sessions; issue a fresh one for this browser.
+	tok := s.Users.NewSession(u.Username, clientIP(r))
+	http.SetCookie(w, &http.Cookie{Name: cookieName, Value: tok, Path: "/", HttpOnly: true, Secure: s.Secure, SameSite: http.SameSiteStrictMode, MaxAge: int(s.Users.TTL.Seconds())})
+	writeJSON(w, map[string]bool{"ok": true})
+}
+
+func (s *Server) updateProfile(w http.ResponseWriter, r *http.Request, u *auth.User) {
+	var req struct{ Name, Email string }
+	if err := readJSON(r, &req); err != nil {
+		httpErr(w, http.StatusBadRequest, "bad request")
+		return
+	}
+	if req.Email != "" && !strings.Contains(req.Email, "@") {
+		httpErr(w, http.StatusBadRequest, "invalid email address")
+		return
+	}
+	err := s.Users.Update(u.Username, func(x *auth.User) error { x.Name, x.Email = req.Name, req.Email; return nil })
+	if err != nil {
+		httpErr(w, http.StatusBadRequest, err.Error())
+		return
+	}
+	writeJSON(w, map[string]bool{"ok": true})
+}
+
+func (s *Server) getSubs(w http.ResponseWriter, r *http.Request, u *auth.User) {
+	subs := u.Subscriptions
+	if subs == nil {
+		subs = []*config.Subscription{}
+	}
+	writeJSON(w, subs)
+}
+
+func (s *Server) putSubs(w http.ResponseWriter, r *http.Request, u *auth.User) {
+	var subs []*config.Subscription
+	if err := readJSON(r, &subs); err != nil {
+		httpErr(w, http.StatusBadRequest, "bad request: "+err.Error())
+		return
+	}
+	for i, sub := range subs {
+		if strings.TrimSpace(sub.Name) == "" {
+			sub.Name = fmt.Sprintf("subscription %d", i+1)
+		}
+		for _, e := range sub.Environments {
+			if !u.CanSeeEnv(e) {
+				httpErr(w, http.StatusForbidden, "you cannot subscribe to environment "+e)
+				return
+			}
+		}
+		for _, st := range sub.States {
+			switch strings.ToUpper(st) {
+			case "WARNING", "CRITICAL", "UNKNOWN", "RECOVERY":
+			default:
+				httpErr(w, http.StatusBadRequest, "invalid state "+st)
+				return
+			}
+		}
+		sub.To = nil
+	}
+	if err := s.Users.Update(u.Username, func(x *auth.User) error { x.Subscriptions = subs; return nil }); err != nil {
+		httpErr(w, http.StatusBadRequest, err.Error())
+		return
+	}
+	writeJSON(w, map[string]any{"ok": true, "email_set": u.Email != ""})
+}
+
+// ------------------------------------------------------------------ data
+
+type hostDoc struct {
+	Name        string            `json:"name"`
+	Address     string            `json:"address"`
+	Description string            `json:"description,omitempty"`
+	Environment string            `json:"environment"`
+	Groups      []string          `json:"groups"`
+	Tags        []string          `json:"tags,omitempty"`
+	SSH         *config.SSHTarget `json:"ssh,omitempty"`
+	HasCheck    bool              `json:"has_check"`
+	Notes       string            `json:"notes,omitempty"`
+	NotesURL    string            `json:"notes_url,omitempty"`
+	Src         config.Source     `json:"src"`
+	Kube        string            `json:"kube,omitempty"`
+}
+
+func (s *Server) snapshot(w http.ResponseWriter, r *http.Request, u *auth.User) {
+	snap := s.Engine.Snapshot(300)
+	m := snap.Model
+	cs := s.Engine.ConfigStatus()
+	doc := map[string]any{"time": time.Now(), "config": map[string]any{"errors": cs.Errors, "warnings": cs.Warnings, "stale": cs.Stale, "loaded_at": cs.LoadedAt}}
+	if m == nil {
+		doc["envs"], doc["hosts"], doc["states"], doc["host_groups"], doc["service_groups"], doc["events"] = []any{}, []any{}, []any{}, []any{}, []any{}, []any{}
+		writeJSON(w, doc)
+		return
+	}
+	var envs []*config.Environment
+	for _, e := range m.Envs {
+		if u.CanSeeEnv(e.Name) {
+			envs = append(envs, e)
+		}
+	}
+	hostGroups := map[string][]string{}
+	for gn, g := range m.HostGroups {
+		for _, h := range g.Members {
+			hostGroups[h] = append(hostGroups[h], gn)
+		}
+	}
+	var hosts []hostDoc
+	visibleHost := map[string]bool{}
+	for _, hn := range m.HostOrder {
+		h := m.Hosts[hn]
+		if !u.CanSeeEnv(h.Environment) {
+			continue
+		}
+		visibleHost[hn] = true
+		g := hostGroups[hn]
+		sort.Strings(g)
+		hosts = append(hosts, hostDoc{Name: hn, Address: h.Address, Description: h.Description, Environment: h.Environment,
+			Groups: g, Tags: h.Tags, SSH: m.HostSSH[hn], HasCheck: m.ObjByKey[hn] != nil, Notes: h.Notes, NotesURL: h.NotesURL, Src: h.Src, Kube: h.Kube})
+	}
+	states := make([]engine.State, 0, len(snap.States))
+	for _, o := range m.Objects {
+		if st, ok := snap.States[o.Key]; ok && u.CanSeeEnv(st.Environment) {
+			states = append(states, st)
+		}
+	}
+	groupDocs := func(gs map[string]*config.Group, visible func(string) bool) []config.Group {
+		var out []config.Group
+		for _, g := range gs {
+			c := config.Group{Name: g.Name, Description: g.Description, Src: g.Src}
+			for _, mem := range g.Members {
+				if visible(mem) {
+					c.Members = append(c.Members, mem)
+				}
+			}
+			if len(c.Members) > 0 || u.Role == auth.RoleAdmin {
+				out = append(out, c)
+			}
+		}
+		sort.Slice(out, func(i, j int) bool { return out[i].Name < out[j].Name })
+		return out
+	}
+	doc["envs"] = envs
+	doc["hosts"] = hosts
+	doc["states"] = states
+	doc["host_groups"] = groupDocs(m.HostGroups, func(h string) bool { return visibleHost[h] })
+	doc["service_groups"] = groupDocs(m.ServiceGroups, func(k string) bool {
+		st, ok := snap.States[k]
+		return ok && u.CanSeeEnv(st.Environment)
+	})
+	doc["events"] = filterEvents(snap.Events, u)
+	if u.Can(auth.ActTestSSH) && s.SSH != nil {
+		doc["ssh_pending"] = len(s.SSH.Pending())
+	}
+	writeJSON(w, doc)
+}
+
+func filterEvents(evs []engine.Event, u *auth.User) []engine.Event {
+	out := make([]engine.Event, 0, len(evs))
+	for _, e := range evs {
+		if e.Env != "" && !u.CanSeeEnv(e.Env) {
+			continue
+		}
+		if e.Type == "system" && u.Role != auth.RoleAdmin {
+			continue
+		}
+		if e.Type == "config" && !u.Can(auth.ActViewConfig) {
+			continue
+		}
+		out = append(out, e)
+	}
+	return out
+}
+
+func (s *Server) stream(w http.ResponseWriter, r *http.Request, u *auth.User) {
+	fl, ok := w.(http.Flusher)
+	if !ok {
+		httpErr(w, http.StatusInternalServerError, "streaming unsupported")
+		return
+	}
+	w.Header().Set("Content-Type", "text/event-stream")
+	w.Header().Set("Cache-Control", "no-store")
+	w.Header().Set("X-Accel-Buffering", "no")
+	ch := s.Engine.Subscribe()
+	defer s.Engine.Unsubscribe(ch)
+	fmt.Fprint(w, "retry: 3000\n: connected\n\n")
+	fl.Flush()
+	ping := time.NewTicker(20 * time.Second)
+	defer ping.Stop()
+	for {
+		select {
+		case <-r.Context().Done():
+			return
+		case <-ping.C:
+			// Re-validate the session so logged-out / disabled users are cut off.
+			c, err := r.Cookie(cookieName)
+			if err != nil {
+				return
+			}
+			if _, ok := s.Users.Lookup(c.Value); !ok {
+				fmt.Fprint(w, "event: logout\ndata: {}\n\n")
+				fl.Flush()
+				return
+			}
+			fmt.Fprint(w, ": ping\n\n")
+			fl.Flush()
+		case up := <-ch:
+			if up.Reload {
+				fmt.Fprint(w, "event: reload\ndata: {}\n\n")
+			}
+			if len(up.Keys) > 0 {
+				var vis []engine.State
+				for _, st := range s.Engine.States(up.Keys) {
+					if u.CanSeeEnv(st.Environment) {
+						vis = append(vis, st)
+					}
+				}
+				if len(vis) > 0 {
+					b, _ := json.Marshal(vis)
+					fmt.Fprintf(w, "event: states\ndata: %s\n\n", b)
+				}
+			}
+			if evs := filterEvents(up.Events, u); len(evs) > 0 {
+				b, _ := json.Marshal(evs)
+				fmt.Fprintf(w, "event: events\ndata: %s\n\n", b)
+			}
+			fl.Flush()
+		}
+	}
+}
+
+func (s *Server) events(w http.ResponseWriter, r *http.Request, u *auth.User) {
+	limit := 500
+	fmt.Sscanf(r.URL.Query().Get("limit"), "%d", &limit)
+	if limit <= 0 || limit > 5000 {
+		limit = 500
+	}
+	writeJSON(w, filterEvents(s.Engine.Events(limit, r.URL.Query().Get("key")), u))
+}
+
+func (s *Server) visibleKey(u *auth.User, key string) bool {
+	m := s.Engine.Model()
+	if m == nil {
+		return false
+	}
+	o := m.ObjByKey[key]
+	return o != nil && u.CanSeeEnv(o.Environment)
+}
+
+func (s *Server) action(w http.ResponseWriter, r *http.Request, u *auth.User) {
+	var req struct {
+		Action  string   `json:"action"`
+		Keys    []string `json:"keys"`
+		Comment string   `json:"comment"`
+	}
+	if err := readJSON(r, &req); err != nil {
+		httpErr(w, http.StatusBadRequest, "bad request")
+		return
+	}
+	var keys []string
+	for _, k := range req.Keys {
+		if s.visibleKey(u, k) {
+			keys = append(keys, k)
+		}
+	}
+	if len(keys) == 0 {
+		httpErr(w, http.StatusNotFound, "no matching objects")
+		return
+	}
+	switch req.Action {
+	case "recheck":
+		if !u.Can(auth.ActRecheck) {
+			httpErr(w, http.StatusForbidden, "not allowed")
+			return
+		}
+		writeJSON(w, map[string]int{"scheduled": s.Engine.Recheck(keys...)})
+	case "ack", "unack":
+		if !u.Can(auth.ActAck) {
+			httpErr(w, http.StatusForbidden, "not allowed")
+			return
+		}
+		var errs []string
+		for _, k := range keys {
+			if err := s.Engine.Ack(k, u.Username, req.Comment, req.Action == "ack"); err != nil {
+				errs = append(errs, err.Error())
+			}
+		}
+		writeJSON(w, map[string]any{"ok": len(errs) == 0, "errors": errs})
+	default:
+		httpErr(w, http.StatusBadRequest, "unknown action")
+	}
+}
+
+func (s *Server) testCheck(w http.ResponseWriter, r *http.Request, u *auth.User) {
+	var req struct{ Key string }
+	if err := readJSON(r, &req); err != nil || !s.visibleKey(u, req.Key) {
+		httpErr(w, http.StatusNotFound, "unknown object")
+		return
+	}
+	res, _, err := s.Engine.RunOnce(r.Context(), req.Key)
+	if err != nil {
+		httpErr(w, http.StatusBadRequest, err.Error())
+		return
+	}
+	writeJSON(w, map[string]any{"result": res, "perf": status.ParsePerfdata(res.Perfdata), "duration_ms": float64(res.Duration.Microseconds()) / 1000})
+}
+
+// ------------------------------------------------------------------ config
+
+func (s *Server) configStatus(w http.ResponseWriter, r *http.Request, u *auth.User) {
+	cs := s.Engine.ConfigStatus()
+	m := s.Engine.Model()
+	doc := map[string]any{"status": cs}
+	if m != nil {
+		var cmds []map[string]any
+		for name, c := range m.Cfg.Commands {
+			cmds = append(cmds, map[string]any{"name": name, "line": c.Line, "builtin": c.Builtin, "run_on": c.RunOn, "description": c.Description, "src": c.Src})
+		}
+		sort.Slice(cmds, func(i, j int) bool { return cmds[i]["name"].(string) < cmds[j]["name"].(string) })
+		var chks []map[string]any
+		for name, c := range m.Cfg.Checks {
+			chks = append(chks, map[string]any{"name": name, "command": c.Command, "description": c.Description, "interval": c.Interval, "src": c.Src})
+		}
+		sort.Slice(chks, func(i, j int) bool { return chks[i]["name"].(string) < chks[j]["name"].(string) })
+		doc["commands"], doc["checks"], doc["builtins"] = cmds, chks, config.Builtins
+	}
+	writeJSON(w, doc)
+}
+
+func (s *Server) configFile(w http.ResponseWriter, r *http.Request, u *auth.User) {
+	want := r.URL.Query().Get("path")
+	m := s.Engine.Model()
+	allowed := map[string]bool{}
+	if m != nil {
+		for _, f := range m.Files {
+			allowed[f] = true
+		}
+	}
+	for _, p := range s.Engine.ConfigStatus().Problems {
+		if p.File != "" {
+			abs, _ := filepath.Abs(p.File)
+			allowed[abs] = true
+		}
+	}
+	abs, _ := filepath.Abs(want)
+	if !allowed[abs] {
+		httpErr(w, http.StatusForbidden, "not a configuration file")
+		return
+	}
+	b, err := os.ReadFile(abs)
+	if err != nil {
+		httpErr(w, http.StatusNotFound, err.Error())
+		return
+	}
+	writeJSON(w, map[string]string{"path": abs, "content": redact(string(b))})
+}
+
+// redact hides inline secrets when showing config in the browser.
+func redact(s string) string {
+	lines := strings.Split(s, "\n")
+	for i, l := range lines {
+		t := strings.TrimSpace(l)
+		for _, k := range []string{"password:", "token:"} {
+			if strings.HasPrefix(t, k) {
+				idx := strings.Index(l, k)
+				lines[i] = l[:idx] + k + " \"********\""
+			}
+		}
+	}
+	return strings.Join(lines, "\n")
+}
+
+func (s *Server) reload(w http.ResponseWriter, r *http.Request, u *auth.User) {
+	probs := s.Engine.Reload(u.Username)
+	writeJSON(w, map[string]any{"ok": !probs.HasErrors(), "problems": probs})
+}
+
+// ------------------------------------------------------------------ ssh
+
+func (s *Server) sshInfo(w http.ResponseWriter, r *http.Request, u *auth.User) {
+	m := s.Engine.Model()
+	var targets []*config.SSHTarget
+	policy := ""
+	if m != nil {
+		policy = m.Cfg.SSH.HostKeyPolicy
+		for _, hn := range m.HostOrder {
+			if t := m.HostSSH[hn]; t != nil && u.CanSeeEnv(m.Hosts[hn].Environment) {
+				targets = append(targets, t)
+			}
+		}
+	}
+	writeJSON(w, map[string]any{"public_key": s.SSH.PublicKey(), "fingerprint": s.SSH.Fingerprint(), "known": s.SSH.Known(),
+		"pending": s.SSH.Pending(), "targets": targets, "policy": policy})
+}
+
+func (s *Server) sshApprove(w http.ResponseWriter, r *http.Request, u *auth.User) {
+	var req struct {
+		HostPort    string `json:"host_port"`
+		Fingerprint string `json:"fingerprint"`
+	}
+	if err := readJSON(r, &req); err != nil {
+		httpErr(w, http.StatusBadRequest, "bad request")
+		return
+	}
+	if err := s.SSH.Approve(req.HostPort, req.Fingerprint, u.Username); err != nil {
+		httpErr(w, http.StatusConflict, err.Error())
+		return
+	}
+	s.Engine.AddEvent(engine.Event{Type: "ssh", User: u.Username, Message: fmt.Sprintf("approved SSH host key %s for %s", req.Fingerprint, req.HostPort)})
+	s.Engine.RecheckHostPort(req.HostPort)
+	writeJSON(w, map[string]bool{"ok": true})
+}
+
+func (s *Server) sshReject(w http.ResponseWriter, r *http.Request, u *auth.User) {
+	var req struct {
+		HostPort string `json:"host_port"`
+	}
+	_ = readJSON(r, &req)
+	s.SSH.Reject(req.HostPort)
+	s.Engine.AddEvent(engine.Event{Type: "ssh", User: u.Username, Message: "rejected SSH host key for " + req.HostPort})
+	writeJSON(w, map[string]bool{"ok": true})
+}
+
+func (s *Server) sshForget(w http.ResponseWriter, r *http.Request, u *auth.User) {
+	var req struct {
+		HostPort string `json:"host_port"`
+	}
+	_ = readJSON(r, &req)
+	s.SSH.Forget(req.HostPort)
+	s.Engine.AddEvent(engine.Event{Type: "ssh", User: u.Username, Message: "forgot SSH host key for " + req.HostPort})
+	writeJSON(w, map[string]bool{"ok": true})
+}
+
+func (s *Server) target(u *auth.User, host string) (*config.SSHTarget, error) {
+	m := s.Engine.Model()
+	if m == nil {
+		return nil, errors.New("no configuration")
+	}
+	h, ok := m.Hosts[host]
+	if !ok || !u.CanSeeEnv(h.Environment) {
+		return nil, fmt.Errorf("unknown host %q", host)
+	}
+	t := m.HostSSH[host]
+	if t == nil {
+		return nil, fmt.Errorf("host %s has no SSH configured (add an 'ssh:' block)", host)
+	}
+	return t, nil
+}
+
+func (s *Server) sshInstall(w http.ResponseWriter, r *http.Request, u *auth.User) {
+	var req struct {
+		Host     string `json:"host"`
+		User     string `json:"user"`
+		Password string `json:"password"`
+	}
+	if err := readJSON(r, &req); err != nil {
+		httpErr(w, http.StatusBadRequest, "bad request")
+		return
+	}
+	t, err := s.target(u, req.Host)
+	if err != nil {
+		httpErr(w, http.StatusBadRequest, err.Error())
+		return
+	}
+	tc := *t
+	if req.User != "" {
+		tc.User = req.User
+	}
+	ctx, cancel := context.WithTimeout(r.Context(), 30*time.Second)
+	defer cancel()
+	if err := s.SSH.Install(ctx, &tc, req.Password); err != nil {
+		resp := map[string]string{"error": err.Error()}
+		var se *sshx.Error
+		if errors.As(err, &se) {
+			resp["hint"] = se.Hint
+		}
+		w.Header().Set("Content-Type", "application/json")
+		w.WriteHeader(http.StatusBadGateway)
+		_ = json.NewEncoder(w).Encode(resp)
+		return
+	}
+	s.Engine.AddEvent(engine.Event{Type: "ssh", User: u.Username, Host: req.Host, Message: fmt.Sprintf("installed IANN SSH key for %s@%s", tc.User, req.Host)})
+	s.Engine.RecheckHostPort(t.HostPort())
+	writeJSON(w, map[string]bool{"ok": true})
+}
+
+func (s *Server) sshDiagnose(w http.ResponseWriter, r *http.Request, u *auth.User) {
+	var req struct {
+		Host string `json:"host"`
+	}
+	_ = readJSON(r, &req)
+	t, err := s.target(u, req.Host)
+	if err != nil {
+		httpErr(w, http.StatusBadRequest, err.Error())
+		return
+	}
+	ctx, cancel := context.WithTimeout(r.Context(), 30*time.Second)
+	defer cancel()
+	writeJSON(w, map[string]any{"steps": s.SSH.Diagnose(ctx, t), "target": t})
+}
+
+// ------------------------------------------------------------------ users
+
+func (s *Server) listUsers(w http.ResponseWriter, r *http.Request, u *auth.User) {
+	writeJSON(w, s.Users.List())
+}
+
+type userReq struct {
+	Username     string    `json:"username"`
+	Name         string    `json:"name"`
+	Email        string    `json:"email"`
+	Role         auth.Role `json:"role"`
+	Environments []string  `json:"environments"`
+	Password     string    `json:"password"`
+	Disabled     bool      `json:"disabled"`
+}
+
+func (s *Server) createUser(w http.ResponseWriter, r *http.Request, u *auth.User) {
+	var req userReq
+	if err := readJSON(r, &req); err != nil {
+		httpErr(w, http.StatusBadRequest, "bad request")
+		return
+	}
+	pw, generated := req.Password, false
+	if pw == "" {
+		pw, generated = auth.RandomPassword(), true
+	}
+	err := s.Users.Create(auth.User{Username: req.Username, Name: req.Name, Email: req.Email, Role: req.Role,
+		Environments: req.Environments, MustChangePW: generated}, pw)
+	if err != nil {
+		httpErr(w, http.StatusBadRequest, err.Error())
+		return
+	}
+	s.Engine.AddEvent(engine.Event{Type: "system", User: u.Username, Message: fmt.Sprintf("created user %s (%s)", req.Username, req.Role)})
+	resp := map[string]any{"ok": true}
+	if generated {
+		resp["password"] = pw
+	}
+	writeJSON(w, resp)
+}
+
+func (s *Server) updateUser(w http.ResponseWriter, r *http.Request, u *auth.User) {
+	name := r.PathValue("name")
+	var req userReq
+	if err := readJSON(r, &req); err != nil {
+		httpErr(w, http.StatusBadRequest, "bad request")
+		return
+	}
+	err := s.Users.Update(name, func(x *auth.User) error {
+		x.Name, x.Email, x.Role, x.Environments, x.Disabled = req.Name, req.Email, req.Role, req.Environments, req.Disabled
+		return nil
+	})
+	if err != nil {
+		httpErr(w, http.StatusBadRequest, err.Error())
+		return
+	}
+	s.Engine.AddEvent(engine.Event{Type: "system", User: u.Username, Message: "updated user " + name})
+	writeJSON(w, map[string]bool{"ok": true})
+}
+
+func (s *Server) deleteUser(w http.ResponseWriter, r *http.Request, u *auth.User) {
+	name := r.PathValue("name")
+	if name == u.Username {
+		httpErr(w, http.StatusBadRequest, "you cannot delete yourself")
+		return
+	}
+	if err := s.Users.Delete(name); err != nil {
+		httpErr(w, http.StatusBadRequest, err.Error())
+		return
+	}
+	s.Engine.AddEvent(engine.Event{Type: "system", User: u.Username, Message: "deleted user " + name})
+	writeJSON(w, map[string]bool{"ok": true})
+}
+
+func (s *Server) resetPassword(w http.ResponseWriter, r *http.Request, u *auth.User) {
+	name := r.PathValue("name")
+	pw := auth.RandomPassword()
+	if err := s.Users.SetPassword(name, pw, true); err != nil {
+		httpErr(w, http.StatusBadRequest, err.Error())
+		return
+	}
+	s.Engine.AddEvent(engine.Event{Type: "system", User: u.Username, Message: "reset password for " + name})
+	writeJSON(w, map[string]string{"password": pw})
+}
+
+// ------------------------------------------------------------------ notifications
+
+func (s *Server) notifications(w http.ResponseWriter, r *http.Request, u *auth.User) {
+	m := s.Engine.Model()
+	doc := map[string]any{"pending": s.Notifier.Pending()}
+	if m != nil {
+		smtp := m.Cfg.Notifications.SMTP
+		doc["smtp"] = map[string]any{"host": smtp.Host, "port": smtp.Port, "from": smtp.From, "tls": smtp.TLS, "configured": smtp.Host != ""}
+		doc["subscriptions"] = m.Cfg.Notifications.Subscriptions
+		doc["default_rollup"] = m.Cfg.Notifications.DefaultRollup
+	}
+	if u.Can(auth.ActManageUsers) {
+		doc["user_subscriptions"] = s.Users.AllSubscriptions()
+	}
+	writeJSON(w, doc)
+}
+
+func (s *Server) testEmail(w http.ResponseWriter, r *http.Request, u *auth.User) {
+	var req struct{ To string }
+	_ = readJSON(r, &req)
+	if req.To == "" {
+		req.To = u.Email
+	}
+	if req.To == "" {
+		httpErr(w, http.StatusBadRequest, "no recipient (set your email in your profile)")
+		return
+	}
+	if err := s.Notifier.SendTest(req.To); err != nil {
+		httpErr(w, http.StatusBadGateway, err.Error())
+		return
+	}
+	writeJSON(w, map[string]bool{"ok": true})
+}

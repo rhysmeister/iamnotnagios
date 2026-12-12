@@ -1,0 +1,439 @@
+// Package notify routes state changes to email subscriptions, with optional
+// rollup (digest) windows.
+package notify
+
+import (
+	"bytes"
+	"context"
+	"crypto/rand"
+	"crypto/tls"
+	"encoding/hex"
+	"fmt"
+	"html/template"
+	"log"
+	"mime"
+	"net"
+	"net/smtp"
+	"os"
+	"sort"
+	"strings"
+	"sync"
+	"time"
+
+	"github.com/iann/iann/internal/config"
+	"github.com/iann/iann/internal/engine"
+	"github.com/iann/iann/internal/status"
+)
+
+type item struct {
+	Ev engine.Event
+	St engine.State
+}
+
+type batch struct {
+	sub   *config.Subscription
+	items []item
+	first time.Time
+}
+
+// Notifier implements engine.Notifier.
+type Notifier struct {
+	UserSubs func() []*config.Subscription
+	OnEvent  func(engine.Event)
+
+	mu      sync.Mutex
+	model   *config.Model
+	batches map[string]*batch
+}
+
+// New creates a Notifier.
+func New() *Notifier {
+	return &Notifier{batches: map[string]*batch{}}
+}
+
+// Reload updates the configuration used for matching and delivery.
+func (n *Notifier) Reload(m *config.Model) {
+	n.mu.Lock()
+	n.model = m
+	n.mu.Unlock()
+}
+
+func (n *Notifier) subs() []*config.Subscription {
+	n.mu.Lock()
+	m := n.model
+	n.mu.Unlock()
+	var out []*config.Subscription
+	if m != nil {
+		out = append(out, m.Cfg.Notifications.Subscriptions...)
+	}
+	if n.UserSubs != nil {
+		out = append(out, n.UserSubs()...)
+	}
+	return out
+}
+
+func globAny(patterns []string, vals ...string) bool { return config.GlobAny(patterns, vals...) }
+
+// Matches reports whether a subscription wants this event.
+func Matches(s *config.Subscription, ev engine.Event, st engine.State, m *config.Model) bool {
+	if len(s.Environments) > 0 && !globAny(s.Environments, st.Environment) {
+		return false
+	}
+	if len(s.Hosts) > 0 && (st.Host == "" || !globAny(s.Hosts, st.Host)) {
+		return false
+	}
+	if len(s.HostGroups) > 0 {
+		var groups []string
+		if m != nil && st.Host != "" {
+			for name, g := range m.HostGroups {
+				for _, h := range g.Members {
+					if h == st.Host {
+						groups = append(groups, name)
+					}
+				}
+			}
+		}
+		if !globAny(s.HostGroups, groups...) {
+			return false
+		}
+	}
+	if len(s.Services) > 0 && (st.Kind != "service" || !globAny(s.Services, st.Name, st.Key)) {
+		return false
+	}
+	if len(s.ServiceGroups) > 0 && (st.Kind != "service" || !globAny(s.ServiceGroups, st.Groups...)) {
+		return false
+	}
+	if len(s.Namespaces) > 0 && (st.Namespace == "" || !globAny(s.Namespaces, st.Namespace)) {
+		return false
+	}
+	if len(s.States) > 0 {
+		want := ev.To.String()
+		if ev.To == status.OK {
+			want = "RECOVERY"
+		}
+		found := false
+		for _, x := range s.States {
+			x = strings.ToUpper(x)
+			if x == want || (x == "OK" && want == "RECOVERY") {
+				found = true
+			}
+		}
+		if !found {
+			return false
+		}
+	}
+	return true
+}
+
+// Notify is called by the engine for every HARD state change.
+func (n *Notifier) Notify(ev engine.Event, st engine.State, m *config.Model) {
+	if st.HostDown && ev.To != status.OK {
+		return // the host notification covers it
+	}
+	for _, s := range n.subs() {
+		if !Matches(s, ev, st, m) {
+			continue
+		}
+		if s.Rollup == 0 {
+			go n.deliver(s, []item{{ev, st}})
+			continue
+		}
+		key := s.Name + "|" + strings.Join(s.To, ",")
+		n.mu.Lock()
+		b, ok := n.batches[key]
+		if !ok {
+			b = &batch{sub: s, first: time.Now()}
+			n.batches[key] = b
+		}
+		b.items = append(b.items, item{ev, st})
+		n.mu.Unlock()
+	}
+}
+
+// Run flushes rollup batches when their window closes.
+func (n *Notifier) Run(ctx context.Context) {
+	t := time.NewTicker(5 * time.Second)
+	defer t.Stop()
+	for {
+		select {
+		case <-ctx.Done():
+			n.flush(true)
+			return
+		case <-t.C:
+			n.flush(false)
+		}
+	}
+}
+
+func (n *Notifier) flush(all bool) {
+	n.mu.Lock()
+	var ready []*batch
+	for k, b := range n.batches {
+		if all || time.Since(b.first) >= b.sub.Rollup.D() {
+			ready = append(ready, b)
+			delete(n.batches, k)
+		}
+	}
+	n.mu.Unlock()
+	for _, b := range ready {
+		n.deliver(b.sub, b.items)
+	}
+}
+
+// Pending returns how many alerts are waiting in rollup windows.
+func (n *Notifier) Pending() map[string]int {
+	n.mu.Lock()
+	defer n.mu.Unlock()
+	out := map[string]int{}
+	for _, b := range n.batches {
+		out[b.sub.Name] += len(b.items)
+	}
+	return out
+}
+
+func (n *Notifier) event(msg string) {
+	log.Printf("notify: %s", msg)
+	if n.OnEvent != nil {
+		n.OnEvent(engine.Event{Type: "notification", Message: msg})
+	}
+}
+
+func (n *Notifier) deliver(s *config.Subscription, items []item) {
+	n.mu.Lock()
+	m := n.model
+	n.mu.Unlock()
+	if m == nil {
+		return
+	}
+	// Collapse multiple events for the same object to the latest, but keep counts.
+	latest := map[string]item{}
+	changes := map[string]int{}
+	var order []string
+	for _, it := range items {
+		if _, seen := latest[it.Ev.Key]; !seen {
+			order = append(order, it.Ev.Key)
+		}
+		latest[it.Ev.Key] = it
+		changes[it.Ev.Key]++
+	}
+	var list []item
+	for _, k := range order {
+		list = append(list, latest[k])
+	}
+	sort.SliceStable(list, func(i, j int) bool { return list[i].Ev.To.Rank() > list[j].Ev.To.Rank() })
+
+	subject := buildSubject(m, list)
+	text, html := renderBody(m, s, list, changes)
+	smtpCfg := m.Cfg.Notifications.SMTP
+	if smtpCfg.Host == "" {
+		n.event(fmt.Sprintf("NOT SENT (no SMTP configured) to %s: %s", strings.Join(s.To, ", "), subject))
+		return
+	}
+	if err := Send(smtpCfg, s.To, subject, text, html); err != nil {
+		n.event(fmt.Sprintf("FAILED to email %s (%s): %v", strings.Join(s.To, ", "), s.Name, err))
+		return
+	}
+	n.event(fmt.Sprintf("emailed %s (%s): %s", strings.Join(s.To, ", "), s.Name, subject))
+}
+
+func label(it item) string {
+	if it.Ev.To == status.OK {
+		return "RECOVERY"
+	}
+	return it.Ev.To.String()
+}
+
+func buildSubject(m *config.Model, list []item) string {
+	prefix := "[" + m.Cfg.Server.Title + "]"
+	if len(list) == 1 {
+		it := list[0]
+		return fmt.Sprintf("%s %s: %s (%s)", prefix, label(it), it.Ev.Key, it.Ev.Env)
+	}
+	counts := map[string]int{}
+	envs := map[string]bool{}
+	for _, it := range list {
+		counts[label(it)]++
+		envs[it.Ev.Env] = true
+	}
+	var parts []string
+	for _, l := range []string{"CRITICAL", "UNKNOWN", "WARNING", "RECOVERY"} {
+		if counts[l] > 0 {
+			parts = append(parts, fmt.Sprintf("%d %s", counts[l], l))
+		}
+	}
+	var e []string
+	for k := range envs {
+		e = append(e, k)
+	}
+	sort.Strings(e)
+	return fmt.Sprintf("%s %s (%s)", prefix, strings.Join(parts, ", "), strings.Join(e, ", "))
+}
+
+var colors = map[string]string{"CRITICAL": "#ef4444", "WARNING": "#f59e0b", "UNKNOWN": "#a855f7", "RECOVERY": "#22c55e", "OK": "#22c55e"}
+
+var htmlTmpl = template.Must(template.New("mail").Parse(`<!DOCTYPE html><html><body style="margin:0;background:#0b1020;font-family:-apple-system,Segoe UI,Roboto,sans-serif;color:#e2e8f0">
+<div style="max-width:680px;margin:0 auto;padding:24px">
+<div style="font-size:20px;font-weight:700;letter-spacing:.5px;margin-bottom:4px">{{.Title}}</div>
+<div style="color:#94a3b8;font-size:13px;margin-bottom:20px">{{.Summary}}</div>
+{{range .Items}}
+<div style="background:#111833;border:1px solid #1e293b;border-left:4px solid {{.Color}};border-radius:10px;padding:14px 16px;margin-bottom:12px">
+ <div><span style="background:{{.Color}};color:#0b1020;font-weight:700;font-size:11px;padding:2px 8px;border-radius:999px">{{.Label}}</span>
+ <span style="font-weight:600;margin-left:8px">{{.Key}}</span> <span style="color:#64748b;font-size:12px">· {{.Env}}{{if .Changes}} · {{.Changes}} changes{{end}}</span></div>
+ <div style="font-family:SFMono-Regular,Menlo,monospace;font-size:12px;color:#cbd5e1;margin-top:8px;white-space:pre-wrap">{{.Output}}</div>
+ {{if .Hint}}<div style="margin-top:8px;font-size:12px;color:#fbbf24">💡 {{.Hint}}</div>{{end}}
+ {{if .Link}}<div style="margin-top:8px"><a href="{{.Link}}" style="color:#60a5fa;font-size:12px">Open in IANN →</a></div>{{end}}
+</div>
+{{end}}
+<div style="color:#475569;font-size:11px;margin-top:20px">Subscription: {{.Sub}} · {{.Time}}</div>
+</div></body></html>`))
+
+func renderBody(m *config.Model, s *config.Subscription, list []item, changes map[string]int) (string, string) {
+	base := strings.TrimRight(m.Cfg.Server.BaseURL, "/")
+	type row struct {
+		Label, Color, Key, Env, Output, Hint, Link string
+		Changes                                    int
+	}
+	var rows []row
+	var tb strings.Builder
+	for _, it := range list {
+		l := label(it)
+		r := row{Label: l, Color: colors[l], Key: it.Ev.Key, Env: it.Ev.Env, Output: it.St.Output, Hint: it.St.Hint}
+		if changes[it.Ev.Key] > 1 {
+			r.Changes = changes[it.Ev.Key]
+		}
+		if base != "" {
+			r.Link = base + "/#/object/" + it.Ev.Key
+		}
+		rows = append(rows, r)
+		fmt.Fprintf(&tb, "%-9s %s [%s]\n          %s\n", l, it.Ev.Key, it.Ev.Env, it.St.Output)
+		if it.St.Hint != "" {
+			fmt.Fprintf(&tb, "          hint: %s\n", it.St.Hint)
+		}
+		if r.Link != "" {
+			fmt.Fprintf(&tb, "          %s\n", r.Link)
+		}
+		tb.WriteString("\n")
+	}
+	summary := fmt.Sprintf("%d alert(s)", len(list))
+	if s.Rollup > 0 {
+		summary += fmt.Sprintf(" rolled up over %s", s.Rollup.D())
+	}
+	var hb bytes.Buffer
+	_ = htmlTmpl.Execute(&hb, map[string]any{"Title": m.Cfg.Server.Title + " alert", "Summary": summary, "Items": rows,
+		"Sub": s.Name, "Time": time.Now().Format(time.RFC1123)})
+	tb.WriteString("-- \nSubscription: " + s.Name + "\n")
+	return tb.String(), hb.String()
+}
+
+// Send delivers a multipart email via SMTP.
+func Send(c config.SMTP, to []string, subject, text, html string) error {
+	port := c.Port
+	if port == 0 {
+		switch c.TLS {
+		case "tls":
+			port = 465
+		case "none":
+			port = 25
+		default:
+			port = 587
+		}
+	}
+	from := c.From
+	if from == "" {
+		host, _ := os.Hostname()
+		from = "iann@" + host
+	}
+	pw := c.Password
+	if c.PasswordEnv != "" {
+		pw = os.Getenv(c.PasswordEnv)
+	}
+	b := make([]byte, 12)
+	_, _ = rand.Read(b)
+	boundary := "iann-" + hex.EncodeToString(b)
+	var msg bytes.Buffer
+	fmt.Fprintf(&msg, "From: %s\r\nTo: %s\r\nSubject: %s\r\nDate: %s\r\nMIME-Version: 1.0\r\nX-Mailer: IANN\r\n",
+		from, strings.Join(to, ", "), mime.QEncoding.Encode("utf-8", subject), time.Now().Format(time.RFC1123Z))
+	fmt.Fprintf(&msg, "Content-Type: multipart/alternative; boundary=%s\r\n\r\n", boundary)
+	fmt.Fprintf(&msg, "--%s\r\nContent-Type: text/plain; charset=utf-8\r\n\r\n%s\r\n", boundary, strings.ReplaceAll(text, "\n", "\r\n"))
+	fmt.Fprintf(&msg, "--%s\r\nContent-Type: text/html; charset=utf-8\r\n\r\n%s\r\n--%s--\r\n", boundary, html, boundary)
+
+	addr := net.JoinHostPort(c.Host, fmt.Sprint(port))
+	tlsCfg := &tls.Config{ServerName: c.Host, InsecureSkipVerify: c.InsecureSkipVerify}
+	var conn net.Conn
+	var err error
+	d := net.Dialer{Timeout: 15 * time.Second}
+	if c.TLS == "tls" {
+		conn, err = tls.DialWithDialer(&d, "tcp", addr, tlsCfg)
+	} else {
+		conn, err = d.Dial("tcp", addr)
+	}
+	if err != nil {
+		return fmt.Errorf("connect %s: %w", addr, err)
+	}
+	_ = conn.SetDeadline(time.Now().Add(60 * time.Second))
+	cl, err := smtp.NewClient(conn, c.Host)
+	if err != nil {
+		conn.Close()
+		return fmt.Errorf("smtp handshake: %w", err)
+	}
+	defer cl.Close()
+	if c.TLS != "tls" && c.TLS != "none" {
+		if okExt, _ := cl.Extension("STARTTLS"); okExt {
+			if err := cl.StartTLS(tlsCfg); err != nil {
+				return fmt.Errorf("STARTTLS: %w", err)
+			}
+		} else if c.TLS == "starttls" {
+			return fmt.Errorf("server %s does not support STARTTLS (set tls: none or tls: tls)", addr)
+		}
+	}
+	if c.Username != "" {
+		if err := cl.Auth(smtp.PlainAuth("", c.Username, pw, c.Host)); err != nil {
+			return fmt.Errorf("authentication failed: %w", err)
+		}
+	}
+	if err := cl.Mail(addrOnly(from)); err != nil {
+		return fmt.Errorf("MAIL FROM %s: %w", from, err)
+	}
+	for _, r := range to {
+		if err := cl.Rcpt(addrOnly(r)); err != nil {
+			return fmt.Errorf("RCPT TO %s: %w", r, err)
+		}
+	}
+	w, err := cl.Data()
+	if err != nil {
+		return err
+	}
+	if _, err := w.Write(msg.Bytes()); err != nil {
+		return err
+	}
+	if err := w.Close(); err != nil {
+		return err
+	}
+	return cl.Quit()
+}
+
+func addrOnly(a string) string {
+	if i := strings.Index(a, "<"); i >= 0 {
+		return strings.Trim(a[i:], "<> ")
+	}
+	return strings.TrimSpace(a)
+}
+
+// SendTest sends a test email using the current configuration.
+func (n *Notifier) SendTest(to string) error {
+	n.mu.Lock()
+	m := n.model
+	n.mu.Unlock()
+	if m == nil || m.Cfg.Notifications.SMTP.Host == "" {
+		return fmt.Errorf("no SMTP server configured (notifications.smtp.host)")
+	}
+	err := Send(m.Cfg.Notifications.SMTP, []string{to}, "["+m.Cfg.Server.Title+"] Test email",
+		"This is a test email from IANN. Email delivery works!\n",
+		`<div style="font-family:sans-serif;padding:20px"><h2>✅ IANN test email</h2><p>Email delivery works.</p></div>`)
+	if err != nil {
+		n.event(fmt.Sprintf("FAILED test email to %s: %v", to, err))
+		return err
+	}
+	n.event("sent test email to " + to)
+	return nil
+}

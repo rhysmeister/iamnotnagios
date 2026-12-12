@@ -1,0 +1,50 @@
+# IANN end-to-end lab: real Linux VMs that IANN monitors over SSH.
+# Run it with `make e2e` (or test/e2e/run.sh); see test/e2e/README.md.
+#
+#   IANN_E2E_HOSTS=ubuntu,rocky   only bring up some machines
+#   IANN_E2E_BOX_UBUNTU=...       use a different box for one machine
+#   IANN_E2E_PROVIDER=...         virtualbox (default), parallels, qemu, libvirt…
+#
+# The boxes are multi-architecture (amd64 and arm64), so this works on
+# Intel and Apple Silicon hosts.
+
+MACHINES = {
+  "ubuntu"   => "bento/ubuntu-24.04",        # apt, systemd, ext4
+  "debian"   => "bento/debian-12",           # apt, systemd, ext4
+  "rocky"    => "bento/rockylinux-9",        # dnf, systemd, xfs, SELinux
+  "opensuse" => "bento/opensuse-leap-15.6",  # zypper, systemd, btrfs (no inode limit)
+}
+
+only = ENV["IANN_E2E_HOSTS"].to_s.split(",").map(&:strip).reject(&:empty?)
+pubkey_file = File.join(__dir__, ".work", "id_ed25519.pub")
+pubkey = File.exist?(pubkey_file) ? File.read(pubkey_file).strip : ""
+
+Vagrant.configure("2") do |config|
+  config.vm.synced_folder ".", "/vagrant", disabled: true
+  config.vm.boot_timeout = 600
+
+  config.vm.provider "virtualbox" do |vb|
+    vb.cpus = 2
+    vb.memory = 1024
+    vb.linked_clone = true
+  end
+  %w[parallels libvirt].each do |p|
+    config.vm.provider p do |v|
+      v.cpus = 2
+      v.memory = 1024
+    end
+  end
+  config.vm.provider "qemu" do |q|
+    q.smp = "2"
+    q.memory = "1024"
+  end
+
+  MACHINES.each do |name, box|
+    next unless only.empty? || only.include?(name)
+    config.vm.define name do |m|
+      m.vm.box = ENV["IANN_E2E_BOX_#{name.upcase}"] || box
+      m.vm.hostname = "iann-#{name}"
+      m.vm.provision "shell", path: "provision.sh", args: [pubkey]
+    end
+  end
+end

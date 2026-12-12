@@ -1,0 +1,82 @@
+# ─────────────────────────────────────────────────────────────────────────────
+#  IANN – I Am Not Nagios
+#
+#  This is the main configuration file. Everything can live here, or be split
+#  across files with `include:` (see the bottom). IANN watches these files and
+#  reloads automatically when they change; if a change has errors, IANN keeps
+#  running the previous configuration and shows the errors (file:line) in the
+#  web UI and in `iann validate`.
+# ─────────────────────────────────────────────────────────────────────────────
+
+server:
+  listen: ":8080"
+  data_dir: ./data            # users, state, SSH keys (relative to this file)
+  title: IANN
+  # base_url: https://iann.example.com   # used for links in alert emails
+  # tls_cert: /etc/iann/tls.crt
+  # tls_key:  /etc/iann/tls.key
+  # workers: 32               # concurrent checks
+  # session_ttl: 12h
+
+# Defaults for every check unless overridden by a check or service.
+defaults:
+  interval: 60s               # how often to run a check
+  retry_interval: 15s         # how often to re-check while in a SOFT problem state
+  max_attempts: 3             # failures before a problem becomes HARD (and alerts)
+  timeout: 30s
+  environment: prod           # for hosts/services that don't name one
+  host_check: host-alive      # builtin ping; set `check: none` on a host to disable
+
+# SSH is used to run checks on remote hosts. IANN generates its own key on
+# first start (see the "SSH & Keys" page or `iann ssh-key`).
+ssh:
+  user: iann
+  port: 22
+  host_key_policy: tofu       # tofu: trust first key, ask on change | prompt | strict | insecure
+  # key_file: ~/.ssh/id_ed25519   # optional extra key; ssh-agent is used too
+  # enable_for_all_hosts: true    # run checks over SSH on every host
+
+notifications:
+  default_rollup: 5m          # group alerts into one email every 5 minutes (0 = immediately)
+  # smtp:
+  #   host: smtp.example.com
+  #   port: 587
+  #   tls: starttls           # starttls | tls | none
+  #   username: iann@example.com
+  #   password_env: IANN_SMTP_PASSWORD   # read from the environment
+  #   from: "IANN <iann@example.com>"
+  subscriptions:
+    - name: prod-oncall
+      to: [oncall@example.com]
+      environments: [prod]
+      states: [CRITICAL, RECOVERY]
+      rollup: 0s              # page immediately
+    - name: platform-team-digest
+      to: [platform@example.com]
+      host_groups: [web*, databases]
+      # every alert for those groups, as a 15 minute digest
+      rollup: 15m
+
+environments:
+  - name: prod
+    description: Production
+  - name: staging
+    description: Pre-production
+  - name: test
+    description: Integration testing
+  - name: dev
+    description: Development
+
+# Kubernetes clusters. The easiest way to add one is Kubernetes → Add cluster in
+# the web UI, or `iann k8s add` (those go to data/kubernetes.yaml). You can also
+# list them here. IANN only needs read-only access: `iann k8s rbac`.
+# kubernetes:
+#   - context: prod-eks           # a context from ~/.kube/config
+#     environment: prod
+#     namespace_environments: { "*-staging": staging }
+#   - name: k8s-demo              # a simulated cluster to look around
+#     simulate: true
+#     environment: dev
+
+include:
+  - conf.d/*.yaml

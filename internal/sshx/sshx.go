@@ -1,0 +1,601 @@
+// Package sshx runs commands on remote hosts over SSH with automatic key
+// management, trust-on-first-use host keys and connection pooling.
+package sshx
+
+import (
+	"bytes"
+	"context"
+	"crypto/ed25519"
+	"crypto/rand"
+	"encoding/base64"
+	"encoding/json"
+	"encoding/pem"
+	"errors"
+	"fmt"
+	"io"
+	"log"
+	"net"
+	"os"
+	"path/filepath"
+	"sort"
+	"strings"
+	"sync"
+	"time"
+
+	"github.com/iann/iann/internal/config"
+	"github.com/iann/iann/internal/status"
+	"golang.org/x/crypto/ssh"
+	"golang.org/x/crypto/ssh/agent"
+)
+
+// Error is a classified SSH failure with an operator-friendly hint.
+type Error struct {
+	Kind string
+	Msg  string
+	Hint string
+}
+
+func (e *Error) Error() string { return e.Msg }
+
+// KnownKey is a trusted host key.
+type KnownKey struct {
+	HostPort    string    `json:"host_port"`
+	Type        string    `json:"type"`
+	Key         string    `json:"key"`
+	Fingerprint string    `json:"fingerprint"`
+	Added       time.Time `json:"added"`
+	AddedBy     string    `json:"added_by"`
+}
+
+// PendingKey is a host key awaiting operator approval.
+type PendingKey struct {
+	HostPort       string    `json:"host_port"`
+	Hosts          []string  `json:"hosts"`
+	Type           string    `json:"type"`
+	Key            string    `json:"key"`
+	Fingerprint    string    `json:"fingerprint"`
+	Reason         string    `json:"reason"` // unknown | changed
+	OldFingerprint string    `json:"old_fingerprint,omitempty"`
+	Seen           time.Time `json:"seen"`
+}
+
+// Manager owns SSH identity, known hosts and pooled connections.
+type Manager struct {
+	dir     string
+	signer  ssh.Signer
+	pubLine string
+
+	mu      sync.Mutex
+	known   map[string]*KnownKey
+	pending map[string]*PendingKey
+	clients map[string]*pooled
+	cfg     config.SSHGlobal
+
+	OnKeyApproved func(hostPort string)
+}
+
+type pooled struct {
+	client *ssh.Client
+	sem    chan struct{}
+	used   time.Time
+}
+
+// New loads or creates IANN's SSH identity in dataDir/ssh.
+func New(dataDir string) (*Manager, error) {
+	dir := filepath.Join(dataDir, "ssh")
+	if err := os.MkdirAll(dir, 0o700); err != nil {
+		return nil, err
+	}
+	m := &Manager{dir: dir, known: map[string]*KnownKey{}, pending: map[string]*PendingKey{}, clients: map[string]*pooled{}}
+	keyPath := filepath.Join(dir, "id_ed25519")
+	data, err := os.ReadFile(keyPath)
+	if errors.Is(err, os.ErrNotExist) {
+		_, priv, err := ed25519.GenerateKey(rand.Reader)
+		if err != nil {
+			return nil, err
+		}
+		host, _ := os.Hostname()
+		blk, err := ssh.MarshalPrivateKey(priv, "iann@"+host)
+		if err != nil {
+			return nil, err
+		}
+		data = pem.EncodeToMemory(blk)
+		if err := os.WriteFile(keyPath, data, 0o600); err != nil {
+			return nil, err
+		}
+		log.Printf("ssh: generated new IANN key %s", keyPath)
+	} else if err != nil {
+		return nil, err
+	}
+	signer, err := ssh.ParsePrivateKey(data)
+	if err != nil {
+		return nil, fmt.Errorf("parse %s: %w", keyPath, err)
+	}
+	m.signer = signer
+	host, _ := os.Hostname()
+	m.pubLine = strings.TrimSpace(string(ssh.MarshalAuthorizedKey(signer.PublicKey()))) + " iann@" + host
+	_ = os.WriteFile(keyPath+".pub", []byte(m.pubLine+"\n"), 0o644)
+	m.load()
+	go m.reaper()
+	return m, nil
+}
+
+// SetConfig applies global SSH settings (on config load/reload).
+func (m *Manager) SetConfig(c config.SSHGlobal) {
+	m.mu.Lock()
+	m.cfg = c
+	m.mu.Unlock()
+}
+
+// PublicKey returns IANN's public key in authorized_keys format.
+func (m *Manager) PublicKey() string { return m.pubLine }
+
+// Fingerprint returns the SHA256 fingerprint of IANN's own key.
+func (m *Manager) Fingerprint() string { return ssh.FingerprintSHA256(m.signer.PublicKey()) }
+
+func (m *Manager) load() {
+	if b, err := os.ReadFile(filepath.Join(m.dir, "known_hosts.json")); err == nil {
+		var list []*KnownKey
+		if json.Unmarshal(b, &list) == nil {
+			for _, k := range list {
+				m.known[k.HostPort] = k
+			}
+		}
+	}
+	if b, err := os.ReadFile(filepath.Join(m.dir, "pending.json")); err == nil {
+		var list []*PendingKey
+		if json.Unmarshal(b, &list) == nil {
+			for _, k := range list {
+				m.pending[k.HostPort] = k
+			}
+		}
+	}
+}
+
+func (m *Manager) saveLocked() {
+	known := make([]*KnownKey, 0, len(m.known))
+	for _, k := range m.known {
+		known = append(known, k)
+	}
+	sort.Slice(known, func(i, j int) bool { return known[i].HostPort < known[j].HostPort })
+	b, _ := json.MarshalIndent(known, "", "  ")
+	_ = os.WriteFile(filepath.Join(m.dir, "known_hosts.json"), b, 0o600)
+	pend := make([]*PendingKey, 0, len(m.pending))
+	for _, k := range m.pending {
+		pend = append(pend, k)
+	}
+	b, _ = json.MarshalIndent(pend, "", "  ")
+	_ = os.WriteFile(filepath.Join(m.dir, "pending.json"), b, 0o600)
+}
+
+// Known lists trusted host keys.
+func (m *Manager) Known() []*KnownKey {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	out := make([]*KnownKey, 0, len(m.known))
+	for _, k := range m.known {
+		out = append(out, k)
+	}
+	sort.Slice(out, func(i, j int) bool { return out[i].HostPort < out[j].HostPort })
+	return out
+}
+
+// Pending lists host keys awaiting approval.
+func (m *Manager) Pending() []*PendingKey {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	out := make([]*PendingKey, 0, len(m.pending))
+	for _, k := range m.pending {
+		out = append(out, k)
+	}
+	sort.Slice(out, func(i, j int) bool { return out[i].HostPort < out[j].HostPort })
+	return out
+}
+
+// Approve trusts a pending key. The fingerprint must match what the
+// operator saw, so a key that changes again in the meantime is not accepted.
+func (m *Manager) Approve(hostPort, fingerprint, by string) error {
+	m.mu.Lock()
+	p, ok := m.pending[hostPort]
+	if !ok {
+		m.mu.Unlock()
+		return fmt.Errorf("no pending key for %s", hostPort)
+	}
+	if p.Fingerprint != fingerprint {
+		m.mu.Unlock()
+		return fmt.Errorf("fingerprint mismatch: the key for %s changed again, please review", hostPort)
+	}
+	m.known[hostPort] = &KnownKey{HostPort: hostPort, Type: p.Type, Key: p.Key, Fingerprint: p.Fingerprint, Added: time.Now(), AddedBy: by}
+	delete(m.pending, hostPort)
+	m.dropClientsLocked(hostPort)
+	m.saveLocked()
+	cb := m.OnKeyApproved
+	m.mu.Unlock()
+	if cb != nil {
+		cb(hostPort)
+	}
+	return nil
+}
+
+// Reject discards a pending key.
+func (m *Manager) Reject(hostPort string) {
+	m.mu.Lock()
+	delete(m.pending, hostPort)
+	m.saveLocked()
+	m.mu.Unlock()
+}
+
+// Forget removes a trusted key; the next connection will re-learn it.
+func (m *Manager) Forget(hostPort string) {
+	m.mu.Lock()
+	delete(m.known, hostPort)
+	m.dropClientsLocked(hostPort)
+	m.saveLocked()
+	m.mu.Unlock()
+}
+
+func (m *Manager) dropClientsLocked(hostPort string) {
+	for k, c := range m.clients {
+		if strings.HasSuffix(k, "@"+hostPort) {
+			c.client.Close()
+			delete(m.clients, k)
+		}
+	}
+}
+
+func (m *Manager) hostKeyCallback(t *config.SSHTarget, policy string, acceptNew bool) ssh.HostKeyCallback {
+	return func(_ string, _ net.Addr, key ssh.PublicKey) error {
+		hp := t.HostPort()
+		fp := ssh.FingerprintSHA256(key)
+		enc := base64.StdEncoding.EncodeToString(key.Marshal())
+		if policy == "insecure" {
+			return nil
+		}
+		m.mu.Lock()
+		defer m.mu.Unlock()
+		if k, ok := m.known[hp]; ok {
+			if k.Key == enc {
+				return nil
+			}
+			m.addPendingLocked(t, key, fp, enc, "changed", k.Fingerprint)
+			return &Error{Kind: status.ErrSSHKey,
+				Msg:  fmt.Sprintf("SSH HOST KEY CHANGED for %s: expected %s, got %s", hp, k.Fingerprint, fp),
+				Hint: "This may mean the host was rebuilt, or a man-in-the-middle attack. Verify the new fingerprint, then approve it under SSH & Keys."}
+		}
+		if policy == "tofu" || acceptNew {
+			m.known[hp] = &KnownKey{HostPort: hp, Type: key.Type(), Key: enc, Fingerprint: fp, Added: time.Now(), AddedBy: "trust-on-first-use"}
+			delete(m.pending, hp)
+			m.saveLocked()
+			log.Printf("ssh: trusted new host key for %s (%s)", hp, fp)
+			return nil
+		}
+		m.addPendingLocked(t, key, fp, enc, "unknown", "")
+		return &Error{Kind: status.ErrSSHKey,
+			Msg:  fmt.Sprintf("SSH host key for %s is not trusted yet (%s)", hp, fp),
+			Hint: "Approve the key under SSH & Keys (host_key_policy is '" + policy + "')."}
+	}
+}
+
+func (m *Manager) addPendingLocked(t *config.SSHTarget, key ssh.PublicKey, fp, enc, reason, old string) {
+	hp := t.HostPort()
+	p, ok := m.pending[hp]
+	if !ok || p.Key != enc {
+		p = &PendingKey{HostPort: hp, Type: key.Type(), Key: enc, Fingerprint: fp, Reason: reason, OldFingerprint: old}
+		m.pending[hp] = p
+	}
+	p.Seen = time.Now()
+	found := false
+	for _, h := range p.Hosts {
+		if h == t.Host {
+			found = true
+		}
+	}
+	if !found {
+		p.Hosts = append(p.Hosts, t.Host)
+	}
+	m.saveLocked()
+}
+
+func expandHome(p string) string {
+	if strings.HasPrefix(p, "~/") {
+		if h, err := os.UserHomeDir(); err == nil {
+			return filepath.Join(h, p[2:])
+		}
+	}
+	return p
+}
+
+func (m *Manager) authMethods(t *config.SSHTarget, password string) ([]ssh.AuthMethod, error) {
+	var signers []ssh.Signer
+	if t.KeyFile != "" {
+		b, err := os.ReadFile(expandHome(t.KeyFile))
+		if err != nil {
+			return nil, &Error{Kind: status.ErrConfig, Msg: fmt.Sprintf("cannot read SSH key %s: %v", t.KeyFile, err), Hint: "check ssh.key_file path and permissions"}
+		}
+		s, err := ssh.ParsePrivateKey(b)
+		if err != nil {
+			return nil, &Error{Kind: status.ErrConfig, Msg: fmt.Sprintf("cannot parse SSH key %s: %v", t.KeyFile, err), Hint: "passphrase-protected keys must be loaded into ssh-agent instead"}
+		}
+		signers = append(signers, s)
+	}
+	signers = append(signers, m.signer)
+	if t.UseAgent {
+		if sock := os.Getenv("SSH_AUTH_SOCK"); sock != "" {
+			if conn, err := net.Dial("unix", sock); err == nil {
+				if as, err := agent.NewClient(conn).Signers(); err == nil {
+					signers = append(signers, as...)
+				}
+				conn.Close()
+			}
+		}
+	}
+	methods := []ssh.AuthMethod{ssh.PublicKeys(signers...)}
+	if password == "" && t.PasswordEnv != "" {
+		password = os.Getenv(t.PasswordEnv)
+	}
+	if password != "" {
+		methods = append(methods, ssh.Password(password),
+			ssh.KeyboardInteractive(func(_, _ string, qs []string, _ []bool) ([]string, error) {
+				ans := make([]string, len(qs))
+				for i := range qs {
+					ans[i] = password
+				}
+				return ans, nil
+			}))
+	}
+	return methods, nil
+}
+
+func (m *Manager) dial(ctx context.Context, t *config.SSHTarget, password string, acceptNew bool) (*ssh.Client, error) {
+	m.mu.Lock()
+	cfg := m.cfg
+	m.mu.Unlock()
+	auth, err := m.authMethods(t, password)
+	if err != nil {
+		return nil, err
+	}
+	timeout := cfg.ConnectTimeout.D()
+	if timeout == 0 {
+		timeout = 10 * time.Second
+	}
+	cc := &ssh.ClientConfig{User: t.User, Auth: auth, HostKeyCallback: m.hostKeyCallback(t, cfg.HostKeyPolicy, acceptNew), Timeout: timeout}
+	d := net.Dialer{Timeout: timeout}
+	conn, err := d.DialContext(ctx, "tcp", t.HostPort())
+	if err != nil {
+		return nil, classifyDial(t, err)
+	}
+	_ = conn.SetDeadline(time.Now().Add(timeout))
+	c, chans, reqs, err := ssh.NewClientConn(conn, t.HostPort(), cc)
+	if err != nil {
+		conn.Close()
+		var se *Error
+		if errors.As(err, &se) {
+			return nil, se
+		}
+		if strings.Contains(err.Error(), "unable to authenticate") {
+			return nil, &Error{Kind: status.ErrSSHAuth,
+				Msg:  fmt.Sprintf("SSH authentication failed for %s@%s", t.User, t.HostPort()),
+				Hint: fmt.Sprintf("Install IANN's public key on %s (SSH & Keys > Install key, or 'iann ssh-install %s'), or check the user name.", t.Host, t.Host)}
+		}
+		return nil, &Error{Kind: status.ErrSSHDial, Msg: fmt.Sprintf("SSH handshake with %s failed: %v", t.HostPort(), err), Hint: "Is an SSH server listening on that port?"}
+	}
+	_ = conn.SetDeadline(time.Time{})
+	return ssh.NewClient(c, chans, reqs), nil
+}
+
+func classifyDial(t *config.SSHTarget, err error) error {
+	msg := err.Error()
+	e := &Error{Kind: status.ErrSSHDial, Msg: fmt.Sprintf("cannot connect to %s: %v", t.HostPort(), err)}
+	switch {
+	case strings.Contains(msg, "refused"):
+		e.Hint = fmt.Sprintf("Nothing is listening on port %d. Is sshd running on %s?", t.Port, t.Host)
+	case strings.Contains(msg, "no such host"):
+		e.Hint = fmt.Sprintf("DNS lookup failed for %q. Check the host's address.", t.Address)
+	case strings.Contains(msg, "timeout") || strings.Contains(msg, "deadline"):
+		e.Hint = "Connection timed out: the host may be down, or a firewall is dropping traffic."
+	case strings.Contains(msg, "no route"):
+		e.Hint = "No route to host: check networking / VPN."
+	}
+	return e
+}
+
+func (m *Manager) client(ctx context.Context, t *config.SSHTarget) (*pooled, error) {
+	key := t.User + "@" + t.HostPort()
+	m.mu.Lock()
+	if p, ok := m.clients[key]; ok {
+		p.used = time.Now()
+		m.mu.Unlock()
+		return p, nil
+	}
+	m.mu.Unlock()
+	c, err := m.dial(ctx, t, "", false)
+	if err != nil {
+		return nil, err
+	}
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	if p, ok := m.clients[key]; ok { // raced
+		c.Close()
+		return p, nil
+	}
+	p := &pooled{client: c, sem: make(chan struct{}, 8), used: time.Now()}
+	m.clients[key] = p
+	return p, nil
+}
+
+func (m *Manager) drop(t *config.SSHTarget, p *pooled) {
+	key := t.User + "@" + t.HostPort()
+	m.mu.Lock()
+	if cur, ok := m.clients[key]; ok && cur == p {
+		delete(m.clients, key)
+	}
+	m.mu.Unlock()
+	p.client.Close()
+}
+
+func (m *Manager) reaper() {
+	for range time.Tick(time.Minute) {
+		m.mu.Lock()
+		for k, p := range m.clients {
+			if time.Since(p.used) > 10*time.Minute {
+				p.client.Close()
+				delete(m.clients, k)
+			}
+		}
+		m.mu.Unlock()
+	}
+}
+
+// ExecResult is the raw outcome of a remote command.
+type ExecResult struct {
+	Stdout   string
+	Stderr   string
+	ExitCode int
+}
+
+// Run executes cmd on the target. A non-zero exit status is not an error.
+func (m *Manager) Run(ctx context.Context, t *config.SSHTarget, cmd string) (ExecResult, error) {
+	for attempt := 0; attempt < 2; attempt++ {
+		p, err := m.client(ctx, t)
+		if err != nil {
+			return ExecResult{}, err
+		}
+		select {
+		case p.sem <- struct{}{}:
+		case <-ctx.Done():
+			return ExecResult{}, &Error{Kind: status.ErrTimeout, Msg: "timed out waiting for a free SSH session on " + t.Host}
+		}
+		res, err, retry := m.runOn(ctx, p, cmd)
+		<-p.sem
+		if retry {
+			m.drop(t, p)
+			continue
+		}
+		return res, err
+	}
+	return ExecResult{}, &Error{Kind: status.ErrSSHDial, Msg: "SSH connection to " + t.Host + " keeps dropping"}
+}
+
+func (m *Manager) runOn(ctx context.Context, p *pooled, cmd string) (ExecResult, error, bool) {
+	sess, err := p.client.NewSession()
+	if err != nil {
+		return ExecResult{}, err, true // stale connection: reconnect once
+	}
+	defer sess.Close()
+	var stdout, stderr bytes.Buffer
+	sess.Stdout = &limitWriter{w: &stdout, n: 1 << 20}
+	sess.Stderr = &limitWriter{w: &stderr, n: 64 << 10}
+	done := make(chan error, 1)
+	go func() { done <- sess.Run(cmd) }()
+	select {
+	case err = <-done:
+	case <-ctx.Done():
+		_ = sess.Signal(ssh.SIGKILL)
+		sess.Close()
+		return ExecResult{Stdout: stdout.String(), Stderr: stderr.String()}, &Error{Kind: status.ErrTimeout, Msg: "remote command timed out"}, false
+	}
+	res := ExecResult{Stdout: stdout.String(), Stderr: stderr.String()}
+	if err != nil {
+		var ee *ssh.ExitError
+		if errors.As(err, &ee) {
+			res.ExitCode = ee.ExitStatus()
+			return res, nil, false
+		}
+		var missing *ssh.ExitMissingError
+		if errors.As(err, &missing) {
+			res.ExitCode = 3
+			return res, &Error{Kind: status.ErrExec, Msg: "remote command exited without a status (killed?)"}, false
+		}
+		if errors.Is(err, io.EOF) {
+			return res, err, true
+		}
+		return res, &Error{Kind: status.ErrExec, Msg: err.Error()}, false
+	}
+	return res, nil, false
+}
+
+type limitWriter struct {
+	w io.Writer
+	n int
+}
+
+func (l *limitWriter) Write(p []byte) (int, error) {
+	if l.n <= 0 {
+		return len(p), nil
+	}
+	q := p
+	if len(q) > l.n {
+		q = q[:l.n]
+	}
+	l.n -= len(q)
+	_, err := l.w.Write(q)
+	return len(p), err
+}
+
+// Install copies IANN's public key into the target's authorized_keys using
+// a one-off password login. New host keys are accepted (the operator is
+// actively setting the host up) unless a known key has changed.
+func (m *Manager) Install(ctx context.Context, t *config.SSHTarget, password string) error {
+	c, err := m.dial(ctx, t, password, true)
+	if err != nil {
+		return err
+	}
+	defer c.Close()
+	sess, err := c.NewSession()
+	if err != nil {
+		return err
+	}
+	defer sess.Close()
+	key := strings.ReplaceAll(m.pubLine, "'", "")
+	script := fmt.Sprintf(`umask 077; mkdir -p ~/.ssh && touch ~/.ssh/authorized_keys && (grep -qF '%s' ~/.ssh/authorized_keys || echo '%s' >> ~/.ssh/authorized_keys) && chmod 700 ~/.ssh && chmod 600 ~/.ssh/authorized_keys && echo IANN_KEY_OK`,
+		strings.Fields(key)[1], key)
+	out, err := sess.CombinedOutput(script)
+	if err != nil || !strings.Contains(string(out), "IANN_KEY_OK") {
+		return &Error{Kind: status.ErrExec, Msg: fmt.Sprintf("failed to install key: %v %s", err, strings.TrimSpace(string(out)))}
+	}
+	m.mu.Lock()
+	m.dropClientsLocked(t.HostPort())
+	m.mu.Unlock()
+	return nil
+}
+
+// Diagnose step-by-step tests connectivity and returns a readable report.
+type DiagStep struct {
+	Step   string `json:"step"`
+	OK     bool   `json:"ok"`
+	Detail string `json:"detail"`
+	Hint   string `json:"hint,omitempty"`
+}
+
+func (m *Manager) Diagnose(ctx context.Context, t *config.SSHTarget) []DiagStep {
+	var steps []DiagStep
+	addrs, err := net.DefaultResolver.LookupHost(ctx, t.Address)
+	if err != nil {
+		return append(steps, DiagStep{"DNS lookup " + t.Address, false, err.Error(), "check the host's 'address'"})
+	}
+	steps = append(steps, DiagStep{"DNS lookup " + t.Address, true, strings.Join(addrs, ", "), ""})
+	d := net.Dialer{Timeout: 5 * time.Second}
+	conn, err := d.DialContext(ctx, "tcp", t.HostPort())
+	if err != nil {
+		e := classifyDial(t, err).(*Error)
+		return append(steps, DiagStep{"TCP connect " + t.HostPort(), false, err.Error(), e.Hint})
+	}
+	conn.Close()
+	steps = append(steps, DiagStep{"TCP connect " + t.HostPort(), true, "port open", ""})
+	m.mu.Lock()
+	m.dropClientsLocked(t.HostPort())
+	m.mu.Unlock()
+	res, err := m.Run(ctx, t, "echo IANN_OK; uname -srm 2>/dev/null || ver")
+	if err != nil {
+		var se *Error
+		hint := ""
+		if errors.As(err, &se) {
+			hint = se.Hint
+		}
+		return append(steps, DiagStep{"SSH login as " + t.User, false, err.Error(), hint})
+	}
+	steps = append(steps, DiagStep{"SSH login as " + t.User, true, "authenticated", ""})
+	out := strings.TrimSpace(strings.Replace(res.Stdout, "IANN_OK", "", 1))
+	steps = append(steps, DiagStep{"Run command", res.ExitCode == 0, out, ""})
+	return steps
+}
