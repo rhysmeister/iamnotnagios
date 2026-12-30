@@ -373,6 +373,7 @@ description:
   - Options left out are removed from the %[3]s, so IANN's defaults apply; the task describes the whole %[3]s.%[6]s
 extends_documentation_fragment:
   - iann.iann.connection
+  - iann.iann.config
 options:
   name:
     description:
@@ -490,6 +491,18 @@ func TestDocsAPIExamples(t *testing.T) {
 		"settings":      {"section", "settings", "state"},
 		"config_object": {"kind", "name", "definition", "state"},
 		"config_info":   {"kind", "name", "section", "schema"},
+		"user": {"name", "username", "full_name", "email", "role", "environments", "disabled",
+			"password", "update_password", "must_change_password", "state"},
+	}
+	// The hand-written user module really has those options.
+	um, err := os.ReadFile(filepath.Join(collectionDir, "plugins", "modules", "user.py"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, o := range options["user"] {
+		if o != "username" && !strings.Contains(string(um), "        "+o+"=dict(") {
+			t.Errorf("user.py has no option %q", o)
+		}
 	}
 	kindOf := map[string]*Kind{}
 	for _, k := range Kinds {
@@ -546,6 +559,14 @@ func TestDocsAPIExamples(t *testing.T) {
 					}
 					if _, err := Prepare(k, obj); err != nil {
 						t.Errorf("iann.iann.%s: %v", mod, err)
+					}
+				}
+				if mod == "user" {
+					if r, _ := args["role"].(string); r != "" && !slices.Contains([]string{"admin", "operator", "viewer"}, r) {
+						t.Errorf("iann.iann.user: role %q", r)
+					}
+					if pw, _ := args["password"].(string); pw != "" && !strings.HasPrefix(pw, "{{") {
+						t.Errorf("iann.iann.user: the example's password must come from a variable (vault), not be written out")
 					}
 				}
 				if mod == "settings" {

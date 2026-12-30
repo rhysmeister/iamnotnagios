@@ -103,6 +103,7 @@ func (s *Server) Handler() http.Handler {
 	h("PUT /api/users/{name}", auth.ActManageUsers, s.updateUser)
 	h("DELETE /api/users/{name}", auth.ActManageUsers, s.deleteUser)
 	h("POST /api/users/{name}/reset", auth.ActManageUsers, s.resetPassword)
+	h("PUT /api/users/{name}/password", auth.ActManageUsers, s.setUserPassword)
 	h("GET /api/notifications", auth.ActViewConfig, s.notifications)
 	h("POST /api/notifications/test", auth.ActTestEmail, s.testEmail)
 	h("POST /api/notifications/webhooks/{name}/test", auth.ActTestEmail, s.testWebhook)
@@ -873,6 +874,9 @@ type userReq struct {
 	Environments []string  `json:"environments"`
 	Password     string    `json:"password"`
 	Disabled     bool      `json:"disabled"`
+	// MustChangePW, when true, makes the user choose a new password at their
+	// next sign-in. A generated password always has to be changed.
+	MustChangePW bool `json:"must_change_password"`
 }
 
 func (s *Server) createUser(w http.ResponseWriter, r *http.Request, u *auth.User) {
@@ -886,7 +890,7 @@ func (s *Server) createUser(w http.ResponseWriter, r *http.Request, u *auth.User
 		pw, generated = auth.RandomPassword(), true
 	}
 	err := s.Users.Create(auth.User{Username: req.Username, Name: req.Name, Email: req.Email, Role: req.Role,
-		Environments: req.Environments, MustChangePW: generated}, pw)
+		Environments: req.Environments, MustChangePW: generated || req.MustChangePW}, pw)
 	if err != nil {
 		httpErr(w, http.StatusBadRequest, err.Error())
 		return
@@ -929,6 +933,26 @@ func (s *Server) deleteUser(w http.ResponseWriter, r *http.Request, u *auth.User
 		return
 	}
 	s.Engine.AddEvent(engine.Event{Type: "system", User: u.Username, Message: "deleted user " + name})
+	writeJSON(w, map[string]bool{"ok": true})
+}
+
+// setUserPassword sets the password an admin (or Ansible) chose. Unlike
+// resetPassword it never returns one.
+func (s *Server) setUserPassword(w http.ResponseWriter, r *http.Request, u *auth.User) {
+	name := r.PathValue("name")
+	var req struct {
+		Password     string `json:"password"`
+		MustChangePW bool   `json:"must_change_password"`
+	}
+	if err := readJSON(r, &req); err != nil || req.Password == "" {
+		httpErr(w, http.StatusBadRequest, "send {\"password\": \"...\"}")
+		return
+	}
+	if err := s.Users.SetPassword(name, req.Password, req.MustChangePW); err != nil {
+		httpErr(w, http.StatusBadRequest, err.Error())
+		return
+	}
+	s.Engine.AddEvent(engine.Event{Type: "system", User: u.Username, Message: "set password for " + name})
 	writeJSON(w, map[string]bool{"ok": true})
 }
 

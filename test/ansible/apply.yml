@@ -91,3 +91,12 @@
           services:
             - name: uptime
               command: uptime
+
+    - name: A user (the password is set only when it is created)
+      iann.iann.user:
+        name: alice
+        full_name: Alice Example
+        email: alice@example.com
+        role: operator
+        environments: [prod]
+        password: ansible-e2e-alice-1

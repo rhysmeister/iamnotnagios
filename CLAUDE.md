@@ -33,6 +33,8 @@ hand-written SVG diagrams. It must evolve with the product:
   `go test ./internal/objects` fails when a module is stale or a field has no reference row.
   A new kind or section also goes in `objects.Kinds`/`objects.Sections` (the API) and in the
   choices of the hand-written `settings`, `config_object` and `config_info` modules (a test checks).
+  The hand-written `user` module drives `/api/users`; a change to that API updates it and the
+  user tasks in `test/ansible`.
 
 Diagram helpers (`box`, `node`, `arrow`, `line`, `label`, `group`, `dot`) are at the top
 of `docs.js` and use theme CSS variables (`.d-*` classes in `app.css`), so diagrams follow

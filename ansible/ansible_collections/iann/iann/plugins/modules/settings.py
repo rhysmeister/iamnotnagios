@@ -18,6 +18,7 @@ description:
     and says where it is set); remove it from your files to manage it with Ansible.
 extends_documentation_fragment:
   - iann.iann.connection
+  - iann.iann.config
 options:
   section:
     description:

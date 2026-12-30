@@ -30,3 +30,8 @@
       iann.iann.settings:
         section: defaults
         state: absent
+
+    - name: User
+      iann.iann.user:
+        name: alice
+        state: absent

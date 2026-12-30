@@ -936,7 +936,8 @@ notifications:
 iann user add alice -role operator -email alice@example.com -env prod,staging
 iann user passwd alice
 iann user list
-`)}` },
+`)}
+      <p>Scripts and Ansible manage users through the <a href="#/docs/api">users API</a> and the <code>iann.iann.user</code> module, with an admin's API token.</p>` },
     { id: 'sso', title: 'Single sign-on (OIDC)', html: `
       <p class="lead">Let people sign in with your identity provider (Keycloak, Microsoft Entra ID, Okta, Google, Authentik, Dex, GitLab… anything that speaks <b>OpenID Connect</b>). It is off until you add <code>auth.oidc</code>; local accounts and the password sign-in keep working beside it, so the admin you created at setup can always get in.</p>
       ${dOIDC}
@@ -1021,8 +1022,18 @@ curl -X PUT https://iann.example.com/api/v1/config/hosts/web01 \\
         ['A section your own files set', '<code>409</code> with where; remove it there to manage it through the API. <code>server.listen</code>, <code>data_dir</code>, <code>tls_cert</code> and <code>tls_key</code> are read at start-up and stay in your file'],
         ['Secrets (webhook <code>url</code> and <code>headers</code>, SMTP <code>password</code>, OIDC <code>client_secret</code>)', 'Never returned: shown as <code>********</code>. Sending <code>********</code> back keeps the stored value. Prefer the <code>*_env</code> fields'],
       ])}
+      <h3>Users</h3>
+      <p>Accounts have their own endpoints, as on the <b>Users</b> page. They need an admin's token (<code>manage_users</code>) and are kept in <code>data/users.json</code>, not in the configuration.</p>
+      ${table(['Request', 'Does'], [
+        ['<code>GET /api/users</code>', 'Every user, without password hashes'],
+        ['<code>POST /api/users</code>', 'Create one: <code>username</code>, <code>name</code>, <code>email</code>, <code>role</code>, <code>environments</code>, <code>password</code> and <code>must_change_password</code>. Without a password IANN generates one, returns it once and asks for a new one at first sign-in'],
+        ['<code>PUT /api/users/NAME</code>', 'Set <code>name</code>, <code>email</code>, <code>role</code>, <code>environments</code> and <code>disabled</code> (all of them: fields left out are cleared)'],
+        ['<code>PUT /api/users/NAME/password</code>', 'Set the password to <code>password</code>, optionally with <code>must_change_password</code>. Ends the user\'s sessions. Not for single sign-on users'],
+        ['<code>POST /api/users/NAME/reset</code>', 'Generate a password, returned once, that must be changed at first sign-in'],
+        ['<code>DELETE /api/users/NAME</code>', 'Delete the user and their API tokens. Not your own account, and not the last admin'],
+      ])}
       <h3>Ansible: the iann.iann collection</h3>
-      <p>The collection is in <code>ansible/ansible_collections/iann/iann</code>. Install it with <code>ansible-galaxy collection install ansible/ansible_collections/iann/iann</code> (or <code>make ansible-build</code> for a tarball). There is a module per kind (<code>iann.iann.host</code>, <code>host_group</code>, <code>service</code>, <code>service_group</code>, <code>environment</code>, <code>check</code>, <code>command</code>, <code>profile</code>, <code>kubernetes_cluster</code>, <code>webhook</code>, <code>subscription</code>) whose options are the YAML fields, plus <code>iann.iann.settings</code>, <code>iann.iann.config_object</code> (any kind, fields as a dictionary) and <code>iann.iann.config_info</code> (read). They are idempotent, support check mode and <code>--diff</code>, and fail with IANN's problems and hints. Set <code>IANN_URL</code> and <code>IANN_TOKEN</code>, or the options once with <code>module_defaults</code>:</p>
+      <p>The collection is in <code>ansible/ansible_collections/iann/iann</code>. Install it with <code>ansible-galaxy collection install ansible/ansible_collections/iann/iann</code> (or <code>make ansible-build</code> for a tarball). There is a module per kind (<code>iann.iann.host</code>, <code>host_group</code>, <code>service</code>, <code>service_group</code>, <code>environment</code>, <code>check</code>, <code>command</code>, <code>profile</code>, <code>kubernetes_cluster</code>, <code>webhook</code>, <code>subscription</code>) whose options are the YAML fields, plus <code>iann.iann.settings</code>, <code>iann.iann.config_object</code> (any kind, fields as a dictionary), <code>iann.iann.config_info</code> (read) and <code>iann.iann.user</code> (accounts). They are idempotent, support check mode and <code>--diff</code>, and fail with IANN's problems and hints. Set <code>IANN_URL</code> and <code>IANN_TOKEN</code>, or the options once with <code>module_defaults</code>:</p>
       ${code(`
 - hosts: localhost
   connection: local
@@ -1057,8 +1068,18 @@ curl -X PUT https://iann.example.com/api/v1/config/hosts/web01 \\
       iann.iann.settings:
         section: defaults
         settings: { interval: 1m, max_attempts: 3 }
+
+    - name: An operator for production
+      iann.iann.user:
+        name: alice
+        email: alice@example.com
+        role: operator
+        environments: [prod]
+        password: "{{ vault_alice_password }}"
+        must_change_password: true
 `)}
-      ${callout('tip', 'A task describes the <b>whole</b> object, as the YAML does: options left out are removed. For an IANN run entirely by Ansible, keep <code>iann.yaml</code> to its <code>server:</code> block, so every other section can be set by Ansible.')}` },
+      ${callout('tip', 'A task describes the <b>whole</b> object, as the YAML does: options left out are removed. For an IANN run entirely by Ansible, keep <code>iann.yaml</code> to its <code>server:</code> block, so every other section can be set by Ansible.')}
+      <p><code>iann.iann.user</code> is the exception: options left out keep their current value, so a task can change just the role of a single sign-on user. IANN stores only a hash, so the module sets <code>password</code> only when it creates the user, unless <code>update_password: always</code> (which then reports a change on every run). IANN refuses to delete, disable or demote the last admin.</p>` },
     { id: 'themes', title: 'Themes', html: `
       <p>Pick a theme with the palette button in the top bar, or under <b>Your profile → Appearance</b>. The choice is saved in your browser. Until you pick one, the server default applies.</p>
       ${table(['Theme', 'ID', 'Notes'], [

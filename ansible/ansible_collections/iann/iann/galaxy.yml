@@ -4,7 +4,7 @@ version: 1.0.0
 readme: README.md
 authors:
   - Rhys Campbell (@rhysmeister)
-description: Configure IANN (I Am Not Nagios) monitoring through its configuration API - hosts, services, groups, checks, profiles, webhooks, subscriptions, Kubernetes clusters and global settings.
+description: Configure IANN (I Am Not Nagios) monitoring through its configuration API - hosts, services, groups, checks, profiles, webhooks, subscriptions, Kubernetes clusters, global settings and users.
 license:
   - GPL-3.0-or-later
 tags:

@@ -80,3 +80,94 @@
         that:
           - typo is failed
           - "'adress' in typo.msg"
+
+    - name: Read alice
+      iann.iann.user:
+        name: alice
+      register: alice
+
+    - name: Alice as apply.yml made her, and no password in the result
+      ansible.builtin.assert:
+        that:
+          - alice is not changed
+          - alice.user.role == 'operator'
+          - alice.user.environments == ['prod']
+          - alice.user.name == 'Alice Example'
+          - "'password_hash' not in alice.user"
+
+    - name: Change one field; the others stay
+      iann.iann.user:
+        name: alice
+        role: viewer
+      diff: true
+      register: demoted
+
+    - name: Only the role changed
+      ansible.builtin.assert:
+        that:
+          - demoted is changed
+          - demoted.user.role == 'viewer'
+          - demoted.user.email == 'alice@example.com'
+          - demoted.user.environments == ['prod']
+          - "'role: viewer' in demoted.diff.after"
+
+    - name: Set a new password
+      iann.iann.user:
+        name: alice
+        password: ansible-e2e-alice-2
+        update_password: always
+      register: newpw
+
+    - name: The new password signs in
+      ansible.builtin.uri:
+        url: "{{ lookup('env', 'IANN_URL') }}/api/login"
+        method: POST
+        headers: { X-IANN: "1" }
+        body_format: json
+        body: { username: alice, password: ansible-e2e-alice-2 }
+      register: login
+
+    - name: Changed, and signed in
+      ansible.builtin.assert:
+        that:
+          - newpw is changed and newpw.password_changed
+          - login.status == 200
+
+    - name: Check mode creates no user
+      iann.iann.user:
+        name: bob
+        password: ansible-e2e-bob-12
+      check_mode: true
+      register: bob_dry
+
+    - name: Bob is still absent
+      iann.iann.user:
+        name: bob
+        state: absent
+      check_mode: true
+      register: bob_gone
+
+    - name: Reported as created, but nothing to delete
+      ansible.builtin.assert:
+        that:
+          - bob_dry is changed and bob_dry.created
+          - bob_gone is not changed
+
+    - name: A new user needs a password
+      iann.iann.user:
+        name: bob
+      register: nopw
+      ignore_errors: true
+
+    - name: Refused for the token's own account
+      iann.iann.user:
+        name: admin
+        state: absent
+      register: self_delete
+      ignore_errors: true
+
+    - name: Both refused, and why
+      ansible.builtin.assert:
+        that:
+          - nopw is failed and 'password is required' in nopw.msg
+          - self_delete is failed and 'yourself' in self_delete.msg

@@ -21,6 +21,7 @@ description:
   - Options left out are removed from the host group, so IANN's defaults apply; the task describes the whole host group.
 extends_documentation_fragment:
   - iann.iann.connection
+  - iann.iann.config
 options:
   name:
     description:

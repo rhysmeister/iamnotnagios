@@ -2,7 +2,7 @@
 # Copyright: IANN contributors
 # GNU General Public License v3.0+ (see LICENSE or https://www.gnu.org/licenses/gpl-3.0.txt)
 """Shared code for the iann.iann modules: talking to IANN's configuration
-API (/api/v1/config) with an API token."""
+API (/api/v1/config) and users API (/api/users) with an API token."""
 
 from __future__ import absolute_import, division, print_function
 
@@ -105,7 +105,7 @@ def fail(module, err, **result):
     if err.status == 401:
         msg += " - check iann_token (IANN_TOKEN); create one on your IANN profile page or with iann token create"
     elif err.status == 403:
-        msg += " - the token's user needs the admin role to change configuration"
+        msg += " - the token's user needs the admin role for this"
     module.fail_json(msg=msg, status=err.status, problems=problems, **result)
 
 

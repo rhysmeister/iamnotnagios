@@ -18,6 +18,7 @@ description:
     same fields as a dictionary, for example when looping over data.
 extends_documentation_fragment:
   - iann.iann.connection
+  - iann.iann.config
 options:
   kind:
     description:

@@ -21,6 +21,7 @@ description:
   - Options left out are removed from the Kubernetes cluster, so IANN's defaults apply; the task describes the whole Kubernetes cluster.
 extends_documentation_fragment:
   - iann.iann.connection
+  - iann.iann.config
 options:
   name:
     description:

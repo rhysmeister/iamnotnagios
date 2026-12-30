@@ -22,6 +22,7 @@ description:
   - In IANN's YAML this is the C(checks.NAME) entry.
 extends_documentation_fragment:
   - iann.iann.connection
+  - iann.iann.config
 options:
   name:
     description:

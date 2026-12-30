@@ -18,6 +18,7 @@ description:
     Ansible or the web UI manage (C(managed=true)).
 extends_documentation_fragment:
   - iann.iann.connection
+  - iann.iann.config
 options:
   kind:
     description:

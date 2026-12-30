@@ -1,8 +1,8 @@
 # iann.iann – configure IANN with Ansible
 
 Modules for [IANN](../../../../README.md) (I Am Not Nagios), driving its configuration API
-(`/api/v1/config`). Every kind of configuration object has a module, and global settings
-have one too:
+(`/api/v1/config`) and users API (`/api/users`). Every kind of configuration object has a
+module, and global settings and users have one too:
 
 | Module | Manages |
 |---|---|
@@ -20,6 +20,7 @@ have one too:
 | `iann.iann.settings` | global sections: defaults, ssh, smtp, auth, server, notifications |
 | `iann.iann.config_object` | any kind, with the fields as a dictionary |
 | `iann.iann.config_info` | read objects, settings or the schema |
+| `iann.iann.user` | user accounts: role, environments, disabled, password |
 
 All modules support check mode (IANN validates the change without saving) and diff mode,
 and are idempotent: IANN itself says whether a change changed anything.
@@ -32,6 +33,9 @@ and are idempotent: IANN itself says whether a change changed anything.
 - Each task describes a **whole** object: options left out are removed (IANN's defaults apply).
 - Every change is checked against the whole configuration first. A change that would make it
   invalid fails with IANN's problems and hints, and nothing is saved.
+- `iann.iann.user` works on accounts (`data/users.json`), not configuration: options left out
+  keep their current value, and `password` is set only when the user is created unless
+  `update_password: always`.
 - Secrets (webhook URLs and headers, the SMTP password, the OIDC client secret) are never
   returned; prefer the `*_env` options, which name environment variables on the IANN server.
 
