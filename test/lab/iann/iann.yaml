@@ -1,0 +1,37 @@
+# IANN configuration for the test lab (test/lab/lab.sh). It has no hosts on
+# purpose: every lab host is added through the host wizard's API by labctl
+# (or by you, in the UI under Hosts → Add hosts) and ends up in
+# /var/lib/iann/hosts.yaml inside the iann container.
+# conf.d/ adds two hosts that IANN reaches with connection: docker instead of
+# SSH (through the Docker socket mounted into its container).
+include: [conf.d/*.yaml]
+
+server:
+  title: IANN lab
+  listen: ":8080"
+
+defaults:
+  environment: lab
+  interval: 1m
+  retry_interval: 15s
+  max_attempts: 2
+
+ssh:
+  user: iann
+  host_key_policy: tofu
+
+environments:
+  - { name: lab-docker, description: "30 containers, 22 distribution images (test/lab/docker)" }
+  - { name: lab-vm, description: "10 Vagrant VMs (test/lab/vm)" }
+
+# Linux profile thresholds tuned for a laptop running 40 lab hosts at once:
+# a busy Docker Desktop VM is not an incident.
+checks:
+  linux-cpu:
+    command: cpu
+    args: { warn: 95, crit: 99 }
+    description: CPU busy % (lab thresholds)
+  linux-load:
+    command: load
+    args: { warn: "8,6,4", crit: "16,12,8", per_cpu: true }
+    description: Load average per CPU (lab thresholds)

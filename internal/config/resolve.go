@@ -2,12 +2,17 @@ package config
 
 import (
 	"fmt"
+	"net/url"
+	"os"
 	"path"
 	"regexp"
+	"runtime"
 	"sort"
 	"strconv"
 	"strings"
 	"time"
+
+	"github.com/iann/iann/internal/themes"
 )
 
 // Builtins are the checks implemented inside IANN. Network builtins always
@@ -15,28 +20,79 @@ import (
 // ...) run a tiny POSIX command locally or over SSH and evaluate the result
 // in IANN, so no plugins need to be installed on monitored hosts.
 var Builtins = map[string]string{
-	"ping":    "ICMP ping (args: host, count, warn_rta, crit_rta, warn_loss, crit_loss)",
-	"tcp":     "TCP connect (args: host, port, warn_ms, crit_ms, send, expect)",
-	"http":    "HTTP(S) request (args: url, method, expect_status, contains, warn_ms, crit_ms, insecure, cert_warn_days, cert_crit_days, headers)",
-	"tls":     "TLS certificate expiry (args: host, port, warn_days, crit_days, server_name)",
-	"dns":     "DNS resolution (args: name, server, expect, type)",
-	"ssh":     "SSH login test using IANN's credentials",
-	"dummy":   "Fixed result for testing (args: state, output)",
-	"disk":    "Disk space via df (args: path ('all' = every local filesystem), exclude, warn, crit) - percent used",
-	"inodes":  "Inode usage via df -i (args: path ('all' = every local filesystem), exclude, warn, crit) - percent used",
-	"load":    "Load average (args: warn, crit as 'l1,l5,l15', per_cpu: true)",
-	"memory":  "Memory usage from /proc/meminfo (args: warn, crit) - percent used",
-	"procs":   "Named process running (args: name, min, max); without name: totals, zombies, blocked, PID usage",
-	"cpu":     "Linux CPU busy/iowait/steal % (args: warn, crit, iowait_warn, iowait_crit, steal_warn, steal_crit, sample)",
-	"swap":    "Linux swap used % and swap in/out rate (args: warn, crit, rate_warn, rate_crit, sample)",
-	"diskio":  "Linux per-disk utilisation and latency (args: warn, crit, await_warn, await_crit, devices, sample)",
-	"uptime":  "Time since boot (args: warn_below, crit_below, warn_above)",
-	"clock":   "Clock offset from the IANN server (args: warn, crit in seconds)",
-	"systemd": "Failed systemd units (args: warn, crit, ignore)",
+	"ping":       "ICMP ping (args: host, count, warn_rta, crit_rta, warn_loss, crit_loss)",
+	"tcp":        "TCP connect (args: host, port, warn_ms, crit_ms, send, expect)",
+	"http":       "HTTP(S) request (args: url, method, expect_status, contains, warn_ms, crit_ms, insecure, cert_warn_days, cert_crit_days, headers)",
+	"tls":        "TLS certificate expiry (args: host, port, warn_days, crit_days, server_name)",
+	"dns":        "DNS resolution (args: name, server, expect, type)",
+	"ssh":        "SSH login test using IANN's credentials (alias of connection)",
+	"connection": "Logs in through the host's connection (ssh, docker, kubectl or winrm) and runs a trivial command",
+	"dummy":      "Fixed result for testing (args: state, output)",
+	"disk":       "Disk space via df (args: path ('all' = every local filesystem), exclude, warn, crit) - percent used",
+	"inodes":     "Inode usage via df -i (args: path ('all' = every local filesystem), exclude, warn, crit) - percent used",
+	"load":       "Load average (args: warn, crit as 'l1,l5,l15', per_cpu: true)",
+	"memory":     "Memory usage from /proc/meminfo (args: warn, crit) - percent used",
+	"procs":      "Named process running (args: name, min, max); without name: totals, zombies, blocked, PID usage",
+	"cpu":        "Linux CPU busy/iowait/steal % (args: warn, crit, iowait_warn, iowait_crit, steal_warn, steal_crit, sample)",
+	"swap":       "Linux swap used % and swap in/out rate (args: warn, crit, rate_warn, rate_crit, sample)",
+	"diskio":     "Linux per-disk utilisation and latency (args: warn, crit, await_warn, await_crit, devices, sample)",
+	"uptime":     "Time since boot (args: warn_below, crit_below, warn_above)",
+	"clock":      "Clock offset from the IANN server (args: warn, crit in seconds)",
+	"systemd":    "Failed systemd units (args: warn, crit, ignore)",
+	// Windows, over a winrm connection (PowerShell)
+	"win_cpu":     "Windows CPU busy % (args: warn, crit, sample)",
+	"win_memory":  "Windows memory used % (args: warn, crit)",
+	"win_disk":    "Windows disk space used % per fixed drive (args: drive ('all' = every fixed drive), exclude, warn, crit)",
+	"win_uptime":  "Windows time since boot (args: warn_below, crit_below, warn_above)",
+	"win_service": "Windows services running (args: name (globs, comma-separated); without name: every automatic service that is stopped, ignore)",
+}
+
+// WindowsBuiltins run PowerShell on a Windows host (connection: winrm).
+var WindowsBuiltins = map[string]bool{"win_cpu": true, "win_memory": true, "win_disk": true, "win_uptime": true, "win_service": true}
+
+// LocalOS is the OS family of the IANN server, where local checks run.
+var LocalOS = func() string {
+	if runtime.GOOS == "windows" {
+		return "windows"
+	}
+	return "linux"
+}()
+
+// builtinFitsOS reports whether a builtin can run where the object runs:
+// Linux builtins need a POSIX shell, Windows builtins PowerShell.
+func (r *resolver) builtinFitsOS(o *Object, conn *ConnTarget, obj string) bool {
+	b := o.Command.Builtin
+	if b == "" || NetworkBuiltins[b] {
+		return true
+	}
+	where, on := LocalOS, "the IANN server"
+	if o.RunOn == "remote" && conn != nil {
+		where, on = conn.OS(), "host "+conn.Host+" ("+conn.Type+")"
+	}
+	want := "linux"
+	if WindowsBuiltins[b] {
+		want = "windows"
+	}
+	if where == want {
+		return true
+	}
+	hint := "use the win_* builtins (win_cpu, win_memory, win_disk, win_uptime, win_service) or the windows profile on Windows hosts"
+	if want == "windows" {
+		hint = "win_* builtins need a Windows host with connection: winrm"
+	}
+	r.errf(o.Src, obj, hint, "builtin '%s' is for %s, but the check runs on %s, which is %s", b, titleOS(want), on, titleOS(where))
+	return false
+}
+
+func titleOS(s string) string {
+	if s == "windows" {
+		return "Windows"
+	}
+	return "Linux"
 }
 
 // NetworkBuiltins never execute on a remote host.
-var NetworkBuiltins = map[string]bool{"ping": true, "tcp": true, "http": true, "tls": true, "dns": true, "ssh": true, "dummy": true}
+var NetworkBuiltins = map[string]bool{"ping": true, "tcp": true, "http": true, "tls": true, "dns": true, "ssh": true, "connection": true, "dummy": true}
 
 const DefaultHostCheck = "host-alive"
 
@@ -52,7 +108,8 @@ type Model struct {
 	ServiceGroups map[string]*Group
 	Objects       []*Object
 	ObjByKey      map[string]*Object
-	HostSSH       map[string]*SSHTarget
+	HostSSH       map[string]*SSHTarget  // hosts whose connection is ssh
+	HostConn      map[string]*ConnTarget // hosts with a connection (not local)
 	Kube          map[string]*KubeCluster
 	KubeOrder     []string
 	Problems      Problems
@@ -120,7 +177,7 @@ var nameRe = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9._@:-]*$`)
 // Resolve validates a loaded Config and flattens it into a Model.
 func Resolve(cfg *Config, files []string) *Model {
 	m := &Model{Cfg: cfg, Files: files, EnvByName: map[string]*Environment{}, Hosts: map[string]*Host{},
-		HostGroups: map[string]*Group{}, ServiceGroups: map[string]*Group{}, ObjByKey: map[string]*Object{}, HostSSH: map[string]*SSHTarget{}, Kube: map[string]*KubeCluster{}}
+		HostGroups: map[string]*Group{}, ServiceGroups: map[string]*Group{}, ObjByKey: map[string]*Object{}, HostSSH: map[string]*SSHTarget{}, HostConn: map[string]*ConnTarget{}, Kube: map[string]*KubeCluster{}}
 	r := &resolver{m: m, cfg: cfg}
 	r.applyDefaults()
 	r.environments()
@@ -132,7 +189,9 @@ func Resolve(cfg *Config, files []string) *Model {
 	r.services()
 	r.applyProfiles()
 	r.serviceGroups()
+	r.webhooks()
 	r.subscriptions()
+	r.auth()
 	sort.SliceStable(m.Problems, func(i, j int) bool {
 		if m.Problems[i].Severity != m.Problems[j].Severity {
 			return m.Problems[i].Severity == "error"
@@ -191,6 +250,7 @@ func (r *resolver) applyDefaults() {
 	if s.Title == "" {
 		s.Title = "IANN"
 	}
+	r.theme()
 	g := &r.cfg.SSH
 	if g.Port == 0 {
 		g.Port = 22
@@ -208,6 +268,7 @@ func (r *resolver) applyDefaults() {
 	if g.ConnectTimeout == 0 {
 		g.ConnectTimeout = Duration(10 * time.Second)
 	}
+	r.connectionDefaults()
 	if r.cfg.Commands == nil {
 		r.cfg.Commands = map[string]*Command{}
 	}
@@ -215,6 +276,53 @@ func (r *resolver) applyDefaults() {
 		r.cfg.Checks = map[string]*Check{}
 	}
 	r.addBuiltinProfiles()
+}
+
+// theme checks server.theme and server.theme_css.
+func (r *resolver) theme() {
+	s := &r.cfg.Server
+	var custom []themes.Theme
+	if s.ThemeCSS != "" {
+		b, err := os.ReadFile(s.ThemeCSS)
+		if err != nil {
+			r.errf(s.Src, "server", "theme_css is relative to the file that contains the server section",
+				"cannot read theme_css: %v", err)
+		} else if custom = themes.Parse(b); len(custom) == 0 {
+			r.warnf(s.Src, "server", `define a theme with a block like [data-theme="acme"] { --theme-label: "Acme"; color-scheme: light; --accent: #e11d48; … }`,
+				"theme_css %s defines no themes", s.ThemeCSS)
+		} else {
+			builtin := map[string]bool{}
+			for _, t := range themes.Builtin() {
+				builtin[t.ID] = true
+			}
+			for _, t := range custom {
+				// A block with a built-in ID only adjusts that theme; a new theme must set every base colour.
+				if m := themes.Missing(b, t.ID); !builtin[t.ID] && len(m) > 0 {
+					r.warnf(s.Src, "server", "copy a complete theme from /themes.css and change it (see Documentation → Themes)",
+						"theme %q in %s does not set %s", t.ID, s.ThemeCSS, strings.Join(m, " "))
+				}
+			}
+		}
+	}
+	if s.Theme == "" {
+		s.Theme = themes.System
+	}
+	if s.Theme == themes.System {
+		return
+	}
+	ids := []string{themes.System}
+	for _, t := range themes.Merge(custom) {
+		if t.ID == s.Theme {
+			return
+		}
+		ids = append(ids, t.ID)
+	}
+	hint := r.suggest(s.Theme, ids)
+	if hint == "" {
+		hint = "available: " + strings.Join(ids, ", ")
+	}
+	r.errf(s.Src, "server", hint, "unknown theme %q", s.Theme)
+	s.Theme = themes.System
 }
 
 func (r *resolver) environments() {
@@ -342,7 +450,6 @@ func (r *resolver) suggest(bad string, options []string) string {
 }
 
 func (r *resolver) hosts() {
-	g := r.cfg.SSH
 	for _, h := range r.cfg.Hosts {
 		if h == nil {
 			continue
@@ -367,36 +474,7 @@ func (r *resolver) hosts() {
 		r.m.Hosts[h.Name] = h
 		r.m.HostOrder = append(r.m.HostOrder, h.Name)
 
-		// SSH
-		enabled := g.EnableForAllHosts
-		if h.SSH != nil {
-			enabled = true
-			if h.SSH.Enabled != nil {
-				enabled = *h.SSH.Enabled
-			}
-		}
-		if enabled {
-			t := &SSHTarget{Host: h.Name, Address: h.Address, Port: g.Port, User: g.User, KeyFile: g.KeyFile, PasswordEnv: g.PasswordEnv, UseAgent: g.UseAgent == nil || *g.UseAgent}
-			if h.SSH != nil {
-				if h.SSH.Port != 0 {
-					t.Port = h.SSH.Port
-				}
-				if h.SSH.User != "" {
-					t.User = h.SSH.User
-				}
-				if h.SSH.KeyFile != "" {
-					t.KeyFile = h.SSH.KeyFile
-				}
-				if h.SSH.PasswordEnv != "" {
-					t.PasswordEnv = h.SSH.PasswordEnv
-				}
-			}
-			if t.User == "" {
-				t.User = "iann"
-				r.warnf(h.Src, obj, "set ssh.user globally or per host", "no SSH user configured, defaulting to 'iann'")
-			}
-			r.m.HostSSH[h.Name] = t
-		}
+		r.connection(h)
 
 		// Host check
 		chk := h.Check
@@ -485,10 +563,11 @@ func (r *resolver) addObject(o *Object, h *Host, svc *Service) {
 	obj := o.Kind + " " + o.Key
 	// run_on
 	isNet := o.Command.Builtin != "" && NetworkBuiltins[o.Command.Builtin]
-	hasSSH := false
+	var conn *ConnTarget
 	if h != nil {
-		_, hasSSH = r.m.HostSSH[h.Name]
+		conn = r.m.HostConn[h.Name]
 	}
+	hasConn := conn != nil
 	switch {
 	case isNet:
 		o.RunOn = "local"
@@ -497,20 +576,23 @@ func (r *resolver) addObject(o *Object, h *Host, svc *Service) {
 			r.errf(o.Src, obj, "remote execution needs a host; bind the service to hosts or use run_on: local", "run_on: remote but service is not attached to a host")
 			return
 		}
-		if !hasSSH {
-			r.errf(o.Src, obj, fmt.Sprintf("add an 'ssh:' block to host %s or set ssh.enable_for_all_hosts", h.Name), "run_on: remote but host %s has no SSH configured", h.Name)
+		if !hasConn {
+			r.errf(o.Src, obj, fmt.Sprintf("give host %s a connection (e.g. an 'ssh:' block), or set defaults.connection", h.Name), "run_on: remote but host %s has no connection (its checks run on the IANN server)", h.Name)
 			return
 		}
 	case o.RunOn == "local":
 	default:
-		if hasSSH {
+		if hasConn {
 			o.RunOn = "remote"
 		} else {
 			o.RunOn = "local"
 		}
 	}
-	if o.Command.Builtin == "ssh" && !hasSSH {
-		r.errf(o.Src, obj, "configure ssh for the host", "builtin 'ssh' check requires the host to have SSH configured")
+	if b := o.Command.Builtin; (b == "ssh" || b == "connection") && !hasConn {
+		r.errf(o.Src, obj, "give the host a connection (e.g. an 'ssh:' block)", "builtin '%s' checks the host's connection, but the host has none", b)
+		return
+	}
+	if !r.builtinFitsOS(o, conn, obj) {
 		return
 	}
 	if o.MaxAttempts < 1 {
@@ -880,21 +962,63 @@ func (r *resolver) serviceOnHost(s *Service, ref string, h *Host, profile string
 	}
 }
 
+// LinuxDefaultGroup is the built-in service group of every host's Linux
+// basics: the checks the linux profile gives it (directly, or through a
+// profile that includes linux). Declaring a service group of this name
+// replaces it; `extend: true` adds to it. WindowsDefaultGroup is the same
+// for the windows profile.
+const (
+	LinuxDefaultGroup   = "linux-default"
+	WindowsDefaultGroup = "windows-default"
+)
+
+// defaultGroups are the built-in service groups of the built-in profiles.
+var defaultGroups = []struct{ group, profile, description string }{
+	{LinuxDefaultGroup, "linux", "Linux basics on every host with the linux profile: CPU, load, memory, swap, disks, inodes, disk I/O, processes, uptime, clock, systemd"},
+	{WindowsDefaultGroup, "windows", "Windows basics on every host with the windows profile: CPU, memory, disks, uptime, automatic services"},
+}
+
 func (r *resolver) serviceGroups() {
-	for _, g := range r.cfg.ServiceGroups {
-		if g == nil {
-			continue
+	builtin := map[string]bool{}
+	for _, d := range defaultGroups {
+		builtin[d.group] = true
+		for _, g := range r.cfg.ServiceGroups {
+			if g != nil && g.Name == d.group && !g.Extend {
+				builtin[d.group] = false // the user's own group wins
+			}
 		}
+		if builtin[d.group] {
+			r.m.ServiceGroups[d.group] = &Group{Name: d.group, Description: d.description}
+		}
+	}
+	// Declarations first, then the `extend: true` entries that add to them,
+	// so the order of files doesn't matter.
+	var ordered []*ServiceGroup
+	for _, ext := range []bool{false, true} {
+		for _, g := range r.cfg.ServiceGroups {
+			if g != nil && g.Extend == ext {
+				ordered = append(ordered, g)
+			}
+		}
+	}
+	for _, g := range ordered {
 		if g.Name == "" {
 			r.errf(g.Src, "service_group", "", "service group needs a name")
 			continue
 		}
-		if prev, dup := r.m.ServiceGroups[g.Name]; dup && prev.Src.File != "" {
-			r.errf(g.Src, "service_group "+g.Name, "", "duplicate service group (first at %s)", prev.Src)
+		grp, dup := r.m.ServiceGroups[g.Name]
+		switch {
+		case dup && g.Extend:
+			if grp.Description == "" {
+				grp.Description = g.Description
+			}
+		case dup && grp.Src.File != "":
+			r.errf(g.Src, "service_group "+g.Name, "to add members to it from this file, set 'extend: true'", "duplicate service group (first at %s)", grp.Src)
 			continue
+		default:
+			grp = &Group{Name: g.Name, Description: g.Description, Src: g.Src}
+			r.m.ServiceGroups[g.Name] = grp
 		}
-		grp := &Group{Name: g.Name, Description: g.Description, Src: g.Src}
-		r.m.ServiceGroups[g.Name] = grp
 		for _, pat := range g.Members {
 			matched := false
 			for _, o := range r.m.Objects {
@@ -918,6 +1042,11 @@ func (r *resolver) serviceGroups() {
 			}
 		}
 	}
+	for _, d := range defaultGroups {
+		if builtin[d.group] {
+			r.defaultGroupMembers(d.group, d.profile)
+		}
+	}
 	for _, o := range r.m.Objects {
 		if o.Kind != "service" {
 			continue
@@ -933,7 +1062,149 @@ func (r *resolver) serviceGroups() {
 	}
 }
 
+// defaultGroupMembers fills a built-in group such as linux-default: on each
+// host, the checks named like a service of the profile (linux) that come
+// from a profile which is, or includes, it. A host whose profile drops a
+// check (the wizard's linux-without-systemd) simply has fewer; one that
+// replaces a check keeps it in the group. The group goes away if nothing is
+// in it.
+func (r *resolver) defaultGroupMembers(group, profile string) {
+	grp := r.m.ServiceGroups[group]
+	basics := map[string]bool{}
+	if svcs, err := r.expandProfile(profile, nil); err == nil {
+		for _, s := range svcs {
+			basics[s.Name] = true
+		}
+	}
+	has := map[string]bool{}
+	for _, o := range r.m.Objects {
+		if o.Kind != "service" || o.Profile == "" || !basics[o.Name] {
+			continue
+		}
+		inc, seen := has[o.Profile]
+		if !seen {
+			inc = r.profileIncludes(o.Profile, profile, map[string]bool{})
+			has[o.Profile] = inc
+		}
+		if inc {
+			grp.Members = appendUnique(grp.Members, o.Key)
+			o.Groups = appendUnique(o.Groups, group)
+		}
+	}
+	if len(grp.Members) == 0 {
+		delete(r.m.ServiceGroups, group)
+	}
+}
+
+// profileIncludes reports whether profile name is want or includes it.
+func (r *resolver) profileIncludes(name, want string, seen map[string]bool) bool {
+	if name == want {
+		return true
+	}
+	if seen[name] {
+		return false
+	}
+	seen[name] = true
+	p := r.cfg.Profiles[name]
+	if p == nil {
+		return false
+	}
+	for _, inc := range p.Include {
+		if r.profileIncludes(inc, want, seen) {
+			return true
+		}
+	}
+	return false
+}
+
+// webhooks validates notifications.webhooks.
+func (r *resolver) webhooks() {
+	seen := map[string]bool{}
+	for i, w := range r.cfg.Notifications.Webhooks {
+		if w == nil {
+			continue
+		}
+		if w.Name == "" {
+			r.errf(w.Src, "webhook", "add 'name: ops-slack'; subscriptions refer to it with webhooks: [ops-slack]", "webhook %d needs a name", i+1)
+			continue
+		}
+		obj := "webhook " + w.Name
+		if seen[w.Name] {
+			r.errf(w.Src, obj, "", "duplicate webhook %q", w.Name)
+		}
+		seen[w.Name] = true
+		w.Type = strings.ToLower(strings.ReplaceAll(strings.TrimSpace(w.Type), "-", "_"))
+		switch w.Type {
+		case "":
+			w.Type = "generic"
+		case "msteams", "microsoft_teams":
+			w.Type = "teams"
+		case "googlechat", "gchat":
+			w.Type = "google_chat"
+		}
+		valid := false
+		for _, t := range WebhookTypes {
+			valid = valid || t == w.Type
+		}
+		if !valid {
+			hint := r.suggest(w.Type, WebhookTypes)
+			if hint == "" {
+				hint = "use " + strings.Join(WebhookTypes, ", ")
+			}
+			r.errf(w.Src, obj, hint, "unknown webhook type %q", w.Type)
+		}
+		switch {
+		case w.URL == "" && w.URLEnv == "":
+			r.errf(w.Src, obj, "set url, or url_env to read it from an environment variable (recommended: webhook URLs are secrets)", "webhook has no url")
+		case w.URL != "" && w.URLEnv != "":
+			r.errf(w.Src, obj, "", "set url or url_env, not both")
+		case w.URL != "":
+			if u, err := url.Parse(w.URL); err != nil || (u.Scheme != "http" && u.Scheme != "https") || u.Host == "" {
+				r.errf(w.Src, obj, "use a full URL such as https://hooks.slack.com/services/…", "invalid webhook url")
+			}
+		case os.Getenv(w.URLEnv) == "":
+			r.warnf(w.Src, obj, "export it in the environment IANN runs in", "environment variable %s (url_env) is not set; this webhook will fail", w.URLEnv)
+		}
+		for k, v := range w.Headers {
+			if _, missing := ExpandEnvRefs(v); len(missing) > 0 {
+				r.warnf(w.Src, obj, "", "header %s uses unset environment variable(s) %s", k, strings.Join(missing, ", "))
+			}
+		}
+		if w.Type != "generic" {
+			if w.Body != "" || w.Method != "" || w.ContentType != "" {
+				r.errf(w.Src, obj, "body, method and content_type are for type: generic; the "+w.Type+" format is built in", "%s webhook cannot set body, method or content_type", w.Type)
+			}
+		} else {
+			w.Method = strings.ToUpper(w.Method)
+			switch w.Method {
+			case "":
+				w.Method = "POST"
+			case "POST", "PUT", "PATCH":
+			default:
+				r.errf(w.Src, obj, "use POST, PUT or PATCH", "invalid method %q", w.Method)
+			}
+			if w.Body != "" {
+				if _, err := ParseWebhookBody(w.Name, w.Body); err != nil {
+					r.errf(w.Src, obj, "the body is a Go template; see Documentation → Notifications", "invalid body template: %v", err)
+				}
+			}
+		}
+		if w.Timeout == 0 {
+			w.Timeout = Duration(10 * time.Second)
+		}
+	}
+}
+
 func (r *resolver) subscriptions() {
+	hooks := map[string]bool{}
+	var hookNames []string
+	for _, w := range r.cfg.Notifications.Webhooks {
+		if w != nil && w.Name != "" {
+			hooks[w.Name] = true
+			hookNames = append(hookNames, w.Name)
+		}
+	}
+	emailSubs := false
 	for i, s := range r.cfg.Notifications.Subscriptions {
 		if s == nil {
 			continue
@@ -942,8 +1213,16 @@ func (r *resolver) subscriptions() {
 			s.Name = fmt.Sprintf("subscription-%d", i+1)
 		}
 		obj := "subscription " + s.Name
-		if len(s.To) == 0 {
-			r.errf(s.Src, obj, "add 'to: ops@example.com'", "subscription has no recipients")
+		if len(s.To) == 0 && len(s.Webhooks) == 0 {
+			r.errf(s.Src, obj, "add 'to: ops@example.com' or 'webhooks: [NAME]'", "subscription has no recipients")
+		}
+		if len(s.To) > 0 {
+			emailSubs = true
+		}
+		for _, w := range s.Webhooks {
+			if !hooks[w] {
+				r.errf(s.Src, obj, r.suggest(w, hookNames), "unknown webhook %q (define it under notifications.webhooks)", w)
+			}
 		}
 		for _, addr := range s.To {
 			if !strings.Contains(addr, "@") {
@@ -962,11 +1241,11 @@ func (r *resolver) subscriptions() {
 				r.warnf(s.Src, obj, "", "environment %q is not used by any host or service", e)
 			}
 		}
-		if s.Rollup == 0 {
+		if s.Rollup == 0 && !s.RollupSet {
 			s.Rollup = r.cfg.Notifications.DefaultRollup
 		}
 	}
-	if len(r.cfg.Notifications.Subscriptions) > 0 && r.cfg.Notifications.SMTP.Host == "" {
+	if emailSubs && r.cfg.Notifications.SMTP.Host == "" {
 		r.warnf(Source{}, "notifications", "configure notifications.smtp to send email; alerts are logged until then", "subscriptions defined but no SMTP server configured")
 	}
 }

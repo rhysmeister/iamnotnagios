@@ -1,0 +1,17 @@
+namespace: iann
+name: iann
+version: 1.0.0
+readme: README.md
+authors:
+  - Rhys Campbell (@rhysmeister)
+description: Configure IANN (I Am Not Nagios) monitoring through its configuration API - hosts, services, groups, checks, profiles, webhooks, subscriptions, Kubernetes clusters and global settings.
+license:
+  - GPL-3.0-or-later
+tags:
+  - monitoring
+  - iann
+  - observability
+dependencies: {}
+build_ignore:
+  - tests/output
+  - "*.tar.gz"

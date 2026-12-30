@@ -3,3 +3,12 @@
 /demo/
 data/
 *.tmp
+test/lab/.work/
+test/lab/vm/.vagrant/
+
+# ansible-test output in the collection
+ansible/ansible_collections/iann/iann/tests/output/
+
+# Python bytecode (ansible-test, ansible-doc)
+__pycache__/
+*.pyc

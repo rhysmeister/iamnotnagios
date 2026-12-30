@@ -29,13 +29,7 @@ import (
 )
 
 // Error is a classified SSH failure with an operator-friendly hint.
-type Error struct {
-	Kind string
-	Msg  string
-	Hint string
-}
-
-func (e *Error) Error() string { return e.Msg }
+type Error = status.ExecError
 
 // KnownKey is a trusted host key.
 type KnownKey struct {
@@ -69,9 +63,19 @@ type Manager struct {
 	known   map[string]*KnownKey
 	pending map[string]*PendingKey
 	clients map[string]*pooled
+	dialing map[string]*dialCall // one handshake per host at a time
 	cfg     config.SSHGlobal
 
 	OnKeyApproved func(hostPort string)
+}
+
+// dialCall is a connection being set up; checks that need the same host
+// wait for it instead of each starting a handshake (sshd drops connections
+// past MaxStartups, 10 by default, while they are unauthenticated).
+type dialCall struct {
+	done chan struct{}
+	p    *pooled
+	err  error
 }
 
 type pooled struct {
@@ -86,7 +90,7 @@ func New(dataDir string) (*Manager, error) {
 	if err := os.MkdirAll(dir, 0o700); err != nil {
 		return nil, err
 	}
-	m := &Manager{dir: dir, known: map[string]*KnownKey{}, pending: map[string]*PendingKey{}, clients: map[string]*pooled{}}
+	m := &Manager{dir: dir, known: map[string]*KnownKey{}, pending: map[string]*PendingKey{}, clients: map[string]*pooled{}, dialing: map[string]*dialCall{}}
 	keyPath := filepath.Join(dir, "id_ed25519")
 	data, err := os.ReadFile(keyPath)
 	if errors.Is(err, os.ErrNotExist) {
@@ -377,7 +381,14 @@ func (m *Manager) dial(ctx context.Context, t *config.SSHTarget, password string
 				Msg:  fmt.Sprintf("SSH authentication failed for %s@%s", t.User, t.HostPort()),
 				Hint: fmt.Sprintf("Install IANN's public key on %s (SSH & Keys > Install key, or 'iann ssh-install %s'), or check the user name.", t.Host, t.Host)}
 		}
-		return nil, &Error{Kind: status.ErrSSHDial, Msg: fmt.Sprintf("SSH handshake with %s failed: %v", t.HostPort(), err), Hint: "Is an SSH server listening on that port?"}
+		hint := "Is an SSH server listening on that port?"
+		if errors.Is(err, io.EOF) || strings.Contains(err.Error(), "connection reset") {
+			// sshd answered, then hung up: usually during login, after the key
+			// or password was accepted.
+			hint = "The SSH server closed the connection during login. Its log on the host says why (journalctl -u sshd, or /var/log/auth.log or /var/log/secure): " +
+				"often PAM account rules or a leftover /run/nologin (\"System is booting up\"), AllowUsers/DenyUsers, or MaxStartups when many connections arrive at once."
+		}
+		return nil, &Error{Kind: status.ErrSSHDial, Msg: fmt.Sprintf("SSH handshake with %s failed: %v", t.HostPort(), err), Hint: hint}
 	}
 	_ = conn.SetDeadline(time.Time{})
 	return ssh.NewClient(c, chans, reqs), nil
@@ -407,20 +418,43 @@ func (m *Manager) client(ctx context.Context, t *config.SSHTarget) (*pooled, err
 		m.mu.Unlock()
 		return p, nil
 	}
+	if d, ok := m.dialing[key]; ok {
+		m.mu.Unlock()
+		select {
+		case <-d.done:
+			return d.p, d.err
+		case <-ctx.Done():
+			return nil, ctx.Err()
+		}
+	}
+	d := &dialCall{done: make(chan struct{})}
+	m.dialing[key] = d
 	m.mu.Unlock()
-	c, err := m.dial(ctx, t, "", false)
-	if err != nil {
-		return nil, err
-	}
+
+	// Not tied to this check's context: other checks are waiting for it.
+	dctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), dialTimeout(ctx))
+	c, err := m.dial(dctx, t, "", false)
+	cancel()
 	m.mu.Lock()
-	defer m.mu.Unlock()
-	if p, ok := m.clients[key]; ok { // raced
-		c.Close()
-		return p, nil
+	delete(m.dialing, key)
+	if err == nil {
+		d.p = &pooled{client: c, sem: make(chan struct{}, 8), used: time.Now()}
+		m.clients[key] = d.p
 	}
-	p := &pooled{client: c, sem: make(chan struct{}, 8), used: time.Now()}
-	m.clients[key] = p
-	return p, nil
+	d.err = err
+	m.mu.Unlock()
+	close(d.done)
+	return d.p, d.err
+}
+
+// dialTimeout is how long the shared dial may take: the caller's deadline,
+// within 5s to 30s.
+func dialTimeout(ctx context.Context) time.Duration {
+	t := 30 * time.Second
+	if dl, ok := ctx.Deadline(); ok {
+		t = time.Until(dl)
+	}
+	return min(max(t, 5*time.Second), 30*time.Second)
 }
 
 func (m *Manager) drop(t *config.SSHTarget, p *pooled) {
@@ -447,15 +481,11 @@ func (m *Manager) reaper() {
 }
 
 // ExecResult is the raw outcome of a remote command.
-type ExecResult struct {
-	Stdout   string
-	Stderr   string
-	ExitCode int
-}
+type ExecResult = status.ExecResult
 
 // Run executes cmd on the target. A non-zero exit status is not an error.
 func (m *Manager) Run(ctx context.Context, t *config.SSHTarget, cmd string) (ExecResult, error) {
-	for attempt := 0; attempt < 2; attempt++ {
+	for attempt, busy := 0, 0; attempt < 2; {
 		p, err := m.client(ctx, t)
 		if err != nil {
 			return ExecResult{}, err
@@ -467,8 +497,26 @@ func (m *Manager) Run(ctx context.Context, t *config.SSHTarget, cmd string) (Exe
 		}
 		res, err, retry := m.runOn(ctx, p, cmd)
 		<-p.sem
+		var refused *ssh.OpenChannelError
+		if errors.As(err, &refused) && busy < 20 {
+			// The host refused a session (sshd's MaxSessions, which can count
+			// sessions IANN has just closed). The connection is fine and other
+			// checks are using it: wait for one to finish and try again.
+			busy++
+			select {
+			case <-time.After(time.Duration(50*busy) * time.Millisecond):
+				continue
+			case <-ctx.Done():
+				return ExecResult{}, &Error{Kind: status.ErrTimeout, Msg: "timed out waiting for " + t.Host + " to allow another SSH session (MaxSessions in sshd_config)"}
+			}
+		}
+		if refused != nil {
+			return ExecResult{}, &Error{Kind: status.ErrExec, Msg: "the host keeps refusing SSH sessions: " + refused.Error(),
+				Hint: "sshd allows MaxSessions (default 10) sessions per connection; IANN uses up to 8. Check MaxSessions in sshd_config on the host."}
+		}
 		if retry {
 			m.drop(t, p)
+			attempt++
 			continue
 		}
 		return res, err
@@ -479,6 +527,10 @@ func (m *Manager) Run(ctx context.Context, t *config.SSHTarget, cmd string) (Exe
 func (m *Manager) runOn(ctx context.Context, p *pooled, cmd string) (ExecResult, error, bool) {
 	sess, err := p.client.NewSession()
 	if err != nil {
+		var refused *ssh.OpenChannelError
+		if errors.As(err, &refused) {
+			return ExecResult{}, err, false // the connection works; the host said no
+		}
 		return ExecResult{}, err, true // stale connection: reconnect once
 	}
 	defer sess.Close()
@@ -559,29 +611,39 @@ func (m *Manager) Install(ctx context.Context, t *config.SSHTarget, password str
 	return nil
 }
 
-// Diagnose step-by-step tests connectivity and returns a readable report.
-type DiagStep struct {
-	Step   string `json:"step"`
-	OK     bool   `json:"ok"`
-	Detail string `json:"detail"`
-	Hint   string `json:"hint,omitempty"`
+// Exec runs one command over a new, unpooled connection, logging in with
+// password (if given) as well as IANN's keys. Like Install it is started by
+// an operator who is setting the host up, so a new host key is trusted
+// unless a known key has changed. The host wizard uses it to discover a
+// host before it is in the configuration.
+func (m *Manager) Exec(ctx context.Context, t *config.SSHTarget, password, cmd string) (ExecResult, error) {
+	c, err := m.dial(ctx, t, password, true)
+	if err != nil {
+		return ExecResult{}, err
+	}
+	defer c.Close()
+	res, err, _ := m.runOn(ctx, &pooled{client: c}, cmd)
+	return res, err
 }
+
+// DiagStep is one step of a connection diagnosis.
+type DiagStep = status.DiagStep
 
 func (m *Manager) Diagnose(ctx context.Context, t *config.SSHTarget) []DiagStep {
 	var steps []DiagStep
 	addrs, err := net.DefaultResolver.LookupHost(ctx, t.Address)
 	if err != nil {
-		return append(steps, DiagStep{"DNS lookup " + t.Address, false, err.Error(), "check the host's 'address'"})
+		return append(steps, DiagStep{Step: "DNS lookup " + t.Address, Detail: err.Error(), Hint: "check the host's 'address'"})
 	}
-	steps = append(steps, DiagStep{"DNS lookup " + t.Address, true, strings.Join(addrs, ", "), ""})
+	steps = append(steps, DiagStep{Step: "DNS lookup " + t.Address, OK: true, Detail: strings.Join(addrs, ", ")})
 	d := net.Dialer{Timeout: 5 * time.Second}
 	conn, err := d.DialContext(ctx, "tcp", t.HostPort())
 	if err != nil {
 		e := classifyDial(t, err).(*Error)
-		return append(steps, DiagStep{"TCP connect " + t.HostPort(), false, err.Error(), e.Hint})
+		return append(steps, DiagStep{Step: "TCP connect " + t.HostPort(), Detail: err.Error(), Hint: e.Hint})
 	}
 	conn.Close()
-	steps = append(steps, DiagStep{"TCP connect " + t.HostPort(), true, "port open", ""})
+	steps = append(steps, DiagStep{Step: "TCP connect " + t.HostPort(), OK: true, Detail: "port open"})
 	m.mu.Lock()
 	m.dropClientsLocked(t.HostPort())
 	m.mu.Unlock()
@@ -592,10 +654,10 @@ func (m *Manager) Diagnose(ctx context.Context, t *config.SSHTarget) []DiagStep 
 		if errors.As(err, &se) {
 			hint = se.Hint
 		}
-		return append(steps, DiagStep{"SSH login as " + t.User, false, err.Error(), hint})
+		return append(steps, DiagStep{Step: "SSH login as " + t.User, Detail: err.Error(), Hint: hint})
 	}
-	steps = append(steps, DiagStep{"SSH login as " + t.User, true, "authenticated", ""})
+	steps = append(steps, DiagStep{Step: "SSH login as " + t.User, OK: true, Detail: "authenticated"})
 	out := strings.TrimSpace(strings.Replace(res.Stdout, "IANN_OK", "", 1))
-	steps = append(steps, DiagStep{"Run command", res.ExitCode == 0, out, ""})
+	steps = append(steps, DiagStep{Step: "Run command", OK: res.ExitCode == 0, Detail: out})
 	return steps
 }

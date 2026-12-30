@@ -41,6 +41,10 @@ Usage:
   iann user add NAME [-role admin|operator|viewer] [-email E] [-env prod,dev]
   iann user passwd NAME           set a user's password
   iann user list
+  iann token create USER -name N [-expires 90d]
+                                  create an API token (for scripts and Ansible); printed once
+  iann token list [USER]          list API tokens
+  iann token revoke ID            revoke an API token
   iann ssh-key                    print IANN's SSH public key
   iann ssh-install [-c config] HOST [-user U]
                                   install IANN's key on HOST (asks for the password once)
@@ -71,6 +75,8 @@ func main() {
 		err = cmdList(args)
 	case "user", "users":
 		err = cmdUser(args)
+	case "token", "tokens":
+		err = cmdToken(args)
 	case "ssh-key":
 		err = cmdSSHKey(args)
 	case "k8s", "kubernetes", "kube":
@@ -301,6 +307,70 @@ func readPassword(prompt string) (string, error) {
 	}
 	line, err := bufio.NewReader(os.Stdin).ReadString('\n')
 	return strings.TrimRight(line, "\r\n"), err
+}
+
+func cmdToken(args []string) error {
+	if len(args) == 0 {
+		return errors.New("usage: iann token create|list|revoke ...")
+	}
+	sub, args := args[0], args[1:]
+	fs := flag.NewFlagSet("token", flag.ExitOnError)
+	cfg := configFlag(fs)
+	name := fs.String("name", "", "what the token is for, e.g. ansible")
+	expires := fs.String("expires", "90d", "lifetime: 30d, 90d, 1y, 12h, or never")
+	pos := parseFlags(fs, args)
+	store, err := openUsers(*cfg)
+	if err != nil {
+		return err
+	}
+	switch sub {
+	case "create":
+		if len(pos) != 1 || *name == "" {
+			return errors.New("usage: iann token create USER -name N [-expires 90d]")
+		}
+		ttl, err := auth.ParseTTL(*expires)
+		if err != nil {
+			return err
+		}
+		secret, t, err := store.CreateToken(pos[0], *name, ttl)
+		if err != nil {
+			return err
+		}
+		exp := "never expires"
+		if !t.Expires.IsZero() {
+			exp = "expires " + t.Expires.Format("2006-01-02")
+		}
+		fmt.Fprintf(os.Stderr, "Token %s (%s) for %s, %s. It is shown only now:\n", t.Name, t.ID, t.Username, exp)
+		fmt.Println(secret)
+		return nil
+	case "list":
+		user := ""
+		if len(pos) > 0 {
+			user = pos[0]
+		}
+		for _, t := range store.Tokens(user) {
+			exp, used := "never", "never"
+			if !t.Expires.IsZero() {
+				exp = t.Expires.Format("2006-01-02")
+			}
+			if !t.LastUsed.IsZero() {
+				used = t.LastUsed.Format("2006-01-02 15:04")
+			}
+			fmt.Printf("%-12s %-16s %-20s expires=%-10s used=%s\n", t.ID, t.Name, t.Username, exp, used)
+		}
+		return nil
+	case "revoke":
+		if len(pos) != 1 {
+			return errors.New("usage: iann token revoke ID")
+		}
+		t, err := store.RevokeToken(pos[0], "")
+		if err != nil {
+			return err
+		}
+		fmt.Printf("revoked %s (%s of %s)\n", t.ID, t.Name, t.Username)
+		return nil
+	}
+	return fmt.Errorf("unknown token command %q", sub)
 }
 
 func cmdUser(args []string) error {

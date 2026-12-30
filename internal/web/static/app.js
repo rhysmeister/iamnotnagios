@@ -36,7 +36,7 @@ const clock = (t) => new Date(t).toLocaleTimeString([], { hour: '2-digit', minut
 const dateTime = (t) => (zeroTime(t) ? '—' : new Date(t).toLocaleString());
 
 const I = {
-  logo: '<svg viewBox="0 0 64 64"><defs><linearGradient id="lg" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#22d3ee"/><stop offset="1" stop-color="#8b5cf6"/></linearGradient></defs><rect width="64" height="64" rx="16" fill="rgba(56,189,248,.08)" stroke="rgba(148,163,184,.2)"/><path d="M8 36h12l6-16 10 28 6-16h14" fill="none" stroke="url(#lg)" stroke-width="5" stroke-linecap="round" stroke-linejoin="round"/></svg>',
+  logo: '<svg viewBox="0 0 64 64"><defs><linearGradient id="lg" x1="0" y1="0" x2="1" y2="1"><stop offset="0" style="stop-color:var(--accent)"/><stop offset="1" style="stop-color:var(--accent2)"/></linearGradient></defs><rect width="64" height="64" rx="16" style="fill:color-mix(in srgb, var(--accent) 8%, transparent);stroke:var(--border2)"/><path d="M8 36h12l6-16 10 28 6-16h14" fill="none" stroke="url(#lg)" stroke-width="5" stroke-linecap="round" stroke-linejoin="round"/></svg>',
   overview: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="3" width="7" height="9" rx="1.5"/><rect x="14" y="3" width="7" height="5" rx="1.5"/><rect x="14" y="12" width="7" height="9" rx="1.5"/><rect x="3" y="16" width="7" height="5" rx="1.5"/></svg>',
   alert: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M10.3 3.9 1.8 18a2 2 0 0 0 1.7 3h17a2 2 0 0 0 1.7-3L13.7 3.9a2 2 0 0 0-3.4 0z"/><path d="M12 9v4M12 17h.01"/></svg>',
   host: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="2" y="3" width="20" height="7" rx="2"/><rect x="2" y="14" width="20" height="7" rx="2"/><path d="M6 6.5h.01M6 17.5h.01"/></svg>',
@@ -49,8 +49,7 @@ const I = {
   mail: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="2" y="4" width="20" height="16" rx="2"/><path d="m22 7-10 6L2 7"/></svg>',
   users: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M17 21v-2a4 4 0 0 0-4-4H5a4 4 0 0 0-4 4v2"/><circle cx="9" cy="7" r="4"/><path d="M23 21v-2a4 4 0 0 0-3-3.9M16 3.1a4 4 0 0 1 0 7.8"/></svg>',
   search: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><circle cx="11" cy="11" r="7"/><path d="m21 21-4.3-4.3"/></svg>',
-  sun: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><circle cx="12" cy="12" r="4"/><path d="M12 2v2M12 20v2M4.9 4.9l1.4 1.4M17.7 17.7l1.4 1.4M2 12h2M20 12h2M4.9 19.1l1.4-1.4M17.7 6.3l1.4-1.4"/></svg>',
-  moon: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M21 12.8A9 9 0 1 1 11.2 3a7 7 0 0 0 9.8 9.8z"/></svg>',
+  palette: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3a9 9 0 1 0 0 18c1.1 0 1.8-.8 1.8-1.8 0-.5-.2-.9-.5-1.2-.3-.3-.5-.7-.5-1.2 0-1 .8-1.8 1.8-1.8H17a4 4 0 0 0 4-4c0-4.4-4-8-9-8z"/><circle cx="7.5" cy="11" r="1.2" fill="currentColor"/><circle cx="10.5" cy="7.2" r="1.2" fill="currentColor"/><circle cx="15" cy="7.5" r="1.2" fill="currentColor"/></svg>',
   logout: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M9 21H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h4M16 17l5-5-5-5M21 12H9"/></svg>',
   refresh: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M21 12a9 9 0 1 1-2.6-6.4L21 8"/><path d="M21 3v5h-5"/></svg>',
   check: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round"><path d="M20 6 9 17l-5-5"/></svg>',
@@ -109,6 +108,7 @@ function derive() {
   }
 }
 const inEnv = (env) => !S.env || env === S.env;
+function setEnv(env) { S.env = env; localStorage.setItem('iann.env', env); }
 const visStates = () => [...S.states.values()].filter((s) => inEnv(s.environment));
 const visHosts = () => D.hosts.filter((h) => inEnv(h.environment));
 function hostRollup(name) {
@@ -162,8 +162,8 @@ function sparkline(points, w = 600, h = 60) {
   const step = w / (points.length - 1);
   const xy = points.map((p, i) => [i * step, h - 4 - (p.d / max) * (h - 10)]);
   const line = xy.map((p, i) => (i ? 'L' : 'M') + p[0].toFixed(1) + ' ' + p[1].toFixed(1)).join(' ');
-  return `<svg class="spark" viewBox="0 0 ${w} ${h}" preserveAspectRatio="none"><defs><linearGradient id="sg" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#38bdf8" stop-opacity=".35"/><stop offset="1" stop-color="#38bdf8" stop-opacity="0"/></linearGradient></defs>
-    <path d="${line} L ${w} ${h} L 0 ${h} Z" fill="url(#sg)"/><path d="${line}" fill="none" stroke="#38bdf8" stroke-width="2" vector-effect="non-scaling-stroke"/></svg>`;
+  return `<svg class="spark" viewBox="0 0 ${w} ${h}" preserveAspectRatio="none"><defs><linearGradient id="sg" x1="0" y1="0" x2="0" y2="1"><stop offset="0" style="stop-color:var(--accent)" stop-opacity=".35"/><stop offset="1" style="stop-color:var(--accent)" stop-opacity="0"/></linearGradient></defs>
+    <path d="${line} L ${w} ${h} L 0 ${h} Z" fill="url(#sg)"/><path d="${line}" fill="none" style="stroke:var(--accent)" stroke-width="2" vector-effect="non-scaling-stroke"/></svg>`;
 }
 const emptyBox = (big, text, good) => `<div class="empty ${good ? 'good' : ''}"><div class="big">${big}</div>${text}</div>`;
 const spinner = '<span class="spinner spin-sm"></span>';
@@ -192,12 +192,22 @@ function showLogin(msg) {
   S.me = null;
   $('#app').innerHTML = `<div class="login-wrap"><form class="login-card fade-in" id="login">
     <h1>IANN</h1><div class="tag">I Am Not Nagios · infrastructure monitoring</div>
-    <svg class="pulse-line" viewBox="0 0 316 40" width="100%"><path d="M0 22h90l12-16 16 30 14-24 10 10h174" fill="none" stroke="url(#pl)" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round"/><defs><linearGradient id="pl"><stop offset="0" stop-color="#22d3ee"/><stop offset="1" stop-color="#8b5cf6"/></linearGradient></defs></svg>
+    <svg class="pulse-line" viewBox="0 0 316 40" width="100%"><path d="M0 22h90l12-16 16 30 14-24 10 10h174" fill="none" stroke="url(#pl)" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round"/><defs><linearGradient id="pl"><stop offset="0" style="stop-color:var(--accent)"/><stop offset="1" style="stop-color:var(--accent2)"/></linearGradient></defs></svg>
     ${msg ? `<div class="err-box">${esc(msg)}</div>` : '<div id="lerr"></div>'}
     <label class="field"><span>Username</span><input name="username" autocomplete="username" required autofocus></label>
     <label class="field"><span>Password</span><input name="password" type="password" autocomplete="current-password" required></label>
     <button class="btn primary block" type="submit">Sign in</button>
+    <div id="sso"></div>
   </form></div>`;
+  // Single sign-on, if configured. Its errors come back as ?sso_error=.
+  const ssoErr = new URLSearchParams(location.search).get('sso_error');
+  if (ssoErr) {
+    history.replaceState(null, '', location.pathname + location.hash);
+    const box = $('#lerr') || $('.err-box'); box.className = 'err-box'; box.textContent = ssoErr;
+  }
+  fetch('/api/auth/methods').then((r) => r.json()).then((m) => {
+    if (m.oidc && $('#sso')) $('#sso').innerHTML = `<div class="login-or"><span>or</span></div><a class="btn block" href="/api/oidc/login">${esc(m.oidc.label)}</a>`;
+  }).catch(() => {});
   $('#login').addEventListener('submit', async (e) => {
     e.preventDefault();
     const f = new FormData(e.target);
@@ -230,12 +240,41 @@ function showChangePassword() {
   });
 }
 
+// ───────────────────────────────────────────────────────────── themes
+/* Theme picker, shown in the top bar ('list') and on the profile page ('grid').
+ * Swatches are read from the theme's CSS, so custom themes need no JS. */
+function themeSwatch(id) {
+  if (id === 'system') {
+    const d = IANN_THEME.swatch('dark'); const l = IANN_THEME.swatch('light');
+    return `<span class="tsw split" style="--a:${d.bg};--b:${l.bg}"><i style="background:${d.accent}"></i><i style="background:${l.accent}"></i></span>`;
+  }
+  const c = IANN_THEME.swatch(id);
+  return `<span class="tsw" style="background:${c.bg};border-color:${c.border}"><b style="background:${c.panel}"><u style="background:linear-gradient(90deg, ${c.accent}, ${c.accent2})"></u></b>`
+    + `<i style="background:${c.ok}"></i><i style="background:${c.warn}"></i><i style="background:${c.crit}"></i></span>`;
+}
+function themePicker(mode) {
+  const T = window.IANN_THEME;
+  if (!T) return '';
+  const choice = T.choice(); const def = T.serverDefault();
+  const opts = [{ id: 'system', label: 'System', scheme: 'follows your OS' }, ...T.list()];
+  const items = opts.map((t) => {
+    const sub = t.id === 'system' ? 'light or dark, as your OS' : (t.custom ? 'custom · ' : '') + t.scheme;
+    return `<button type="button" class="theme-opt${t.id === choice ? ' on' : ''}" data-theme-pick="${esc(t.id)}" role="menuitemradio" aria-checked="${t.id === choice}">
+      ${themeSwatch(t.id)}<span class="tl"><b>${esc(t.label)}</b><small>${esc(sub)}${t.id === def ? ' · default' : ''}</small></span>${t.id === choice ? `<span class="tck">${I.check}</span>` : ''}</button>`;
+  }).join('');
+  return `<div class="theme-${mode}">${items}</div>`;
+}
+function refreshThemePickers() {
+  document.querySelectorAll('.theme-list, .theme-grid').forEach((el) => { el.outerHTML = themePicker(el.classList.contains('theme-grid') ? 'grid' : 'list'); });
+  const r = $('#theme-reset'); if (r) r.hidden = IANN_THEME.isDefault();
+}
+if (window.IANN_THEME) IANN_THEME.onChange(refreshThemePickers);
+
 // ───────────────────────────────────────────────────────────── shell
 function navItem(href, icon, label, badge = '') {
   return `<a href="${href}" data-nav="${href}">${icon}<span>${label}</span>${badge}</a>`;
 }
 function renderShell() {
-  const theme = document.documentElement.dataset.theme;
   $('#app').innerHTML = `<div class="shell">
   <aside class="side">
     <div class="brand">${I.logo}<div><b>IANN</b><small>I Am Not Nagios</small></div></div>
@@ -251,15 +290,16 @@ function renderShell() {
     <header class="topbar">
       <div class="search">${I.search}<input id="q" placeholder="Search hosts, services, groups…" autocomplete="off"><kbd>/</kbd><div class="search-results" id="qr"></div></div>
       <div class="envbar" id="envbar"></div>
-      <button class="icon-btn" id="theme" title="Toggle theme">${theme === 'dark' ? I.sun : I.moon}</button>
+      <div class="theme-menu"><button class="icon-btn" id="theme" title="Theme" aria-haspopup="true" aria-expanded="false">${I.palette}</button><div class="theme-pop" id="theme-pop" role="menu"></div></div>
       <button class="icon-btn" id="logout" title="Sign out">${I.logout}</button>
     </header>
     <main class="page" id="page"></main>
   </div></div><div id="tip"></div>`;
-  $('#theme').onclick = () => {
-    const t = document.documentElement.dataset.theme === 'dark' ? 'light' : 'dark';
-    document.documentElement.dataset.theme = t; localStorage.setItem('iann.theme', t);
-    $('#theme').innerHTML = t === 'dark' ? I.sun : I.moon;
+  $('#theme').onclick = (e) => {
+    e.stopPropagation();
+    const pop = $('#theme-pop'); const open = !pop.classList.contains('open');
+    if (open) pop.innerHTML = `<div class="theme-pop-h">Theme</div>${themePicker('list')}<a class="small" href="#/profile">More in your profile →</a>`;
+    pop.classList.toggle('open', open); $('#theme').setAttribute('aria-expanded', open);
   };
   $('#logout').onclick = async () => { await api('POST', '/api/logout').catch(() => {}); showLogin(); };
   setupSearch();
@@ -348,9 +388,12 @@ const routes = [
   [/^#\/?$/, () => viewOverview()],
   [/^#\/problems$/, () => viewProblems()],
   [/^#\/hosts$/, () => viewHosts()],
+  [/^#\/hosts\/add$/, () => viewAddHosts()],
   [/^#\/host\/(.+)$/, (m) => viewHost(decodeURIComponent(m[1]))],
   [/^#\/services$/, () => viewServices()],
   [/^#\/object\/(.+)$/, (m) => viewObject(decodeURIComponent(m[1]))],
+  [/^#\/new\/(hostgroup|service|servicegroup)$/, (m) => viewObjectForm(m[1])],
+  [/^#\/edit\/(hostgroup|service|servicegroup)\/(.+)$/, (m) => viewObjectForm(m[1], decodeURIComponent(m[2]))],
   [/^#\/hostgroups$/, () => viewGroups('host')],
   [/^#\/hostgroup\/(.+)$/, (m) => viewGroup('host', decodeURIComponent(m[1]))],
   [/^#\/servicegroups$/, () => viewGroups('service')],
@@ -420,7 +463,7 @@ function viewOverview() {
       const unhandled = probs.filter((s) => !s.acked && s.state_type === 'HARD' && !s.host_down);
       const hostsDown = states.filter((s) => s.kind === 'host' && s.status === 'CRITICAL' && s.state_type === 'HARD');
       const worstNow = unhandled.reduce((a, s) => worst(a, s.status), 'OK');
-      const glow = { OK: 'rgba(34,197,94,.16)', WARNING: 'rgba(245,158,11,.16)', CRITICAL: 'rgba(239,68,68,.18)', UNKNOWN: 'rgba(168,85,247,.16)' }[worstNow];
+      const glow = { OK: 'color-mix(in srgb, var(--ok) 16%, transparent)', WARNING: 'color-mix(in srgb, var(--warn) 16%, transparent)', CRITICAL: 'color-mix(in srgb, var(--crit) 18%, transparent)', UNKNOWN: 'color-mix(in srgb, var(--unk) 16%, transparent)' }[worstNow];
       let headline = 'All systems operational';
       let verdict = `${states.length} checks across ${visHosts().length} hosts${S.env ? ' in ' + S.env : ''} are healthy.`;
       if (!states.length) { headline = 'Nothing to monitor yet'; verdict = 'Add hosts and services to your configuration.'; }
@@ -574,7 +617,7 @@ function applySort(list, view, getters, def) {
 function viewHosts() {
   S.f.hstate = S.f.hstate || '';
   return {
-    head: pageHead('Hosts', 'Every machine IANN knows about, with the health of everything running on it.'),
+    head: pageHead('Hosts', 'Every machine IANN knows about, with the health of everything running on it.', can('manage_hosts') ? `<a class="btn primary" href="#/hosts/add">${I.host.replace('<svg', '<svg width="15" height="15"')} Add hosts</a>` : ''),
     body() {
       let hosts = visHosts();
       const rows = hosts.map((h) => ({ h, st: hostRollup(h.name), hs: S.states.get(h.name), svcs: D.svcByHost.get(h.name) || [] }));
@@ -585,9 +628,11 @@ function viewHosts() {
       if (S.f.hq) { const t = S.f.hq.toLowerCase(); list = list.filter((r) => (r.h.name + ' ' + r.h.address + ' ' + (r.h.description || '') + ' ' + r.h.groups.join(' ')).toLowerCase().includes(t)); }
       list = applySort(list, 'h', { state: (r) => -RANK[r.st], name: (r) => r.h.name, env: (r) => r.h.environment, address: (r) => r.h.address }, 'state');
       const groups = [...new Set(hosts.flatMap((h) => h.groups))].sort();
+      const nHidden = D.hosts.length - hosts.length;
+      const hiddenNote = nHidden ? `<div class="hint" style="margin:0 0 10px">${nHidden} more host${nHidden === 1 ? ' is' : 's are'} in other environments, hidden by the environment filter <b>${esc(S.env)}</b>. <span class="chip" data-env="">Show all environments</span></div>` : '';
       return `<div class="filters">${seg('hstate', [['', 'All', rows.length], ['problems', 'With problems', nProb]], S.f.hstate)}
         <select data-f="hgroup"><option value="">All groups</option>${groups.map((g) => `<option ${S.f.hgroup === g ? 'selected' : ''}>${esc(g)}</option>`).join('')}</select>
-        <input type="search" placeholder="Filter hosts…" data-f="hq" value="${esc(S.f.hq || '')}"></div>
+        <input type="search" placeholder="Filter hosts…" data-f="hq" value="${esc(S.f.hq || '')}"></div>${hiddenNote}
         <div class="card table-wrap"><table class="tbl"><thead><tr>${sortTh('h', 'state', '')}${sortTh('h', 'name', 'Host')}${sortTh('h', 'address', 'Address')}${sortTh('h', 'env', 'Env')}<th>Groups</th><th>Services</th><th>Host check</th><th>Checked</th></tr></thead><tbody>
         ${list.map(({ h, st, hs, svcs }) => { const sc = counts(svcs); return `<tr class="click st-row s-${st}" data-go="#/host/${enc(h.name)}">
           <td style="width:30px">${dot(st)}</td>
@@ -631,11 +676,12 @@ function viewHost(name) {
       </div><div class="grid" style="align-content:start">
         <div class="card"><div class="card-h"><h3>Details</h3></div><div class="card-b"><dl class="kv">
           <dt>Address</dt><dd class="mono">${esc(h.address)}</dd><dt>Environment</dt><dd>${envTag(h.environment)}</dd>
-          <dt>Remote execution</dt><dd>${h.ssh ? `SSH <span class="mono">${esc(h.ssh.user)}@${esc(h.ssh.address)}:${h.ssh.port}</span>` : '<span class="dim">none – host checks run on the IANN server</span>'}</dd>
+          <dt>Connection</dt><dd>${connLabel(h)}</dd>
           ${h.tags && h.tags.length ? `<dt>Tags</dt><dd>${h.tags.map((t) => `<span class="tag">${esc(t)}</span>`).join(' ')}</dd>` : ''}
           ${h.notes ? `<dt>Notes</dt><dd>${esc(h.notes)}</dd>` : ''}
-          <dt>Defined at</dt><dd>${srcLink(h.src)}</dd></dl>
-          ${h.ssh && can('test_ssh') ? `<div class="row mt"><button class="btn" data-act="diagnose" data-host="${esc(name)}">Test SSH connection</button>${can('manage_ssh') ? `<button class="btn" data-act="install-key" data-host="${esc(name)}">Install IANN key…</button>` : ''}</div>` : ''}
+          <dt>Defined at</dt><dd>${srcLink(h.src)}${h.registered ? ' <span class="tag">host wizard</span>' : ''}</dd></dl>
+          ${h.conn && can('test_ssh') ? `<div class="row mt"><button class="btn" data-act="diagnose" data-host="${esc(name)}">Test connection</button>${h.ssh && can('manage_ssh') ? `<button class="btn" data-act="install-key" data-host="${esc(name)}">Install IANN key…</button>` : ''}</div>` : ''}
+          ${h.registered && can('manage_hosts') ? `<div class="row mt"><button class="btn danger" data-act="remove-registered" data-host="${esc(name)}">Remove host…</button></div>` : ''}
         </div></div>
         <div class="card"><div class="card-h"><h3>Recent events</h3></div><div class="card-b flush" style="max-height:400px;overflow:auto">${timeline(evs)}</div></div>
       </div></div>`;
@@ -652,9 +698,18 @@ function srcLink(src) {
 function viewServices() {
   S.f.sstate = S.f.sstate || '';
   return {
-    head: pageHead('Services', 'Every service check – attached to hosts or standalone (like public websites).'),
+    head: pageHead('Services', 'Every service check – attached to hosts or standalone (like public websites).', can('edit_config') ? '<a class="btn primary" href="#/new/service">+ New service</a>' : ''),
+    mount() {
+      // Services added in the UI, including any that match no host yet.
+      if (can('edit_config')) api('GET', '/api/objects').then((r) => { S.cache.uiServices = (r.objects.services || []).map((x) => x.name); refresh(); }).catch(() => {});
+    },
     body() {
       const all = visStates().filter((s) => s.kind === 'service');
+      const ui = can('edit_config') ? (S.cache.uiServices || []) : [];
+      const uiCard = ui.length ? `<div class="card" style="margin-bottom:14px"><div class="card-h"><h3>Added in the web UI</h3><span class="dim small">Click one to change or delete it.</span></div><div class="card-b"><div class="wz-chips">${ui.map((n) => {
+        const k = all.filter((s) => s.name === n && uiDefined(s.src)).length;
+        return `<a class="wz-chip o-chip-link" href="#/edit/service/${enc(n)}">${esc(n)} <span class="dim small">${k ? `${k} check${k === 1 ? '' : 's'}` : 'no hosts match'}</span></a>`;
+      }).join('')}</div></div></div>` : '';
       const c = counts(all);
       let list = all;
       if (S.f.sstate) list = list.filter((s) => s.status === S.f.sstate);
@@ -662,7 +717,7 @@ function viewServices() {
       if (S.f.sq) { const t = S.f.sq.toLowerCase(); list = list.filter((s) => (s.key + ' ' + s.output + ' ' + s.check).toLowerCase().includes(t)); }
       list = applySort(list, 's', { state: (s) => -RANK[s.status], name: (s) => s.name, host: (s) => s.host || '', env: (s) => s.environment, changed: (s) => -new Date(s.last_state_change), ms: (s) => s.duration_ms }, 'state');
       const groups = [...new Set(all.flatMap((s) => s.groups || []))].sort();
-      return `<div class="filters">${seg('sstate', [['', 'All', all.length], ['CRITICAL', 'Critical', c.CRITICAL], ['WARNING', 'Warning', c.WARNING], ['UNKNOWN', 'Unknown', c.UNKNOWN], ['OK', 'OK', c.OK], ['PENDING', 'Pending', c.PENDING]], S.f.sstate)}
+      return `${uiCard}<div class="filters">${seg('sstate', [['', 'All', all.length], ['CRITICAL', 'Critical', c.CRITICAL], ['WARNING', 'Warning', c.WARNING], ['UNKNOWN', 'Unknown', c.UNKNOWN], ['OK', 'OK', c.OK], ['PENDING', 'Pending', c.PENDING]], S.f.sstate)}
         <select data-f="sgroup"><option value="">All service groups</option>${groups.map((g) => `<option ${S.f.sgroup === g ? 'selected' : ''}>${esc(g)}</option>`).join('')}</select>
         <input type="search" placeholder="Filter services…" data-f="sq" value="${esc(S.f.sq || '')}"></div>
         <div class="card table-wrap"><table class="tbl"><thead><tr>${sortTh('s', 'state', 'State')}${sortTh('s', 'name', 'Service')}${sortTh('s', 'host', 'Host')}${sortTh('s', 'env', 'Env')}<th>Output</th>${sortTh('s', 'changed', 'For')}${sortTh('s', 'ms', 'Took')}<th>Checked</th></tr></thead><tbody>
@@ -716,6 +771,7 @@ function viewObject(key) {
         can('ack') && isProblem(s) && !s.acked ? `<button class="btn" data-act="ack" data-key="${esc(key)}">Acknowledge</button>` : '',
         can('ack') && s.acked ? `<button class="btn" data-act="unack" data-key="${esc(key)}">Remove ack</button>` : '',
         s.notes_url ? `<a class="btn" href="${esc(s.notes_url)}" target="_blank" rel="noopener">Runbook ↗</a>` : '',
+        s.kind === 'service' && !s.cluster ? objectEditButtons('service', s.name, s.src) : '',
       ].join('');
       return `<div class="crumbs">${crumbs}</div>
       <div class="card detail-hero s-${s.status}"><div class="big-state">${STATE_ICON[s.status]}</div>
@@ -727,7 +783,7 @@ function viewObject(key) {
       ${t ? testPanel(t) : ''}
       <div class="grid g-main mt"><div class="grid" style="align-content:start">
         ${s.long_output ? `<div class="card"><div class="card-h"><h3>Full output</h3></div><div class="card-b"><pre class="pre">${esc(s.long_output)}</pre></div></div>` : ''}
-        ${s.stderr ? `<div class="card"><div class="card-h"><h3>stderr</h3><span class="dim small">diagnostic output from the command</span></div><div class="card-b"><pre class="pre" style="color:#fca5a5">${esc(s.stderr)}</pre></div></div>` : ''}
+        ${s.stderr ? `<div class="card"><div class="card-h"><h3>stderr</h3><span class="dim small">diagnostic output from the command</span></div><div class="card-b"><pre class="pre" style="color:var(--err-text)">${esc(s.stderr)}</pre></div></div>` : ''}
         ${s.perf && s.perf.length ? `<div class="card"><div class="card-h"><h3>Metrics</h3></div><div class="card-b">${perfBlock(s.perf)}</div></div>` : ''}
         <div class="card"><div class="card-h"><h3>State history</h3><span class="dim small">last ${hist.length} checks</span></div><div class="card-b">
           <div class="history">${hist.map((p) => `<span class="s-${p.s}" title="${esc(p.s)} · ${new Date(p.t * 1000).toLocaleString()} · ${p.d.toFixed(0)}ms"></span>`).join('') || '<span class="dim small">No history yet</span>'}</div>
@@ -766,11 +822,17 @@ function testPanel(t) {
 function viewGroups(kind) {
   const isHost = kind === 'host';
   return {
-    head: pageHead(isHost ? 'Host groups' : 'Service groups', isHost ? 'Hosts grouped by role. Each square is a host; colour is the worst state on it.' : 'Services grouped by function. Each square is a service check.'),
+    head: pageHead(isHost ? 'Host groups' : 'Service groups', isHost ? 'Hosts grouped by role. Each square is a host; colour is the worst state on it.' : 'Services grouped by function. Each square is a service check.',
+      can('edit_config') ? `<a class="btn primary" href="#/new/${kind}group">+ New ${kind} group</a>` : ''),
     body() {
       const groups = (isHost ? S.data.host_groups : S.data.service_groups) || [];
       const cards = groups.map((g) => {
         const members = isHost ? g.members.filter((h) => D.hostMap.has(h) && inEnv(D.hostMap.get(h).environment)) : g.members.filter((k) => S.states.has(k) && inEnv(S.states.get(k).environment));
+        if (!members.length && uiDefined(g.src)) {
+          // Just added in the UI: show it, so it can be filled or deleted.
+          return `<div class="card env-card" data-go="#/${kind}group/${enc(g.name)}"><div class="top"><div><div class="name" style="text-transform:none">${esc(g.name)}</div><div class="desc">${esc(g.description || '')}</div></div><span class="tag">empty</span></div>
+            <div class="dim small">No ${isHost ? 'hosts' : 'checks'} yet. <a href="#/edit/${kind}group/${enc(g.name)}">Add members</a></div></div>`;
+        }
         if (!members.length) return '';
         const sts = members.map((m) => (isHost ? hostRollup(m) : S.states.get(m).status));
         const c = counts(sts); const w = groupWorst(sts);
@@ -805,7 +867,8 @@ function viewGroup(kind, name) {
         rows = `<div class="card table-wrap"><table class="tbl"><thead><tr><th>State</th><th>Check</th><th>Env</th><th>Output</th><th>For</th></tr></thead><tbody>${list.map((s) => `<tr class="click st-row s-${s.status}" data-go="${objLink(s.key)}"><td style="width:100px">${pill(s.status)}</td><td class="name">${esc(s.key)} ${stateTags(s)}</td><td>${envTag(s.environment)}</td><td class="out">${esc(s.output)}</td><td class="dim small">${since(s.last_state_change)}</td></tr>`).join('')}</tbody></table></div>`;
       }
       const c = counts(sts);
-      return crumbs + `<div class="card detail-hero s-${groupWorst(sts)}" style="grid-template-columns:auto 1fr"><div>${donut(c, 96, String(sts.length), isHost ? 'HOSTS' : 'CHECKS')}</div><div><h2>${esc(name)}</h2><div class="muted">${esc(g.description || '')}</div><div style="margin-top:10px;max-width:420px">${sbar(c, true)}</div><div class="small dim" style="margin-top:6px">Defined at ${srcLink(g.src)}</div></div></div><div class="mt">${rows}</div>`;
+      return crumbs + `<div class="card detail-hero s-${groupWorst(sts)}" style="grid-template-columns:auto 1fr"><div>${donut(c, 96, String(sts.length), isHost ? 'HOSTS' : 'CHECKS')}</div><div><h2>${esc(name)}</h2><div class="muted">${esc(g.description || '')}</div><div style="margin-top:10px;max-width:420px">${sbar(c, true)}</div><div class="small dim" style="margin-top:6px">Defined at ${srcLink(g.src)}${uiDefined(g.src) ? ' <span class="tag">web UI</span>' : ''}</div>
+        ${objectEditButtons(kind + 'group', name, g.src) ? `<div class="row" style="margin-top:10px">${objectEditButtons(kind + 'group', name, g.src)}</div>` : ''}</div></div><div class="mt">${rows}</div>`;
     },
   };
 }
@@ -854,7 +917,7 @@ async function loadSSH() {
     return `${pill('OK')} <span class="dim small">${sts.length} remote checks</span>`;
   };
   c.innerHTML = `
-  ${d.pending.length ? `<div class="card" style="border-color:rgba(245,158,11,.4)"><div class="card-h"><h3>⚠ Host keys awaiting approval</h3><span class="badge warn">${d.pending.length}</span></div><div class="card-b flush">
+  ${d.pending.length ? `<div class="card" style="border-color:color-mix(in srgb, var(--warn) 40%, transparent)"><div class="card-h"><h3>⚠ Host keys awaiting approval</h3><span class="badge warn">${d.pending.length}</span></div><div class="card-b flush">
     ${d.pending.map((p) => `<div class="prob-item s-${p.reason === 'changed' ? 'CRITICAL' : 'WARNING'}" style="cursor:default"><div>${pill(p.reason === 'changed' ? 'CRITICAL' : 'WARNING')}</div><div>
       <div class="msg">${p.reason === 'changed' ? 'Host key CHANGED' : 'New host key'} for <span class="mono">${esc(p.host_port)}</span> <span class="dim small">(${esc((p.hosts || []).join(', '))})</span></div>
       <div class="mono small" style="margin-top:4px">${esc(p.type)} <b>${esc(p.fingerprint)}</b></div>
@@ -944,7 +1007,7 @@ async function openFile(path, line, sev) {
 // ───────────────────────────────────────────────────────────── notifications
 const SUB_STATES = ['CRITICAL', 'WARNING', 'UNKNOWN', 'RECOVERY'];
 function viewNotifications() {
-  return { live: false, head: pageHead('Notifications', 'Email alerts are sent for HARD state changes. Subscribe to environments, hosts, groups or services and optionally roll alerts up into digests.'), mount: loadNotifications };
+  return { live: false, head: pageHead('Notifications', 'Alerts are sent for HARD state changes, by email and to webhooks such as Slack or Teams. Subscribe to environments, hosts, groups or services and optionally roll alerts up into digests.'), mount: loadNotifications };
 }
 async function loadNotifications() {
   const c = $('#content'); c.innerHTML = `<div class="empty">${spinner}</div>`;
@@ -960,8 +1023,8 @@ async function loadNotifications() {
       ${S.me.email ? `<div class="muted small" style="margin-bottom:12px">Alerts go to <b>${esc(S.me.email)}</b>. <a href="#/profile">Change</a></div>` : '<div class="err-box">Set your email address in your <a href="#/profile">profile</a> to receive alerts.</div>'}
       <div id="subs">${mine.length ? mine.map((x, i) => subCard(x, i)).join('') : emptyBox('✉', 'No subscriptions yet. Add one to get emailed when things break.')}</div>
       <div class="row end"><button class="btn primary" data-act="save-subs">Save subscriptions</button></div></div></div>
-    ${cfg ? `<div class="card mt"><div class="card-h"><h3>Configured subscriptions</h3><span class="dim small">from YAML</span></div><div class="table-wrap"><table class="tbl"><thead><tr><th>Name</th><th>To</th><th>Matches</th><th>States</th><th>Rollup</th></tr></thead><tbody>
-      ${(cfg.subscriptions || []).map((s) => `<tr><td class="name">${esc(s.name)}</td><td class="small">${esc((s.to || []).join(', '))}</td><td class="small muted">${subMatch(s)}</td><td class="small">${esc((s.states || []).join(', ') || 'all')}</td><td class="small">${normDur(s.rollup) === '0s' ? 'immediate' : esc(s.rollup)}</td></tr>`).join('') || `<tr><td colspan="5">${emptyBox('∅', 'none')}</td></tr>`}
+    ${cfg ? `<div class="card mt"><div class="card-h"><h3>Configured subscriptions</h3><span class="dim small">from YAML</span></div><div class="table-wrap"><table class="tbl"><thead><tr><th>Name</th><th>Sends to</th><th>Matches</th><th>States</th><th>Rollup</th></tr></thead><tbody>
+      ${(cfg.subscriptions || []).map((s) => `<tr><td class="name">${esc(s.name)}</td><td class="small">${sendsTo(s)}</td><td class="small muted">${subMatch(s)}</td><td class="small">${esc((s.states || []).join(', ') || 'all')}</td><td class="small">${normDur(s.rollup) === '0s' ? 'immediate' : esc(s.rollup)}</td></tr>`).join('') || `<tr><td colspan="5">${emptyBox('∅', 'none')}</td></tr>`}
       ${(cfg.user_subscriptions || []).map((s) => `<tr><td class="name">${esc(s.name)} <span class="tag">user</span></td><td class="small">${esc((s.to || []).join(', '))}</td><td class="small muted">${subMatch(s)}</td><td class="small">${esc((s.states || []).join(', ') || 'all')}</td><td class="small">${normDur(s.rollup) === '0s' ? 'immediate' : esc(s.rollup)}</td></tr>`).join('')}
       </tbody></table></div></div>` : ''}
   </div><div>
@@ -970,13 +1033,22 @@ async function loadNotifications() {
         : '<div class="error-panel warnish"><h4>No SMTP server configured</h4><div class="small">Alerts are recorded in the event log but not emailed. Add <span class="mono">notifications.smtp</span> to the configuration.</div></div>'}
       ${Object.keys(cfg.pending || {}).length ? `<div class="sec-title" style="margin-top:14px">Waiting in rollup</div>${Object.entries(cfg.pending).map(([k, v]) => `<div class="small">${esc(k)}: <b>${v}</b> alert(s)</div>`).join('')}` : ''}
       ${can('test_email') ? `<div class="row" style="margin-top:14px"><input id="test-to" placeholder="recipient" value="${esc(S.me.email || '')}" class="grow"><button class="btn" data-act="test-email">Send test</button></div>` : ''}
+    </div></div>
+    <div class="card mt"><div class="card-h"><h3>Webhooks</h3><span class="dim small">from YAML</span></div><div class="card-b">
+      ${(cfg.webhooks || []).length ? (cfg.webhooks || []).map((w) => `<div class="hook-row"><div class="grow"><div><b>${esc(w.name)}</b> <span class="tag">${esc(HOOK_TYPES[w.type] || w.type)}</span></div>
+        <div class="small ${w.error ? '' : 'dim mono'}">${w.error ? `<span class="tag err">not ready</span> ${esc(w.error)}` : esc(w.host || '')}</div>
+        <div class="small dim">${(w.subscriptions || []).length ? 'used by ' + esc(w.subscriptions.join(', ')) : 'not used by any subscription'}</div></div>
+        ${can('test_email') && !w.error ? `<button class="btn sm" data-act="test-webhook" data-name="${esc(w.name)}">Send test</button>` : ''}</div>`).join('')
+        : `<div class="small muted">None configured. Send alerts to Slack, Teams, Discord, Google Chat, Mattermost or any HTTP API with <span class="mono">notifications.webhooks</span>. <a href="#/docs/notifications">How</a></div>`}
     </div></div>` : ''}
     <div class="card ${cfg ? 'mt' : ''}"><div class="card-h"><h3>How alerting works</h3></div><div class="card-b small muted" style="line-height:1.7">
       A check must fail <b>max_attempts</b> times in a row (SOFT state) before it becomes a HARD problem and alerts are sent – this filters out blips.<br><br>
       Each subscription matches when <b>all</b> filled-in criteria match. Globs like <span class="mono">web-*</span> are allowed.<br><br>
-      <b>Roll up</b> collects alerts into one digest email per window. Acknowledged problems don't alert, and services on a host that is down are folded into the host alert.</div></div>
+      <b>Roll up</b> collects alerts into one digest per window, by email and to webhooks. Acknowledged problems don't alert, and services on a host that is down are folded into the host alert.</div></div>
   </div></div>`;
 }
+const HOOK_TYPES = { slack: 'Slack', teams: 'Teams', discord: 'Discord', google_chat: 'Google Chat', mattermost: 'Mattermost', generic: 'HTTP' };
+const sendsTo = (s) => [esc((s.to || []).join(', ')), ...(s.webhooks || []).map((w) => `<span class="tag">⚡ ${esc(w)}</span>`)].filter(Boolean).join(' ');
 const normDur = (d) => { if (!d || d === '0' || d === '0s') return '0s'; return d; };
 const subMatch = (s) => [['env', s.environments], ['hosts', s.hosts], ['host groups', s.host_groups], ['services', s.services], ['service groups', s.service_groups]].filter(([, v]) => v && v.length).map(([k, v]) => `${k}: ${esc(v.join(', '))}`).join(' · ') || 'everything';
 function readSubs() {
@@ -1002,10 +1074,10 @@ async function loadUsers() {
   try { users = await api('GET', '/api/users'); } catch (e) { c.innerHTML = `<div class="err-box">${esc(e.message)}</div>`; return; }
   S.cache.users = users;
   c.innerHTML = `<div class="card table-wrap"><table class="tbl"><thead><tr><th>User</th><th>Role</th><th>Environments</th><th>Email</th><th>Last login</th><th></th></tr></thead><tbody>
-  ${users.map((u) => `<tr><td><div class="row" style="gap:10px"><div class="avatar" style="width:28px;height:28px;font-size:12px">${esc((u.name || u.username)[0].toUpperCase())}</div><div><div class="name">${esc(u.username)} ${u.disabled ? '<span class="tag err">disabled</span>' : ''}${u.must_change_password ? ' <span class="tag">must change password</span>' : ''}</div><div class="dim small">${esc(u.name || '')}</div></div></div></td>
+  ${users.map((u) => `<tr><td><div class="row" style="gap:10px"><div class="avatar" style="width:28px;height:28px;font-size:12px">${esc((u.name || u.username)[0].toUpperCase())}</div><div><div class="name">${esc(u.username)} ${u.disabled ? '<span class="tag err">disabled</span>' : ''}${u.must_change_password ? ' <span class="tag">must change password</span>' : ''}${u.source === 'oidc' ? ' <span class="tag" title="Signs in with single sign-on; no IANN password">SSO</span>' : ''}</div><div class="dim small">${esc(u.name || '')}</div></div></div></td>
     <td><span class="tag">${esc(u.role)}</span></td><td>${u.environments && u.environments.length ? u.environments.map(envTag).join(' ') : '<span class="dim small">all</span>'}</td>
     <td class="small">${esc(u.email || '')}</td><td class="small dim">${ago(u.last_login)}</td>
-    <td class="nowrap" style="text-align:right"><button class="btn sm" data-act="edit-user" data-u="${esc(u.username)}">Edit</button> <button class="btn sm" data-act="reset-pw" data-u="${esc(u.username)}">Reset password</button> ${u.username !== S.me.username ? `<button class="btn sm danger" data-act="del-user" data-u="${esc(u.username)}">Delete</button>` : ''}</td></tr>`).join('')}
+    <td class="nowrap" style="text-align:right"><button class="btn sm" data-act="edit-user" data-u="${esc(u.username)}">Edit</button> ${u.source === 'oidc' ? '' : `<button class="btn sm" data-act="reset-pw" data-u="${esc(u.username)}">Reset password</button>`} ${u.username !== S.me.username ? `<button class="btn sm danger" data-act="del-user" data-u="${esc(u.username)}">Delete</button>` : ''}</td></tr>`).join('')}
   </tbody></table></div>`;
 }
 function userForm(u) {
@@ -1014,6 +1086,7 @@ function userForm(u) {
   u = u || { role: 'viewer', environments: [] };
   modal({ title: isNew ? 'New user' : 'Edit ' + esc(u.username),
     body: `<form id="uf"><div id="uerr"></div>
+      ${u.source === 'oidc' ? '<div class="callout tip" style="margin-top:0">Signs in with single sign-on. Name and email come from the identity provider at each sign-in, and so does the role when <span class="mono">auth.oidc.roles</span> is set. Disable the account to keep them out: deleting it lets them back in with a new account at the next sign-in.</div>' : ''}
       ${isNew ? '<label class="field"><span>Username</span><input name="username" required pattern="[a-zA-Z0-9][a-zA-Z0-9._@-]*"></label>' : ''}
       <div class="grid g2" style="gap:12px"><label class="field"><span>Full name</span><input name="name" value="${esc(u.name || '')}"></label><label class="field"><span>Email</span><input name="email" type="email" value="${esc(u.email || '')}"></label></div>
       <label class="field"><span>Role</span><select name="role">${['viewer', 'operator', 'admin'].map((r) => `<option ${u.role === r ? 'selected' : ''}>${r}</option>`).join('')}</select><div class="hint">viewer: read only · operator: + acknowledge, recheck, test SSH · admin: everything</div></label>
@@ -1037,6 +1110,35 @@ function userForm(u) {
     } });
 }
 
+// API tokens on the profile page.
+async function loadTokens() {
+  const box = $('#tokens'); if (!box) return;
+  let list;
+  try { list = await api('GET', '/api/me/tokens'); } catch (e) { box.innerHTML = `<div class="err-box">${esc(e.message)}</div>`; return; }
+  const day = (t) => (t ? new Date(t).toLocaleDateString() : '');
+  box.innerHTML = `${list.length ? `<table class="tbl"><thead><tr><th>Name</th><th>Created</th><th>Expires</th><th>Last used</th><th></th></tr></thead><tbody>${list.map((t) => `<tr>
+      <td><b>${esc(t.name)}</b> <span class="dim mono small">${esc(t.id)}</span></td><td>${day(t.created)}</td>
+      <td>${t.expires ? (new Date(t.expires) < new Date() ? '<span class="tag err">expired</span>' : day(t.expires)) : 'never'}</td><td>${t.last_used ? day(t.last_used) : '<span class="dim">never</span>'}</td>
+      <td style="text-align:right"><button class="btn sm danger" data-revoke-token="${esc(t.id)}" data-n="${esc(t.name)}">Revoke</button></td></tr>`).join('')}</tbody></table>` : '<div class="dim small">No tokens yet.</div>'}
+    <form id="tokform" class="row mt" style="gap:8px;flex-wrap:wrap;align-items:flex-end">
+      <label class="field" style="margin:0;flex:1;min-width:160px"><span>Name</span><input name="name" placeholder="ansible" required maxlength="64"></label>
+      <label class="field" style="margin:0"><span>Expires</span><select name="expires"><option value="30d">in 30 days</option><option value="90d" selected>in 90 days</option><option value="1y">in a year</option><option value="never">never</option></select></label>
+      <button class="btn primary">Create token</button></form>`;
+  $('#tokform').onsubmit = async (e) => {
+    e.preventDefault();
+    const f = new FormData(e.target);
+    try {
+      const r = await api('POST', '/api/me/tokens', { name: f.get('name'), expires: f.get('expires') });
+      modal({ title: 'API token created', body: `<p>Copy it now: it is shown only once.</p><div class="keybox"><code id="newtok">${esc(r.token)}</code><button class="btn" data-act="copy" data-target="newtok">Copy</button></div><p class="dim small">Use it as <span class="mono">Authorization: Bearer …</span>, or as <span class="mono">IANN_TOKEN</span> for the iann.iann Ansible collection.</p>`, foot: '<button class="btn primary" data-close>Done</button>' });
+      loadTokens();
+    } catch (x) { toast(esc(x.message), 'err'); }
+  };
+  $$('[data-revoke-token]').forEach((b) => { b.onclick = async () => {
+    if (!(await confirmBox('Revoke token?', `Revoke <b>${esc(b.dataset.n)}</b>? Anything using it stops working at once.`, 'Revoke', true))) return;
+    try { await api('DELETE', '/api/me/tokens/' + enc(b.dataset.revokeToken)); toast('Token revoked', 'ok'); loadTokens(); } catch (x) { toast(esc(x.message), 'err'); }
+  }; });
+}
+
 // ───────────────────────────────────────────────────────────── profile
 function viewProfile() {
   return { live: false, head: pageHead('Your profile', `Signed in as <b>${esc(S.me.username)}</b> · ${esc(S.me.role)}`), mount(page) {
@@ -1045,13 +1147,17 @@ function viewProfile() {
         <label class="field"><span>Full name</span><input name="name" value="${esc(S.me.name || '')}"></label>
         <label class="field"><span>Email (for alerts)</span><input name="email" type="email" value="${esc(S.me.email || '')}"></label>
         <div class="row end"><button class="btn primary">Save</button></div></form></div></div>
-      <div class="card"><div class="card-h"><h3>Change password</h3></div><div class="card-b"><form id="pw"><div id="pwerr"></div>
+      ${S.me.source === 'oidc' ? `<div class="card"><div class="card-h"><h3>Password</h3></div><div class="card-b muted">You sign in with single sign-on, so there is no IANN password to change. Your name, email and (if your administrator maps groups to roles) your role come from your identity provider at each sign-in.</div></div></div>` : `<div class="card"><div class="card-h"><h3>Change password</h3></div><div class="card-b"><form id="pw"><div id="pwerr"></div>
         <label class="field"><span>Current password</span><input name="current" type="password" autocomplete="current-password" required></label>
         <label class="field"><span>New password</span><input name="new" type="password" autocomplete="new-password" minlength="10" required></label>
-        <div class="row end"><button class="btn primary">Change password</button></div></form></div></div></div>
-      <div class="card mt"><div class="card-b row"><div class="grow muted small">Environments you can see: ${S.me.environments && S.me.environments.length && S.me.role !== 'admin' ? S.me.environments.map(envTag).join(' ') : 'all'}</div><a class="btn" href="#/notifications">Manage email subscriptions →</a></div></div>`;
+        <div class="row end"><button class="btn primary">Change password</button></div></form></div></div></div>`}
+      <div class="card mt"><div class="card-h"><h3>Appearance</h3><span class="dim small">Saved in this browser.</span><span class="grow"></span><button class="btn sm ghost" id="theme-reset" data-theme-pick=""${IANN_THEME.isDefault() ? ' hidden' : ''}>Use the server default</button></div>
+        <div class="card-b">${themePicker('grid')}<div class="hint">Administrators can set the default and add their own themes. <a href="#/docs/themes">How themes work</a></div></div></div>
+      <div class="card mt"><div class="card-b row"><div class="grow muted small">Environments you can see: ${S.me.environments && S.me.environments.length && S.me.role !== 'admin' ? S.me.environments.map(envTag).join(' ') : 'all'}</div><a class="btn" href="#/notifications">Manage email subscriptions →</a></div></div>
+      <div class="card mt"><div class="card-h"><h3>API tokens</h3><span class="dim small">For scripts and Ansible (<a href="#/docs/api">how</a>). A token acts as you, with your role.</span></div><div class="card-b" id="tokens"><div class="empty">${spinner}</div></div></div>`;
+    loadTokens();
     $('#pf').onsubmit = async (e) => { e.preventDefault(); const f = new FormData(e.target); try { await api('PUT', '/api/me/profile', { name: f.get('name'), email: f.get('email') }); S.me.name = f.get('name'); S.me.email = f.get('email'); toast('Profile saved', 'ok'); } catch (x) { toast(esc(x.message), 'err'); } };
-    $('#pw').onsubmit = async (e) => { e.preventDefault(); const f = new FormData(e.target); try { await api('POST', '/api/me/password', { current: f.get('current'), new: f.get('new') }); e.target.reset(); toast('Password changed', 'ok'); } catch (x) { $('#pwerr').className = 'err-box'; $('#pwerr').textContent = x.message; } };
+    if ($('#pw')) $('#pw').onsubmit = async (e) => { e.preventDefault(); const f = new FormData(e.target); try { await api('POST', '/api/me/password', { current: f.get('current'), new: f.get('new') }); e.target.reset(); toast('Password changed', 'ok'); } catch (x) { $('#pwerr').className = 'err-box'; $('#pwerr').textContent = x.message; } };
   } };
 }
 
@@ -1121,11 +1227,16 @@ async function doAction(el) {
       case 'del-sub': { const subs = readSubs(); subs.splice(+el.dataset.i, 1); rerenderSubs(subs); break; }
       case 'save-subs': { const r = await api('PUT', '/api/me/subscriptions', readSubs()); toast(r.email_set ? 'Subscriptions saved' : 'Saved – but set your email in your profile to receive alerts', r.email_set ? 'ok' : 'info'); break; }
       case 'test-email': await api('POST', '/api/notifications/test', { to: $('#test-to').value }); toast('Test email sent', 'ok'); break;
+      case 'test-webhook': el.disabled = true; try { await api('POST', `/api/notifications/webhooks/${enc(el.dataset.name)}/test`); toast(`Test sent to ${esc(el.dataset.name)}`, 'ok'); } finally { el.disabled = false; } break;
       case 'new-user': userForm(null); break;
       case 'edit-user': userForm(S.cache.users.find((u) => u.username === el.dataset.u)); break;
       case 'reset-pw': if (await confirmBox('Reset password?', `Generate a new temporary password for <b>${esc(el.dataset.u)}</b>? Their sessions will be signed out.`, 'Reset')) { const r = await api('POST', `/api/users/${enc(el.dataset.u)}/reset`); modal({ title: 'New temporary password', body: `<div class="keybox"><code id="tmppw">${esc(r.password)}</code><button class="btn" data-act="copy" data-target="tmppw">Copy</button></div>`, foot: '<button class="btn primary" data-close>Done</button>' }); loadUsers(); } break;
       case 'del-user': if (await confirmBox('Delete user?', `Delete <b>${esc(el.dataset.u)}</b>? This cannot be undone.`, 'Delete', true)) { await api('DELETE', '/api/users/' + enc(el.dataset.u)); toast('User deleted', 'ok'); loadUsers(); } break;
-      default: if (typeof k8sAction === 'function') await k8sAction(el); break;
+      default:
+        if (typeof k8sAction === 'function' && await k8sAction(el)) break;
+        if (typeof wizardAction === 'function' && await wizardAction(el)) break;
+        if (typeof objectsAction === 'function') await objectsAction(el);
+        break;
     }
   } catch (e) { toast(esc(e.message) + (e.data && e.data.hint ? `<div class="dim small">💡 ${esc(e.data.hint)}</div>` : ''), 'err', 7000); }
 }
@@ -1161,14 +1272,26 @@ function ackDialog(keys) {
       $('#acko', m).onclick = go; $('#ackc', m).onkeydown = (e) => { if (e.key === 'Enter') go(); };
     } });
 }
+// CONN_NAMES are the connection types as shown in the UI.
+const CONN_NAMES = { ssh: 'SSH', docker: 'Docker', kubectl: 'kubectl', winrm: 'WinRM', local: 'local' };
+// connLabel describes how IANN reaches a host.
+function connLabel(h) {
+  const c = h.conn;
+  if (!c) return '<span class="dim">local – host checks run on the IANN server</span>';
+  const t = { ssh: () => `${c.ssh.user}@${c.ssh.address}:${c.ssh.port}`, docker: () => `container ${c.docker.container}${c.docker.user ? ' as ' + c.docker.user : ''}`,
+    kubectl: () => `pod ${c.kubectl.namespace}/${c.kubectl.pod}${c.kubectl.container ? ' (' + c.kubectl.container + ')' : ''}${c.kubectl.context ? ' · context ' + c.kubectl.context : ''}`,
+    winrm: () => `${c.winrm.user}@${c.winrm.address}:${c.winrm.port} (${c.winrm.https ? 'HTTPS' : 'HTTP'}, ${c.winrm.auth})` }[c.type];
+  return `${esc(CONN_NAMES[c.type] || c.type)} <span class="mono">${esc(t ? t() : '')}</span>`;
+}
 async function diagnose(host) {
-  modal({ title: 'SSH connection test · ' + esc(host), body: `<div id="diag">${spinner} Testing DNS, TCP, SSH login and command execution…</div>`, foot: '<button class="btn" data-close>Close</button>' });
+  const h = D.hostMap.get(host); const type = (h && h.conn && h.conn.type) || 'ssh';
+  modal({ title: esc(CONN_NAMES[type] || type) + ' connection test · ' + esc(host), body: `<div id="diag">${spinner} Testing the connection step by step…</div>`, foot: '<button class="btn" data-close>Close</button>' });
   try {
-    const r = await api('POST', '/api/ssh/diagnose', { host });
+    const r = await api('POST', '/api/conn/diagnose', { host });
     const ok = r.steps.every((s) => s.ok);
     $('#diag').innerHTML = `<div class="steps">${r.steps.map((s) => `<div class="step s-${s.ok ? 'OK' : 'CRITICAL'}"><div class="ic">${s.ok ? '✓' : '✕'}</div><div><b>${esc(s.step)}</b><div class="dt">${esc(s.detail)}</div>${s.hint ? `<div class="hint-line" style="color:var(--warn);font-size:12.5px;margin-top:4px">💡 ${esc(s.hint)}</div>` : ''}</div></div>`).join('')}</div>
       <div style="margin-top:14px;font-weight:650;color:${ok ? 'var(--ok)' : 'var(--crit)'}">${ok ? '✓ Everything works – remote checks can run on this host.' : '✕ Fix the failing step above.'}</div>
-      ${!ok && can('manage_ssh') && r.steps.some((s) => /authentication/i.test(s.detail)) ? `<div class="row" style="margin-top:12px"><button class="btn primary" data-act="install-key" data-host="${esc(host)}">Install IANN key now…</button></div>` : ''}
+      ${!ok && type === 'ssh' && can('manage_ssh') && r.steps.some((s) => /authentication/i.test(s.detail)) ? `<div class="row" style="margin-top:12px"><button class="btn primary" data-act="install-key" data-host="${esc(host)}">Install IANN key now…</button></div>` : ''}
       ${!ok && r.steps.some((s) => /host key/i.test(s.detail)) && can('manage_ssh') ? '<div class="row" style="margin-top:12px"><a class="btn primary" href="#/ssh" data-close>Review host key →</a></div>' : ''}`;
   } catch (e) { $('#diag').innerHTML = `<div class="err-box">${esc(e.message)}</div>`; }
 }
@@ -1192,6 +1315,10 @@ function installKey(host) {
 // ───────────────────────────────────────────────────────────── global events
 document.addEventListener('click', (e) => {
   const t = e.target;
+  const pick = t.closest('[data-theme-pick]');
+  if (pick) { IANN_THEME.set(pick.dataset.themePick || null); return; }
+  const pop = $('#theme-pop');
+  if (pop && pop.classList.contains('open') && !t.closest('.theme-menu')) { pop.classList.remove('open'); $('#theme').setAttribute('aria-expanded', 'false'); }
   if (t.closest('input[type=checkbox]')) {
     const cb = t.closest('input[type=checkbox]');
     if (cb.dataset.selkey) { e.stopPropagation(); cb.checked ? S.sel.add(cb.dataset.selkey) : S.sel.delete(cb.dataset.selkey); return; }
@@ -1213,7 +1340,7 @@ document.addEventListener('click', (e) => {
   const sort = t.closest('[data-sort]');
   if (sort) { const k = sort.dataset.sort + 'sort'; const cur = S.f[k]; S.f[k] = cur === sort.dataset.key ? '-' + sort.dataset.key : sort.dataset.key; refresh(); return; }
   const env = t.closest('[data-env]');
-  if (env && !t.closest('a')) { S.env = S.env === env.dataset.env && env.classList.contains('env-card') ? '' : env.dataset.env; localStorage.setItem('iann.env', S.env); refresh(); return; }
+  if (env && !t.closest('a')) { setEnv(S.env === env.dataset.env && env.classList.contains('env-card') ? '' : env.dataset.env); refresh(); return; }
   const go = t.closest('[data-go]');
   if (go && !t.closest('a[href]:not([data-go])')) {
     if (go.dataset.setf) { const [k, v] = go.dataset.setf.split('='); S.f[k] = v; if (k === 'pstate') S.f.phandled = 'all'; }
@@ -1232,6 +1359,7 @@ document.addEventListener('input', (e) => {
 });
 document.addEventListener('keydown', (e) => {
   if (e.key === 'Escape' && $('#modal-root').innerHTML) closeModal();
+  if (e.key === 'Escape' && $('#theme-pop.open')) { $('#theme-pop').classList.remove('open'); $('#theme').setAttribute('aria-expanded', 'false'); $('#theme').focus(); }
   if ((e.key === '/' || (e.key === 'k' && (e.metaKey || e.ctrlKey))) && !/INPUT|TEXTAREA|SELECT/.test(document.activeElement.tagName)) { e.preventDefault(); const q = $('#q'); if (q) q.focus(); }
 });
 document.addEventListener('mouseover', (e) => {
@@ -1295,7 +1423,6 @@ function start() {
   reloadSnapshot().then(() => { route(); connect(); }).catch((e) => { if (e.message !== 'not logged in') toast(esc(e.message), 'err'); });
 }
 async function boot() {
-  document.documentElement.dataset.theme = localStorage.getItem('iann.theme') || 'dark';
   try { const me = await api('GET', '/api/me'); setMe(me); start(); } catch (e) {
     if (e.status === 403 && /password change/.test(e.message)) { showLogin(); return; }
     if (e.message !== 'not logged in') showLogin();

@@ -68,7 +68,7 @@ func (ps Problems) Errors() int {
 }
 
 // singletons may only be defined in one file.
-var singletons = []string{"server", "defaults", "ssh"}
+var singletons = []string{"server", "auth", "defaults", "ssh", "docker", "kubectl", "winrm"}
 
 // Load reads the configuration from a file or a directory of *.yaml files,
 // following include globs, and returns the merged Config plus any problems.
@@ -145,17 +145,33 @@ func LoadWith(path string, extra ...string) (*Config, []string, Problems) {
 			if prev, ok := singletonFile[s]; ok {
 				probs = append(probs, Problem{Severity: "error", File: f, Line: keys[s],
 					Message: fmt.Sprintf("'%s' section is already defined in %s", s, prev),
-					Hint:    "global sections (server, defaults, ssh) may only appear in one file"})
+					Hint:    "global sections (server, auth, defaults, ssh, docker, kubectl, winrm) may only appear in one file"})
 				continue
 			}
 			singletonFile[s] = fmt.Sprintf("%s:%d", f, keys[s])
 			switch s {
 			case "server":
 				merged.Server = fc.Server
+				merged.Server.Src = Source{File: f, Line: keys[s]}
+				if css := merged.Server.ThemeCSS; css != "" && !filepath.IsAbs(css) {
+					merged.Server.ThemeCSS = filepath.Join(filepath.Dir(f), css)
+				}
+			case "auth":
+				merged.Auth = fc.Auth
+				merged.Auth.Src = Source{File: f, Line: keys[s]}
+				if o := merged.Auth.OIDC; o != nil {
+					o.Src = merged.Auth.Src
+				}
 			case "defaults":
 				merged.Defaults = fc.Defaults
 			case "ssh":
 				merged.SSH = fc.SSH
+			case "docker":
+				merged.Docker = fc.Docker
+			case "kubectl":
+				merged.Kubectl = fc.Kubectl
+			case "winrm":
+				merged.WinRM = fc.WinRM
 			}
 		}
 		if keys["notifications"] > 0 {
@@ -167,6 +183,7 @@ func LoadWith(path string, extra ...string) (*Config, []string, Problems) {
 				merged.Notifications.DefaultRollup = n.DefaultRollup
 			}
 			merged.Notifications.Subscriptions = append(merged.Notifications.Subscriptions, n.Subscriptions...)
+			merged.Notifications.Webhooks = append(merged.Notifications.Webhooks, n.Webhooks...)
 		}
 		merged.Environments = append(merged.Environments, fc.Environments...)
 		merged.Hosts = append(merged.Hosts, fc.Hosts...)
@@ -338,6 +355,14 @@ func loadFile(f string) (*Config, map[string]int, Problems) {
 					for n, item := range seqItems(v.Content[j+1]) {
 						if n < len(cfg.Notifications.Subscriptions) && cfg.Notifications.Subscriptions[n] != nil {
 							cfg.Notifications.Subscriptions[n].Src = Source{f, item.Line}
+							_, cfg.Notifications.Subscriptions[n].RollupSet = mapKeys(item)["rollup"]
+						}
+					}
+				}
+				if v.Content[j].Value == "webhooks" {
+					for n, item := range seqItems(v.Content[j+1]) {
+						if n < len(cfg.Notifications.Webhooks) && cfg.Notifications.Webhooks[n] != nil {
+							cfg.Notifications.Webhooks[n].Src = Source{f, item.Line}
 						}
 					}
 				}
@@ -420,8 +445,10 @@ var typeRegistry = map[string]reflect.Type{
 	"SSHGlobal": reflect.TypeOf(SSHGlobal{}), "Notifications": reflect.TypeOf(Notifications{}), "SMTP": reflect.TypeOf(SMTP{}),
 	"Subscription": reflect.TypeOf(Subscription{}), "Environment": reflect.TypeOf(Environment{}), "Command": reflect.TypeOf(Command{}),
 	"Check": reflect.TypeOf(Check{}), "Host": reflect.TypeOf(Host{}), "HostSSH": reflect.TypeOf(HostSSH{}),
+	"HostDocker": reflect.TypeOf(HostDocker{}), "HostKubectl": reflect.TypeOf(HostKubectl{}), "HostWinRM": reflect.TypeOf(HostWinRM{}),
+	"DockerGlobal": reflect.TypeOf(DockerGlobal{}), "KubectlGlobal": reflect.TypeOf(KubectlGlobal{}), "WinRMGlobal": reflect.TypeOf(WinRMGlobal{}),
 	"HostGroup": reflect.TypeOf(HostGroup{}), "Service": reflect.TypeOf(Service{}), "ServiceGroup": reflect.TypeOf(ServiceGroup{}), "Profile": reflect.TypeOf(Profile{}),
-	"KubeCluster": reflect.TypeOf(KubeCluster{}), "KubeThresholds": reflect.TypeOf(KubeThresholds{}),
+	"KubeCluster": reflect.TypeOf(KubeCluster{}), "KubeThresholds": reflect.TypeOf(KubeThresholds{}), "Webhook": reflect.TypeOf(Webhook{}),
 }
 
 func friendlyType(t string) string {
@@ -432,6 +459,10 @@ func friendlyType(t string) string {
 		return "host ssh block"
 	case "SSHGlobal":
 		return "ssh section"
+	case "HostDocker", "HostKubectl", "HostWinRM":
+		return "host " + strings.ToLower(strings.TrimPrefix(t, "Host")) + " block"
+	case "DockerGlobal", "KubectlGlobal", "WinRMGlobal":
+		return strings.ToLower(strings.TrimSuffix(t, "Global")) + " section"
 	case "KubeCluster":
 		return "kubernetes cluster"
 	case "KubeThresholds":

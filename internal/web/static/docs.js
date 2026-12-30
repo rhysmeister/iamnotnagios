@@ -9,19 +9,19 @@
  * └──────────────────────────────────────────────────────────────────────┘
  *
  * Diagrams are hand-written SVG built with the helpers below; they use CSS
- * variables so they follow the light/dark theme.
+ * variables so they follow the current theme.
  */
 'use strict';
 
 (function () {
-  const DOCS_UPDATED = '2026-12-12';
+  const DOCS_UPDATED = '2026-12-30';
 
   // ───────────────────────────────────────────── diagram helpers
-  const C = { acc: '#38bdf8', vio: '#8b5cf6', ok: '#22c55e', warn: '#f59e0b', crit: '#ef4444', unk: '#a855f7', mute: '#64748b', pink: '#f472b6' };
+  const C = { acc: 'var(--accent)', vio: 'var(--accent2)', ok: 'var(--ok)', warn: 'var(--warn)', crit: 'var(--crit)', unk: 'var(--unk)', mute: 'var(--pend)', pink: 'var(--pink)' };
   const x = (s) => String(s).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
   const marker = (id, col) => `<marker id="${id}" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0 0 L10 5 L0 10 z" fill="${col}"/></marker>`;
   const DEFS = `<defs>${marker('ah', 'var(--text3)')}${Object.entries(C).map(([k, v]) => marker('ah-' + k, v)).join('')}
-    <linearGradient id="dg" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#38bdf8" stop-opacity=".18"/><stop offset="1" stop-color="#8b5cf6" stop-opacity=".12"/></linearGradient></defs>`;
+    <linearGradient id="dg" x1="0" y1="0" x2="1" y2="1"><stop offset="0" style="stop-color:var(--accent)" stop-opacity=".18"/><stop offset="1" style="stop-color:var(--accent2)" stop-opacity=".12"/></linearGradient></defs>`;
   const svg = (w, h, inner, cap) => `<figure class="diagram"><svg viewBox="0 0 ${w} ${h}" role="img" aria-label="${x(cap || '')}">${DEFS}${inner}</svg>${cap ? `<figcaption>${cap}</figcaption>` : ''}</figure>`;
 
   /** box(x, y, w, h, title, lines[], color, opts) */
@@ -52,6 +52,7 @@
   const dot = (cx, cy, col, r = 9, t = '') => `<circle cx="${cx}" cy="${cy}" r="${r}" fill="${col}" class="d-dot"/>${t ? `<text class="d-dot-t" x="${cx}" y="${cy + 4}" text-anchor="middle">${x(t)}</text>` : ''}`;
   const code = (s) => `<pre class="pre doc-code">${s.replace(/^\n/, '').replace(/[&<>]/g, (ch) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;' })[ch])
     .replace(/(#.*)$/gm, '<span class="y-c">$1</span>').replace(/^(\s*-?\s*)([\w.-]+):/gm, '$1<span class="y-k">$2</span>:').replace(/(\$[A-Z0-9_]+\$)/g, '<span class="y-d">$1</span>')}</pre>`;
+  const css = (s) => `<pre class="pre doc-code">${x(s.replace(/^\n/, '')).replace(/(\/\*.*?\*\/)/g, '<span class="y-c">$1</span>').replace(/(--[\w-]+|color-scheme)(?=:)/g, '<span class="y-k">$1</span>')}</pre>`;
   const callout = (kind, html) => `<div class="callout ${kind}">${html}</div>`;
   const table = (head, rows) => `<div class="table-wrap"><table class="tbl doc-tbl"><thead><tr>${head.map((h) => `<th>${h}</th>`).join('')}</tr></thead><tbody>${rows.map((r) => `<tr>${r.map((c) => `<td>${c}</td>`).join('')}</tr>`).join('')}</tbody></table></div>`;
   const kbd = (s) => `<code>${x(s)}</code>`;
@@ -76,18 +77,18 @@
     ${arrow('M200 367 C225 367 225 330 238 320', { dashed: true })}
     ${label(212, 392, 'persist', 'd-lbl', 'start')}
     ${box(750, 30, 190, 58, 'Local exec', ['shell / Nagios plugins'], C.ok)}
-    ${box(750, 100, 190, 58, 'SSH', ['pooled · TOFU host keys'], C.ok)}
+    ${box(750, 100, 190, 58, 'Connections', ['ssh · docker · kubectl · winrm'], C.ok)}
     ${box(750, 170, 190, 58, 'Built-in checks', ['http tcp ping tls dns · k8s API'], C.ok)}
     ${arrow('M660 205 C705 205 705 60 748 59', { col: 'ok', flow: true })}
     ${arrow('M660 210 C710 210 710 129 748 129', { col: 'ok', flow: true })}
     ${arrow('M660 215 C705 215 705 199 748 199', { col: 'ok', flow: true })}
     ${box(750, 276, 190, 58, 'Web UI & API', ['REST + live updates (SSE)'], C.pink)}
-    ${box(750, 350, 190, 58, 'Notifier', ['match · roll up · SMTP'], C.warn)}
+    ${box(750, 350, 190, 58, 'Notifier', ['email · webhooks · roll-up'], C.warn)}
     ${arrow('M680 300 L748 304', { col: 'pink', flow: true })}
     ${arrow('M680 340 C715 340 715 379 748 379', { col: 'warn', flow: true })}
     ${label(712, 268, 'states', 'd-lbl')}
     ${label(698, 402, 'HARD changes', 'd-lbl')}`,
-  'One binary: configuration flows into the engine, workers run checks locally, over SSH or with built-ins, and results stream to the UI and the notifier.');
+  'One binary: configuration flows into the engine, workers run checks locally, through a host\'s connection (SSH, Docker, kubectl, WinRM) or with built-ins, and results stream to the UI and the notifier.');
 
   const dQuickstart = svg(960, 150, [
     ['1', 'iann init mymon', 'commented starter config', C.vio],
@@ -176,7 +177,7 @@
 
   const dRunOn = svg(960, 360, `
     ${box(20, 145, 170, 66, 'Run a check', ['which command?'], C.mute)}
-    ${box(250, 40, 210, 66, 'Network built-in?', ['http tcp ping tls dns ssh'], C.vio)}
+    ${box(250, 40, 210, 66, 'Network built-in?', ['http tcp ping tls dns connection'], C.vio)}
     ${box(250, 250, 210, 66, 'Shell / host built-in', ['line: …, disk, load, …'], C.vio)}
     ${arrow('M190 170 C220 170 220 73 248 73', {})}${arrow('M190 186 C220 186 220 283 248 283', {})}
     ${box(760, 40, 180, 66, 'IANN server', ['probes over the network'], C.ok)}
@@ -184,10 +185,31 @@
     ${box(520, 250, 170, 66, 'run_on?', ['auto (default)'], C.acc)}
     ${line(460, 283, 518, 283, {})}
     ${box(760, 150, 180, 66, 'IANN server', ['local shell'], C.ok)}
-    ${box(760, 270, 180, 66, 'Host over SSH', ['pooled connection'], C.ok)}
-    ${arrow('M690 262 C725 262 725 183 758 183', { col: 'ok', label: 'local · or auto & no ssh', lx: 724, ly: 236 })}
-    ${line(690, 300, 758, 300, { col: 'ok', label: 'remote · or auto & ssh', lx: 724, ly: 352 })}`,
-  'Where a check runs. With run_on: auto, a host that has an ssh: block gets its checks run on it.');
+    ${box(760, 270, 180, 66, 'The host', ['through its connection'], C.ok)}
+    ${arrow('M690 262 C725 262 725 183 758 183', { col: 'ok', label: 'local · or auto & no connection', lx: 724, ly: 236 })}
+    ${line(690, 300, 758, 300, { col: 'ok', label: 'remote · or auto & a connection', lx: 724, ly: 352 })}`,
+  'Where a check runs. With run_on: auto, a host that has a connection (ssh, docker, kubectl or winrm) gets its checks run on it.');
+
+  const dConn = svg(960, 470, `
+    ${box(20, 175, 200, 96, 'IANN', ['checks · Test · Diagnose', 'one connection per host'], C.acc, { glow: true })}
+    ${box(330, 20, 250, 70, 'connection: ssh', ['user@host:22 · pooled sessions'], C.ok)}
+    ${box(330, 108, 250, 70, 'connection: docker', ['Docker Engine API on its socket'], C.ok)}
+    ${box(330, 196, 250, 70, 'connection: kubectl', ['kubectl exec on the IANN server'], C.ok)}
+    ${box(330, 284, 250, 70, 'connection: winrm', ['WS-Man · NTLM or Basic · 5985/5986'], C.vio)}
+    ${box(330, 372, 250, 70, 'connection: local', ['nothing set (the default)'], C.mute, { dashed: true })}
+    ${arrow('M220 205 C275 205 275 55 328 55', { col: 'ok', flow: true })}
+    ${arrow('M220 214 C280 214 280 143 328 143', { col: 'ok', flow: true })}
+    ${line(220, 228, 328, 230, { col: 'ok', flow: true })}
+    ${arrow('M220 242 C280 242 280 319 328 319', { col: 'vio', flow: true })}
+    ${arrow('M220 252 C270 252 270 407 328 407', { dashed: true })}
+    ${box(690, 20, 250, 70, 'Linux / Unix host', ['/bin/sh · linux builtins'], C.ok)}
+    ${box(690, 108, 250, 70, 'Container', ['/bin/sh in the container'], C.ok)}
+    ${box(690, 196, 250, 70, 'Pod (container)', ['/bin/sh in the pod'], C.ok)}
+    ${box(690, 284, 250, 70, 'Windows host', ['PowerShell · win_* builtins'], C.vio)}
+    ${box(690, 372, 250, 70, 'The IANN server', ['its own shell'], C.mute, { dashed: true })}
+    ${line(580, 55, 688, 55, { col: 'ok' })}${line(580, 143, 688, 143, { col: 'ok' })}${line(580, 231, 688, 231, { col: 'ok' })}
+    ${line(580, 319, 688, 319, { col: 'vio' })}${line(580, 407, 688, 407, { dashed: true })}`,
+  'A host\'s connection decides how IANN reaches it. A block (ssh:, docker:, kubectl:, winrm:) implies its type; defaults.connection covers hosts with none.');
 
   const lanes = [['Operator', 120], ['IANN', 480], ['Host', 840]];
   const msg = (y, from, to, t, col, dashed) => { const a = lanes[from][1]; const b = lanes[to][1]; return line(a + (b > a ? 6 : -6), y, b + (b > a ? -8 : 8), y, { col, dashed, label: t, lx: (a + b) / 2, ly: y - 8 }); };
@@ -220,22 +242,26 @@
   'Macros are filled in from host fields, host and service vars, and args. Unknown macros are configuration errors.');
 
   const dNotify = svg(960, 300, `
-    ${box(20, 110, 160, 70, 'HARD change', ['or recovery'], C.crit)}
-    ${box(220, 110, 170, 70, 'Suppress?', ['ack’d · host down'], C.mute)}
-    ${box(430, 110, 180, 70, 'Match subscriptions', ['all criteria AND', 'values OR + globs'], C.vio)}
-    ${line(180, 145, 218, 145, { flow: true })}${line(390, 145, 428, 145, { flow: true })}
-    ${box(680, 30, 260, 70, '✉ Immediate email', ['rollup: 0s'], C.ok)}
-    ${box(680, 190, 260, 70, 'Roll-up buffer → digest', ['rollup: 5m · one email per window'], C.warn)}
-    ${arrow('M610 135 C650 135 650 65 678 65', { col: 'ok', flow: true })}${arrow('M610 155 C650 155 650 225 678 225', { col: 'warn', flow: true })}
-    ${label(305, 210, 'dropped (logged)', 'd-note')}${arrow('M305 182 L305 196', { dashed: true })}`,
-  'Every HARD change goes through suppression, then subscription matching, then immediate delivery or a roll-up digest.');
+    ${box(10, 115, 140, 70, 'HARD change', ['or recovery'], C.crit)}
+    ${box(180, 115, 150, 70, 'Suppress?', ['ack’d · host down'], C.mute)}
+    ${box(360, 115, 170, 70, 'Match subscriptions', ['all criteria AND', 'values OR + globs'], C.vio)}
+    ${line(150, 150, 178, 150, { flow: true })}${line(330, 150, 358, 150, { flow: true })}
+    ${box(570, 35, 170, 70, 'Immediately', ['rollup: 0s'], C.ok)}
+    ${box(570, 195, 170, 70, 'Roll-up digest', ['rollup: 5m · one per window'], C.warn)}
+    ${arrow('M530 140 C552 140 552 70 568 70', { col: 'ok', flow: true })}${arrow('M530 160 C552 160 552 230 568 230', { col: 'warn', flow: true })}
+    ${box(790, 35, 160, 70, '✉ Email', ['to: [addresses]'], C.acc)}
+    ${box(790, 160, 160, 105, '⚡ Webhooks', ['webhooks: [names]', 'Slack · Teams · Discord', 'Google Chat · Mattermost', 'any JSON API'], C.pink)}
+    ${line(740, 70, 788, 70, { col: 'acc' })}${arrow('M740 80 C765 80 765 200 788 200', { col: 'pink' })}
+    ${arrow('M740 220 C765 220 765 85 788 85', { col: 'acc' })}${line(740, 230, 788, 230, { col: 'pink' })}
+    ${label(255, 215, 'dropped (logged)', 'd-note')}${arrow('M255 187 L255 201', { dashed: true })}`,
+  'Every HARD change goes through suppression and subscription matching, then is sent at once or rolled up, by email and to webhooks.');
 
   const dRollup = svg(960, 170, `
     ${line(40, 80, 930, 80, {})}
     <rect x="120" y="50" width="600" height="60" rx="14" class="d-window"/>${label(420, 40, 'roll-up window (5m) opens at the first alert')}
     ${dot(140, 80, C.crit, 12)}${label(140, 128, 'db01 CRIT', 'd-note')}${dot(300, 80, C.warn, 12)}${label(300, 128, 'web02 WARN', 'd-note')}
     ${dot(460, 80, C.crit, 12)}${label(460, 128, 'web03 CRIT', 'd-note')}${dot(610, 80, C.ok, 12)}${label(610, 128, 'web02 OK', 'd-note')}
-    ${box(770, 50, 160, 60, '✉ 1 email', ['2 CRITICAL, 1 RECOVERY'], C.warn)}${line(720, 80, 768, 80, { col: 'warn' })}`,
+    ${box(770, 50, 160, 60, '1 digest', ['2 CRITICAL, 1 RECOVERY'], C.warn)}${line(720, 80, 768, 80, { col: 'warn' })}`,
   'Roll-ups collapse many changes into one digest that shows the latest state of each check.');
 
   const dReload = svg(960, 240, `
@@ -246,6 +272,19 @@
     ${box(500, 150, 440, 70, '✕ Errors → keep running last good config', ['red banner · file:line · “did you mean…?”'], C.crit)}
     ${arrow('M410 108 C455 108 455 55 498 55', { col: 'ok' })}${arrow('M410 128 C455 128 455 185 498 185', { col: 'crit' })}`,
   'Changes are picked up within a few seconds. A typo never stops monitoring.');
+
+  const dThemes = svg(960, 284, `
+    ${box(20, 30, 200, 66, 'themes.css', ['built in: dark, light, fjord…'], C.acc, { mono: true })}
+    ${box(20, 160, 200, 66, 'server.theme_css', ['your [data-theme] blocks'], C.vio, { mono: true, dashed: true })}
+    ${box(290, 95, 190, 66, 'Theme list', ['/api/themes · the picker'], C.acc)}
+    ${line(220, 63, 288, 115, { col: 'acc' })}${line(220, 193, 288, 142, { col: 'vio' })}
+    ${group(530, 14, 410, 262, 'IN YOUR BROWSER')}
+    ${box(550, 50, 370, 56, '1. Your choice', ['saved in this browser'], C.ok)}
+    ${box(550, 116, 370, 56, '2. else server.theme', ['system unless the config says otherwise'], C.warn)}
+    ${box(550, 182, 370, 56, 'system → dark or light', ['follows your OS, live'], C.mute)}
+    ${line(480, 128, 548, 78, { col: 'acc', flow: true })}
+    ${label(735, 260, '→ <html data-theme> → colours for every page')}`,
+  'Themes are plain CSS. The UI reads every colour from the active theme’s variables.');
 
   const dK8sPipeline = svg(960, 400, `
     ${box(20, 150, 170, 80, 'Kubernetes API', ['read-only: list & get', 'one cluster'], C.acc)}
@@ -276,18 +315,81 @@
   `${box(330, 150, 300, 52, 'Test → Add', ['data/kubernetes.yaml · reloads at once'], C.ok, { glow: true })}`,
   'Four ways in, one result: a cluster entry IANN reloads immediately. Test shows what IANN can see before you add it.');
 
+  const dRegister = svg(960, 330, [
+    ['1 · Connect', ['SSH · Docker · kubectl · WinRM', 'SSH: password once, or the key'], C.acc, 'acc'],
+    ['2 · Discover', ['OS · CPUs · memory · ports', 'sh script · or PowerShell'], C.vio, 'vio'],
+    ['3 · Probe ports', ['from the IANN server:', 'connect → banner → TLS → HTTP'], C.pink, 'pink'],
+    ['4 · Choose', ['name · environment · groups', 'profile and port checks'], C.warn, 'warn'],
+    ['5 · Register', ['SSH: key → key-only login', 'others: test · hosts.yaml'], C.ok, 'ok'],
+  ].map(([t, l, col, k], i) => `${box(16 + i * 188, 28, 168, 92, t, l, col, i === 4 ? { glow: true } : {})}${i < 4 ? line(184 + i * 188, 74, 202 + i * 188, 74, { col: k, flow: true }) : ''}`).join('') +
+  `${label(16, 168, 'WHAT A DISCOVERED PORT BECOMES', 'd-sec', 'start')}` +
+  [
+    ['answers HTTP', 'http  expect 100-499'],
+    ['HTTPS, self-signed', 'http  insecure: true'],
+    ['SSH on the login port', 'ssh  (login works)'],
+    ['anything else', 'tcp  port: N'],
+    ['localhost only (Linux)', 'procs  name: PROCESS'],
+  ].map(([t, c], i) => `${box(16 + i * 188, 186, 168, 66, t, [c], i === 4 ? C.mute : C.acc, { mono: true, dashed: i === 4 })}`).join('') +
+  `${label(480, 292, 'Unreachable ports (a firewall) and localhost-only ports are listed but not ticked: you decide.', 'd-note')}
+   ${label(480, 314, 'SSH installs only IANN’s public key (in ~/.ssh/authorized_keys). Docker, kubectl and WinRM install nothing.', 'd-note')}`,
+  'Hosts → Add hosts: from a list of hosts, containers or pods to monitored hosts. Only hosts IANN can reach through their connection are registered.');
+
+  const dObjects = svg(960, 300, `
+    ${box(16, 40, 170, 80, 'Form in the UI', ['New / Edit host group,', 'service or service group'], C.acc)}
+    ${line(186, 80, 226, 80, { col: 'acc', flow: true })}
+    ${box(228, 40, 196, 80, 'Candidate file', ['data/objects.yaml', 'as it would be'], C.vio, { mono: true })}
+    ${line(424, 80, 464, 80, { col: 'vio', flow: true })}
+    ${group(466, 14, 250, 132, 'CHECK: LOAD EVERYTHING')}
+    ${box(482, 52, 218, 80, 'Your files + managed files', ['iann.yaml, includes, hosts.yaml…', 'same as iann validate'], C.warn)}
+    ${line(716, 70, 756, 70, { col: 'ok', label: 'no errors', lx: 736, ly: 60 })}
+    ${box(758, 34, 186, 70, 'Save & reload', ['data/objects.yaml', 'logged in Events'], C.ok, { glow: true })}
+    ${arrow('M600 146 C600 200 300 200 300 232', { col: 'crit', dashed: true, label: 'errors: nothing saved', lx: 450, ly: 192 })}
+    ${box(150, 232, 300, 52, 'Shown in the form', ['each problem with file:line and a hint'], C.crit)}
+    ${label(700, 250, 'Your own YAML files are only read, never written.', 'd-note')}
+    ${label(700, 272, 'Objects there show their file:line and are edited in YAML.', 'd-note')}`,
+  'Every change from the UI is checked against the whole configuration before it is saved.');
+
+  const dOIDC = svg(960, 300, `
+    ${box(16, 40, 150, 70, 'Browser', ['Sign in with SSO'], C.acc)}
+    ${box(400, 40, 170, 70, 'IANN', ['/api/oidc/login'], C.vio)}
+    ${box(790, 40, 154, 70, 'Identity provider', ['your login, MFA…'], C.warn)}
+    ${line(166, 64, 398, 64, { col: 'acc', label: '1 · click', lx: 282, ly: 56 })}
+    ${line(570, 64, 788, 64, { col: 'vio', label: '2 · state, nonce, PKCE', lx: 680, ly: 56 })}
+    ${arrow('M866 110 C866 170 570 170 500 190', { col: 'warn', label: '3 · back with a code', lx: 730, ly: 168 })}
+    ${box(400, 190, 200, 92, 'IANN /api/oidc/callback', ['code → ID token (back channel)', 'verify signature, iss, aud, nonce', 'groups → role'], C.ok, { glow: true })}
+    ${line(400, 236, 168, 236, { col: 'ok', label: '4 · session cookie', lx: 284, ly: 228 })}
+    ${box(16, 206, 150, 60, 'Signed in', ['admin · operator · viewer'], C.ok)}
+    ${label(780, 236, 'No matching group and no default_role:', 'd-note')}
+    ${label(780, 256, 'refused, shown on the sign-in page.', 'd-note')}`,
+  'Single sign-on: the authorization code flow with PKCE. The password sign-in stays beside it.');
+
+  const dAPI = svg(960, 300, `
+    ${box(16, 30, 180, 64, 'Ansible', ['iann.iann.host, .service…'], C.acc)}
+    ${box(16, 118, 180, 64, 'Scripts, curl', ['Authorization: Bearer iann_…'], C.acc, { mono: false })}
+    ${box(16, 206, 180, 64, 'Web UI forms', ['session cookie'], C.vio)}
+    ${line(196, 62, 300, 140, { col: 'acc' })}${line(196, 150, 300, 150, { col: 'acc' })}${line(196, 238, 300, 160, { col: 'vio' })}
+    ${box(302, 104, 200, 92, '/api/v1/config', ['PUT = whole object, upsert', 'DELETE = gone (idempotent)', '?dry_run=1 · diff · changed'], C.vio, { mono: false })}
+    ${line(502, 150, 560, 150, { col: 'vio', flow: true })}
+    ${box(562, 104, 170, 92, 'Check everything', ['your files + managed files', 'like iann validate'], C.warn)}
+    ${line(732, 130, 790, 100, { col: 'ok', label: 'ok', lx: 752, ly: 104 })}
+    ${box(792, 60, 152, 72, 'data/objects.yaml', ['saved, reloaded', 'logged in Events'], C.ok, { glow: true, mono: true })}
+    ${line(732, 172, 790, 208, { col: 'crit', label: '422', lx: 752, ly: 210 })}
+    ${box(792, 180, 152, 64, 'Refused', ['problems + hints'], C.crit)}
+    ${label(480, 284, 'Your own YAML files are only read: objects there are listed with their file:line and change there.', 'd-note')}`,
+  'Ansible, scripts and the UI all go through the same checked path to IANN’s own file.');
+
   // ───────────────────────────────────────────── sections
   const ref = (rows) => table(['Field', 'Type', 'Default', 'Meaning'], rows.map(([f, t, d, m]) => [kbd(f), `<span class="dim">${t}</span>`, d ? kbd(d) : '<span class="dim">—</span>', m]));
 
   const sections = [
     { id: 'overview', title: 'How IANN works', html: `
-      <p class="lead">IANN (<b>I Am Not Nagios</b>) is a single Go binary. It reads YAML configuration, schedules checks, runs them on the IANN server, over SSH or with built-in probes, tracks their state the Nagios way, and shows everything live in this UI. When something breaks it emails the people who subscribed.</p>
+      <p class="lead">IANN (<b>I Am Not Nagios</b>) is a single Go binary. It reads YAML configuration, schedules checks, runs them on the IANN server, on hosts through their connection (SSH, Docker, kubectl or WinRM) or with built-in probes, tracks their state the Nagios way, and shows everything live in this UI. When something breaks it alerts the people who subscribed, by email or in Slack, Teams and other chat tools.</p>
       ${dArchitecture}
       <div class="doc-grid">
         <div class="doc-card"><b>Checks</b><p>Each check runs on its <code>interval</code>. Results are OK, WARNING, CRITICAL or UNKNOWN, with output and metrics.</p></div>
         <div class="doc-card"><b>State</b><p>Failures are retried before alerting (SOFT → HARD). State and history survive restarts.</p></div>
         <div class="doc-card"><b>Live UI</b><p>Changes are pushed to your browser within a second. You don't need to refresh.</p></div>
-        <div class="doc-card"><b>Alerts</b><p>HARD changes are matched against subscriptions, then emailed immediately or as digests.</p></div>
+        <div class="doc-card"><b>Alerts</b><p>HARD changes are matched against subscriptions, then sent by email or webhook, immediately or as digests.</p></div>
       </div>` },
     { id: 'quickstart', title: 'Quick start', html: `
       ${dQuickstart}
@@ -411,8 +513,8 @@ host_groups:
         ['<code>clock</code>', 'clock', 'the host\'s clock is more than 5 s / 30 s off the IANN server\'s. Every 5 min.'],
         ['<code>systemd</code>', 'systemd', 'any failed unit (WARNING). OK on hosts that don\'t run systemd. Every 2 min.'],
       ])}
-      <p><code>path: all</code> reads <code>/proc/mounts</code> and checks each local disk filesystem once. It skips kernel and memory filesystems (proc, sysfs, tmpfs…), snaps and images (squashfs), container layers (overlay), FUSE, bind mounts and network filesystems (NFS, CIFS), because a hung file server would make <code>df</code> hang. Add <code>exclude: "/mnt/*,/media/*"</code> to skip more.</p>
-      <p>The services join the service group <code>system</code>, and <code>disk</code> and <code>inodes</code> also join <code>capacity</code>. In the UI, each check's <b>How it runs</b> panel shows the profile that created it.</p>
+      <p><code>path: all</code> reads <code>/proc/mounts</code> and checks each local disk filesystem once. It skips kernel and memory filesystems (proc, sysfs, tmpfs…), snaps and images (squashfs), container layers (overlay, except a container's own root <code>/</code>, which is its disk), FUSE, bind mounts and network filesystems (NFS, CIFS), because a hung file server would make <code>df</code> hang. Add <code>exclude: "/mnt/*,/media/*"</code> to skip more.</p>
+      <p>The services join the service group <code>system</code>, and <code>disk</code> and <code>inodes</code> also join <code>capacity</code>. They are also in the built-in service group <b><code>linux-default</code></b>: the Linux basics of every host whose profile is, or includes, <code>linux</code> (so hosts from the host wizard too), and only those. A check your own profile replaces stays in it, and a check it excludes is not there. Open <b>Service groups → linux-default</b> to see the basics of every Linux host at a glance, or subscribe to it in notifications. Declare a service group named <code>linux-default</code> yourself to replace it, or with <code>extend: true</code> to add members. The group isn't shown when no host has the profile. In the UI, each check's <b>How it runs</b> panel shows the profile that created it.</p>
       <h3>Change thresholds</h3>
       ${dOverride}
       ${code(`
@@ -443,7 +545,7 @@ host_groups:
   - { name: databases, members: ["db*"], profiles: [postgres-server] }
 `)}
       <p>A profile's own services replace included ones with the same name. Define a profile called <code>linux</code> yourself to replace the built-in one. When a host gets several profiles, the first one to define a service name wins: the host's own <code>profiles</code> first, then those of its host groups in the order the groups are declared. Profile services take the host's environment. They can't list <code>hosts</code>, <code>host_groups</code> or <code>environment</code>.</p>
-      ${callout('warn', '⚠ Profile checks run <b>on the host</b>, so the host needs an <code>ssh:</code> block (or <code>ssh.enable_for_all_hosts</code>). Without one they would run on the IANN server and report <i>its</i> CPU and disks. IANN warns about this, except for hosts at 127.0.0.1 / localhost.')}
+      ${callout('warn', '⚠ Profile checks run <b>on the host</b>, so the host needs a <a href="#/docs/connections">connection</a>: an <code>ssh:</code> block, <code>connection: docker</code>…, or <code>defaults.connection</code>. Without one they would run on the IANN server and report <i>its</i> CPU and disks. IANN warns about this, except for hosts at 127.0.0.1 / localhost and hosts with <code>connection: local</code>. The <code>windows</code> profile is for Windows hosts (<code>connection: winrm</code>).')}
       ${callout('tip', '💡 <code>iann test web01/disk-io</code> runs one profile check now and shows the exact command it ran on the host.')}` },
     { id: 'macros', title: 'Macros & arguments', html: `
       ${dMacros}
@@ -464,7 +566,7 @@ host_groups:
         ['<code>http</code>', 'server', 'url, method, expect_status (e.g. 200-399), contains, warn_ms, crit_ms, insecure, headers, cert_warn_days, cert_crit_days'],
         ['<code>tls</code>', 'server', 'host, port, warn_days, crit_days, server_name'],
         ['<code>dns</code>', 'server', 'name, server, expect (comma-separated IPs)'],
-        ['<code>ssh</code>', 'server', 'tests SSH login with IANN\'s credentials'],
+        ['<code>connection</code>', 'server', 'logs in through the host\'s <a href="#/docs/connections">connection</a> and runs a trivial command; <code>ssh</code> is another name for it'],
         ['<code>dummy</code>', 'server', 'state (OK/WARNING/CRITICAL/UNKNOWN/random), output'],
         ['<code>disk</code>', 'host', 'path (comma-separated, or <code>all</code> for every local filesystem), exclude (globs, with <code>all</code>), warn, crit (% used; 80 / 90)'],
         ['<code>inodes</code>', 'host', 'like disk, for inodes (df -i). Filesystems without an inode limit are skipped.'],
@@ -475,14 +577,64 @@ host_groups:
         ['<code>swap</code>', 'host', 'warn, crit (% used; 75 / 90), rate_warn/crit (pages swapped in+out per second; 1000 / off), sample. Linux.'],
         ['<code>diskio</code>', 'host', 'warn, crit (% busy; 80 / 95), await_warn/crit (ms; off), devices (globs; default: whole disks, no loop/dm/ram), sample. Linux.'],
         ['<code>uptime</code>', 'host', 'warn_below (10m), crit_below (off), warn_above (off; e.g. 180d)'],
-        ['<code>clock</code>', 'host', 'warn, crit (seconds off the IANN server; 5 / 30). Allows for the SSH round trip. Needs SSH.'],
+        ['<code>clock</code>', 'host', 'warn, crit (seconds off the IANN server; 5 / 30). Allows for the round trip. Needs a connection.'],
         ['<code>systemd</code>', 'host', 'warn, crit (failed units; 1 / off), ignore (unit globs). OK when systemd isn\'t running.'],
+        ['<code>win_cpu</code>', 'Windows host', 'warn, crit (% busy; 90 / 98), sample (seconds, 1)'],
+        ['<code>win_memory</code>', 'Windows host', 'warn, crit (% of physical memory used; 85 / 95). Also reports the commit charge.'],
+        ['<code>win_disk</code>', 'Windows host', 'drive (comma-separated letters, or <code>all</code> fixed drives, the default), exclude, warn, crit (% used; 80 / 90)'],
+        ['<code>win_uptime</code>', 'Windows host', 'warn_below (10m), crit_below (off), warn_above (off)'],
+        ['<code>win_service</code>', 'Windows host', 'name (service names or globs, comma-separated): CRITICAL unless all are running. Without <code>name</code>: WARNING for automatic services that are stopped; ignore (globs) adds to the updaters and trigger-start services ignored by default.'],
       ])}
+      <p>The host builtins (from <code>disk</code> on) run on the host, through its connection, and need a POSIX shell. The <code>win_*</code> builtins need a Windows host (<code>connection: winrm</code>). A builtin on the wrong kind of host is a configuration error.</p>
       <p>Shell commands follow the <b>Nagios plugin API</b>: the exit code is the state, the first line of stdout is the status text, and anything after <code>|</code> is performance data (shown as metrics). Existing <code>monitoring-plugins</code> work unchanged.</p>` },
+    { id: 'connections', title: 'Connections', html: `
+      <p class="lead">A host's <b>connection</b> is how IANN reaches it to run its checks, much as in Ansible: <code>ssh</code> for Linux and Unix hosts, <code>docker</code> for a container, <code>kubectl</code> for a pod, <code>winrm</code> for Windows, or <code>local</code>, which runs the checks on the IANN server itself.</p>
+      ${dConn}
+      <h3>Choosing one</h3>
+      <ul>
+        <li>Name it with <code>connection:</code>, and put its settings in a block named after the type: <code>ssh:</code>, <code>docker:</code>, <code>kubectl:</code> or <code>winrm:</code>.</li>
+        <li>A block alone implies its type, so <code>ssh: { user: deploy }</code> means <code>connection: ssh</code>. Configurations written before connections existed work unchanged.</li>
+        <li>A host with neither gets <code>defaults.connection</code>. If that is not set either, the host is <code>local</code>, as before. Set <code>defaults: { connection: ssh }</code> to give every host SSH. That replaces <code>ssh.enable_for_all_hosts</code>, which still works but warns. <code>ssh: { enabled: false }</code> keeps one host local.</li>
+        <li>Blocks of two types, or a block that doesn't match <code>connection:</code>, are an error. So is a <code>run_on: remote</code> check on a host without a connection.</li>
+        <li>The global sections <code>ssh:</code>, <code>docker:</code>, <code>kubectl:</code> and <code>winrm:</code> hold the defaults that a host's block overrides.</li>
+      </ul>
+      ${code(`
+defaults:
+  connection: ssh            # hosts that name no connection use SSH
+ssh: { user: iann }
+winrm: { user: 'LAB\\monitor', password_env: IANN_WINRM_PASSWORD }
+
+hosts:
+  - name: web01              # ssh, from defaults.connection
+    profiles: [linux]
+  - name: cache05
+    connection: docker       # docker exec into the container "cache05"
+    profiles: [linux]
+  - name: api
+    kubectl: { pod: api-0, namespace: shop, container: app }
+  - name: win01
+    address: 10.0.0.40
+    connection: winrm
+    profiles: [windows]
+  - name: gateway
+    connection: local        # checks run on the IANN server
+`)}
+      ${table(['Type', 'Runs', 'Needs on the IANN server', 'Settings (host block, or the global section)'], [
+        ['<code>ssh</code>', '<code>/bin/sh</code> on the host', 'network access to sshd', 'user, port, key_file, password_env. See <a href="#/docs/ssh">SSH &amp; host keys</a>.'],
+        ['<code>docker</code>', '<code>/bin/sh -c</code> in the container, like <code>docker exec</code>', 'the Docker API socket (no docker CLI)', '<code>container</code> (default: the host\'s address), <code>user</code>, <code>socket</code> (<code>unix:///var/run/docker.sock</code> or <code>$DOCKER_HOST</code>; <code>tcp://host:2375</code>)'],
+        ['<code>kubectl</code>', '<code>/bin/sh -c</code> in the pod, with <code>kubectl exec</code>', 'kubectl, and credentials that may <code>create pods/exec</code>', '<code>pod</code> (default: the host\'s address), <code>namespace</code> (default), <code>container</code>, <code>context</code>, <code>kubeconfig</code>, or <code>cluster</code> to reuse a <code>kubernetes:</code> entry\'s kubeconfig and context. Global: also <code>binary</code>.'],
+        ['<code>winrm</code>', 'PowerShell on a Windows host', 'network access to WinRM (5985, or 5986 with HTTPS)', '<code>user</code> (user, <code>DOMAIN\\user</code> or <code>user@domain</code>), <code>password_env</code>, <code>port</code>, <code>https</code>, <code>insecure</code>, <code>auth</code> (ntlm or basic). Global: also <code>ca_file</code>, <code>connect_timeout</code>.'],
+        ['<code>local</code>', 'the IANN server\'s shell', '', 'none'],
+      ])}
+      <p>Every type runs the same checks: shell commands and Nagios plugins, and the <a href="#/docs/execution">host builtins</a>. Docker and kubectl need a shell in the container, so distroless and scratch images can only be checked from outside (<code>tcp</code>, <code>http</code>). The <code>connection</code> builtin logs in and runs a trivial command, whatever the type. <code>ssh</code> is another name for it. <b>Test connection</b> on a host's page goes through it step by step, and says which step fails and why.</p>
+      <h3>Windows</h3>
+      <p>On a <code>winrm</code> host, command lines run in <b>PowerShell</b> (5.1 or later), and the Linux builtins (<code>cpu</code>, <code>disk</code>…) are an error: use the <code>win_*</code> builtins, or the built-in <b><code>windows</code> profile</b>. It gives <code>cpu</code>, <code>memory</code>, <code>disk</code>, <code>uptime</code> and <code>services</code> (automatic services that are stopped). The built-in service group <code>windows-default</code> holds them on every host with the profile. The builtins read CIM classes, not performance counter names, so they work on Windows in any language. They also run locally when IANN itself runs on Windows.</p>
+      <p>A fresh Windows has WinRM on HTTP after <code>winrm quickconfig</code>. IANN then uses NTLM, which encrypts every message, as Windows requires. Use HTTPS (<code>https: true</code>, with <code>ca_file</code> or <code>insecure</code> for a self-signed certificate) to also use <code>auth: basic</code>. Kerberos and CredSSP are not supported, and neither is channel binding (<code>CbtHardeningLevel: Strict</code>) over HTTPS. A local account other than the built-in Administrator needs <code>LocalAccountTokenFilterPolicy=1</code>, or membership of <i>Remote Management Users</i>. The host check <code>host-alive</code> pings, and Windows Firewall drops ping by default: allow it, or set the host's <code>check</code> to <code>connection</code>.</p>
+      ${callout('info', '<b>Passwords</b> are never in the configuration: <code>password_env</code> names an environment variable that IANN reads (for systemd, <code>Environment=</code> in the unit, or an <code>EnvironmentFile</code>). WinRM sessions are pooled like SSH: one authenticated connection per host, with one command running on it at a time.')}` },
     { id: 'ssh', title: 'SSH & host keys', html: `
       ${dSSH}
       <ol class="doc-steps">
-        <li>Give a host an <code>ssh:</code> block (or set <code>ssh.enable_for_all_hosts: true</code>).</li>
+        <li>Give a host an <code>ssh:</code> block (or <code>connection: ssh</code>, or set <code>defaults: { connection: ssh }</code> for every host; see <a href="#/docs/connections">Connections</a>). Or let <a href="#/docs/add-hosts">the host wizard</a> do steps 1 and 2 for you.</li>
         <li>Install IANN's key: <b>SSH &amp; Keys → Install key</b>, or <code>iann ssh-install HOST</code>. You enter the password once; it is never stored.</li>
         <li>Click <b>Test</b>. It checks DNS → TCP → login → command, and tells you exactly which step failed and why.</li>
       </ol>
@@ -493,7 +645,158 @@ host_groups:
         ['<code>insecure</code>', 'not verified', 'not verified (labs only)'],
       ])}
       ${callout('warn', '⚠ A changed host key may mean the host was rebuilt, or that someone is intercepting traffic. Compare the fingerprint with <code>ssh-keygen -lf /etc/ssh/ssh_host_ed25519_key.pub</code> on the host before you approve it.')}
-      <p>Authentication tries, in order: the host's or global <code>key_file</code>, IANN's own key, ssh-agent keys, and a password from <code>password_env</code>. Connections are pooled and reused.</p>` },
+      <p>Authentication tries, in order: the host's or global <code>key_file</code>, IANN's own key, ssh-agent keys, and a password from <code>password_env</code>. Connections are pooled and reused: IANN keeps <b>one connection per host</b> and runs up to 8 checks on it at once, as separate sessions. Checks that start together on a host with no connection yet (after a restart, or a host just added) wait for one handshake, so sshd's <code>MaxStartups</code> never drops them. If the host refuses a session (<code>MaxSessions</code>, default 10, can briefly count sessions that have just ended), IANN waits and tries again on the same connection.</p>` },
+    { id: 'add-hosts', title: 'Adding hosts', html: `
+      <p class="lead">The host wizard (<b>Hosts → Add hosts</b>, admins) takes you from a list of hosts to monitored hosts in about a minute. It reaches them through a <a href="#/docs/connections">connection</a>: <b>SSH</b> (the default), <b>Docker</b> containers, Kubernetes pods with <b>kubectl</b>, or Windows over <b>WinRM</b>. It reads what each host is and which TCP ports it listens on, works out which of those ports IANN can reach and what they speak, and suggests checks. When you confirm, it makes sure IANN can still reach each host (for SSH: installs IANN's key and proves it can log in <b>without a password</b>) and starts monitoring. Nothing else is installed on the host.</p>
+      ${dRegister}
+      <h3>Prepare the hosts</h3>
+      <p>Each host needs an SSH user for IANN (by default <code>iann</code>; you can pick another in the wizard) that can log in with a password the first time, so that the wizard can install IANN's key. Passwordless sudo is optional: discovery uses it only to name the process behind each port (<code>sudo -n ss -ltnp</code>). The checks themselves never use sudo.</p>
+      ${code(`
+sudo useradd -m -s /bin/sh iann && sudo passwd iann
+echo 'iann ALL=(ALL) NOPASSWD: ALL' | sudo tee /etc/sudoers.d/iann        # optional: process names
+echo 'iann ALL=(root) NOPASSWD: /usr/sbin/ss, /usr/bin/ss' | sudo tee /etc/sudoers.d/iann   # or only what discovery needs
+`)}
+      <p>Hosts built with IANN's public key already in place (cloud-init, Ansible, an image) need no password: choose <b>IANN's key is already installed</b>. The key is shown in the wizard, under <b>SSH &amp; Keys</b>, and by <code>iann ssh-key</code>.</p>
+      <h3>Containers, pods and Windows</h3>
+      <p>At the top of the first step, choose how IANN reaches the hosts. One connection type per run: run the wizard again for another. Hosts written by the wizard get a block named after the type, exactly as you would write it yourself (see <a href="#/docs/connections">Connections</a>); the type's global section (<code>docker:</code>, <code>kubectl:</code>, <code>winrm:</code>) pre-fills the form.</p>
+      ${table(['Type', 'You list', 'Settings', 'Needs'], [
+        ['SSH', 'Addresses: <code>10.0.0.21</code>, ranges <code>10.0.0.30-39</code>, <code>host:2222</code>', 'User, port, a password once (or IANN\'s key already installed)', 'An SSH user and a POSIX shell'],
+        ['Docker', 'Container names or IDs, as <code>docker ps</code> shows them', 'User in the container (optional), the Docker socket', 'The Docker socket on the IANN server, usable by IANN\'s user; <code>/bin/sh</code> in the container'],
+        ['kubectl', 'Pods: <code>web-0</code>, or <code>namespace/pod</code>', 'Namespace, container (optional), cluster: kubectl\'s own context or a <code>kubernetes:</code> entry with a kubeconfig', '<code>kubectl</code> on the IANN server, RBAC <code>create</code> on <code>pods/exec</code>; <code>/bin/sh</code> in the pod'],
+        ['WinRM', 'Windows hosts: addresses, ranges, <code>host:5986</code>', 'User (<code>DOMAIN\\user</code> works), the <b>name</b> of the environment variable that holds the password, port, NTLM or Basic, HTTPS', 'WinRM enabled (<code>winrm quickconfig</code>), PowerShell 3+, the variable set in IANN\'s environment'],
+      ])}
+      <ul class="doc-steps">
+        <li><b>Addresses of containers and pods.</b> Port checks connect to the host's address. For a container that is its name if IANN can resolve it (IANN on the same Docker network), else its IP address; for a pod, its IP address. Container and pod IPs can change when they restart: edit the address in <code>data/hosts.yaml</code> if you want a stable name. Pods created by a Deployment change name too: register StatefulSet pods, and watch workloads in <b>Kubernetes</b>.</li>
+        <li><b>Windows</b> hosts are discovered with a read-only PowerShell script (CIM, and <code>Get-NetTCPConnection</code> for the ports). Only profiles for Windows (<code>windows</code>) are offered for them, and only Linux ones for the others. The wizard never asks for a WinRM password: it reads it from the variable you name, and writes only that name.</li>
+      </ul>
+      <h3>The four steps</h3>
+      <ol class="doc-steps">
+        <li><b>Connect.</b> Choose the connection type (above). For SSH, enter up to 100 addresses: one per line or separated by spaces or commas. <code>10.0.0.30-39</code> is a range, and <code>host:2222</code> uses another SSH port. Give the SSH user and either the password (the same for every host) or choose the key. IANN connects to all of them in parallel and changes nothing. For the other types, list containers, pods or Windows hosts instead.</li>
+        <li><b>Hosts.</b> For each host you see the OS, CPUs, memory, kernel, whether it is a container or VM, whether sudo works (on Windows: whether the user is an administrator), how many ports it listens on and how IANN reaches it (<code>docker://web01</code>, <code>winrm://monitor@10.0.0.50:5985</code>…). Hosts that failed show why, with a hint (wrong password, password logins disabled, unreachable…) and a <b>Retry</b> button, and are listed first. <b>Retry N failed</b> above the list tries them all again. Some systems (Arch, RHEL, Fedora: <code>pam_faillock</code>) lock an account for a while after a few wrong passwords, so a host can keep refusing the right one: wait, or run <code>faillock --user iann --reset</code> on it. The name comes from the host's hostname; change it if you like. Then pick the <b>environment</b>, the <b>host groups</b> and, optionally, a <b>service group</b> for all of them. Groups are chosen from dropdowns of the groups that already exist; <b>New group…</b> at the bottom of each creates one, which is then offered for every host. Each host card shows where that host goes. Tick <b>Own settings</b> on a host to give just that one a different environment, host groups or service group (pre-filled with the common values); the others keep following the common settings.</li>
+        <li><b>Checks.</b> Choose host profiles (<code>linux</code> by default: CPU, load, memory, swap, disks, inodes, disk I/O, processes, uptime, clock, systemd; <code>windows</code> for WinRM hosts: CPU, memory, disks, uptime, stopped automatic services) and untick any of their checks you don't want. Below, every listening port of every host, with what IANN found and the check it suggests. Rename a service or change its check as you like.</li>
+        <li><b>Register.</b> Review the YAML that will be written, then <b>Register</b>. For each SSH host IANN installs its key with the password (if you gave one), then logs in again with the key alone; for the other types it runs a test command through the connection. Only hosts that pass are added. The result shows, per host, that the key was installed and that passwordless login works, or that the connection works. If the environment filter in the top bar would hide the new hosts (they went into another environment), the wizard switches it to <b>All environments</b> and says so. The <b>Hosts</b> page also tells you how many hosts the filter is hiding.</li>
+      </ol>
+      <h3>What a port becomes</h3>
+      <p>Discovery reads listening ports from <code>/proc/net/tcp</code> and <code>/proc/net/tcp6</code>, so it works on any Linux, busybox included (on Windows: <code>Get-NetTCPConnection</code>, or <code>netstat</code> before Windows Server 2012). From the IANN server it then connects to each port, reads a banner if the port speaks first, and tries a TLS handshake and an HTTP <code>HEAD /</code>. It skips that last part for well-known database and broker ports.</p>
+      ${table(['Found', 'Suggested check', 'Ticked'], [
+        ['HTTP', '<code>http</code>, <code>url: http://$HOSTADDRESS$:PORT/</code>, <code>expect_status: 100-499</code> (it answers: a 401 or 404 still means it is up)', '✓'],
+        ['HTTPS, trusted certificate', '<code>http</code> with an <code>https://</code> URL: the certificate and its expiry are checked too', '✓'],
+        ['HTTPS, self-signed', 'the same with <code>insecure: true</code>', '✓'],
+        ['TLS, not HTTP, trusted', '<code>tls</code> on the port (certificate validity and expiry)', '✓'],
+        ['SSH on the port IANN logs in on', '<code>ssh</code>: IANN can log in', '✓'],
+        ['Anything else that accepts connections', '<code>tcp</code> on the port', '✓'],
+        ['Bound to 127.0.0.1 / ::1 only', '<code>procs</code> with the process name (needs sudo for the name). IANN can\'t connect to it', ''],
+        ['Listening, but IANN can\'t connect', '<code>tcp</code>: probably a firewall between IANN and the host', ''],
+      ])}
+      <p>Service names come from well-known ports (<code>postgres</code>, <code>redis</code>, <code>https</code>, <code>smb</code>, <code>winrm</code>…), then the process name, then <code>tcp-PORT</code>. A name that clashes with a profile check gets the port added.</p>
+      <p>The <code>ssh</code> check is only offered for SSH hosts. Windows has no process check, so on Windows a port bound to loopback only is listed but not monitored (watch its service with <code>win_service</code>), and the dynamic ports from 49152 up (RPC and the like, which change when Windows restarts) are not ticked.</p>
+      <h3>What is written</h3>
+      <p>Hosts are kept in <code>data/hosts.yaml</code> in the data directory, which IANN loads together with your configuration, the same way it keeps clusters in <code>data/kubernetes.yaml</code>. It is plain IANN YAML: you can edit it, or move entries into your own files and delete them there. For one web server it looks like this:</p>
+      ${code(`
+# data/hosts.yaml (written by the host wizard)
+profiles:
+  linux-without-systemd:              # you unticked a profile check
+    description: linux without systemd (host wizard)
+    include: [linux]
+    exclude: [systemd]
+hosts:
+  - name: web01-ubuntu2404            # from the discovered hostname
+    address: 10.0.0.21
+    description: Ubuntu 24.04.1 LTS · 2 CPUs · 1.9 GiB
+    environment: prod
+    groups: [web]
+    ssh: { user: iann }
+    profiles: [linux-without-systemd]
+    tags: [registered]
+services:
+  - name: http
+    hosts: [web01-ubuntu2404]
+    command: http
+    args: { url: "http://$HOSTADDRESS$/", expect_status: 100-499 }
+  - name: https                       # self-signed certificate
+    hosts: [web01-ubuntu2404]
+    command: http
+    args: { url: "https://$HOSTADDRESS$/", expect_status: 100-499, insecure: "true" }
+  - name: admin-api                   # listens on 127.0.0.1 only
+    hosts: [web01-ubuntu2404]
+    command: procs
+    args: { name: admin-api }
+service_groups:
+  - name: web-stack
+    extend: true                      # adds to web-stack if your config declares it
+    members: ["web01-ubuntu2404/*"]   # every service of the host, profile checks too
+`)}
+      <p>Hosts reached another way get that connection's block instead of <code>ssh:</code>. A container, a pod and a Windows server look like this (the password stays in IANN's environment; the file names only the variable):</p>
+      ${code(`
+# data/hosts.yaml: other connections
+hosts:
+  - name: app01                       # connection: docker
+    address: myapp-app-1              # the container's name: IANN resolves it
+    docker:
+      container: myapp-app-1
+      user: app
+    profiles: [linux]
+    tags: [registered]
+  - name: prometheus-0                # connection: kubectl
+    address: 10.42.0.17               # the pod's IP address
+    kubectl:
+      pod: prometheus-0
+      namespace: monitoring
+      cluster: prod                   # kubectl through this kubernetes: entry's kubeconfig
+    profiles: [linux]
+    tags: [registered]
+  - name: win-srv01                   # connection: winrm
+    address: 10.0.0.50
+    winrm:
+      user: LAB\\monitor
+      password_env: IANN_WINRM_PASSWORD
+      https: false                    # always written: NTLM encrypts over HTTP
+    profiles: [windows]
+    tags: [registered]
+`)}
+      <p>A service group's <code>extend: true</code> adds members to a group of that name declared in another file, instead of being a duplicate (an error). If no file declares the group, the entry declares it. A host page shows <b>host wizard</b> next to <i>Defined at</i>, with a <b>Remove host</b> button that takes the host, its services and its group memberships out of the file. Registering a name again replaces the earlier registration. A name defined in your own files is refused.</p>
+      ${callout('info', '<b>Security.</b> Only admins can use the wizard (permission <code>manage_hosts</code>). The SSH password is sent once, used for one login per host to append IANN\'s public key to <code>~/.ssh/authorized_keys</code>, and never stored or logged. A WinRM password is never sent to the wizard at all: IANN reads it from the environment variable you name. As with <b>Install key</b>, a host key IANN has never seen is trusted, because you are setting the host up. A <i>changed</i> key is refused and waits for approval under <b>SSH &amp; Keys</b>. Discovery runs one read-only shell command (PowerShell on Windows) on the host. Port probes only connect and send a TLS hello and <code>HEAD /</code>.')}
+      ${callout('tip', '💡 To try it on 40 hosts without touching real ones, run the lab in <code>test/lab</code>: 30 Docker containers on 22 distribution images and 10 Vagrant VMs, each with an <code>iann</code> user. <code>test/lab/lab.sh test docker</code> registers them all through the wizard\'s API and checks the result.')}` },
+    { id: 'edit-in-ui', title: 'Groups & services in the UI', html: `
+      <p class="lead">Admins can add, change and delete <b>host groups</b>, <b>services</b> and <b>service groups</b> in the web UI. IANN checks every change against your whole configuration, the way <code>iann validate</code> does, and saves it only if the configuration has no errors.</p>
+      ${dObjects}
+      <h3>Where</h3>
+      <ul class="doc-steps">
+        <li><b>Host groups → New host group</b>: a name, members (hosts, or patterns such as <code>web*</code> that also catch hosts added later) and profiles every member gets (e.g. <code>linux</code>).</li>
+        <li><b>Services → New service</b>: what to check (a built-in such as <code>tcp</code> or <code>http</code>, one of your commands, or a named check), its arguments (the form suggests the built-in's), where it runs (hosts, host groups, or neither: once, from the IANN server), environment, service groups, and optionally timings, <code>run_on</code> and a runbook link.</li>
+        <li><b>Service groups → New service group</b>: members as <code>host/service</code>, a service name, or patterns (<code>*/https</code>, <code>db01/*</code>).</li>
+        <li>To change or delete one, open its page (a group, or one of the service's checks) and use <b>Edit</b> or <b>Delete</b>. The Services page lists the services added in the UI, including any that match no host yet.</li>
+      </ul>
+      <p>Lists are chosen from dropdowns of what exists. Patterns are typed under <b>Pattern…</b>. <b>Check &amp; preview</b> runs the check and shows the file as it would be, without saving.</p>
+      <h3>What is written</h3>
+      <p>Changes go to <code>data/objects.yaml</code> in the data directory, a file IANN owns and loads together with your configuration (like <code>data/hosts.yaml</code> for the host wizard). <b>Your own YAML files are never written.</b> Objects defined there show their <i>Defined at</i> file and line and are changed in YAML. The <a href="#/docs/api">configuration API and Ansible</a> write the same file, for every kind of object. A name your files already use for a host group or service group is refused. For example:</p>
+      ${code(`
+# data/objects.yaml (written by the web UI)
+host_groups:
+  - name: web
+    description: Web servers
+    members: ["web*"]                # every host whose name starts with web
+    profiles: [linux]
+services:
+  - name: https
+    host_groups: [web]
+    command: http
+    args: { url: "https://$HOSTADDRESS$/", expect_status: 200-399 }
+    interval: 30s
+    groups: [web-stack]
+service_groups:
+  - name: web-stack
+    description: Everything the website needs
+    members: ["web*/https", "db*/postgres"]
+`)}
+      ${table(['When', 'What happens'], [
+        ['The change has errors (unknown command, bad argument, a name already used…)', 'Nothing is saved. The form lists each problem with its line in <code>data/objects.yaml</code> and a hint.'],
+        ['Your own files already have an error', 'Nothing can be saved until it is fixed, because IANN only runs a configuration without errors. The form marks those problems <i>not caused by this change</i>.'],
+        ['A host group or service group is renamed', 'Services in <code>data/objects.yaml</code> that name it follow. References in your own files and in <code>data/hosts.yaml</code> do not: check them.'],
+        ['A group is deleted', 'Services in <code>data/objects.yaml</code> stop naming it. The hosts and checks themselves stay.'],
+        ['Warnings (a group that matches nothing yet)', 'Saved, and shown after saving.'],
+      ])}
+      ${callout('info', 'Only admins can do this (permission <code>edit_config</code>). Every change is recorded in <b>Events</b> with the user who made it. <code>data/objects.yaml</code> is plain IANN YAML: you can edit it by hand, or move entries into your own files and delete them there.')}` },
     { id: 'kubernetes', title: 'Kubernetes', html: `
       <p class="lead">IANN monitors Kubernetes clusters through their API, with read-only access. Each cluster becomes a host, and its nodes, Deployments, StatefulSets, DaemonSets, CronJobs and Services become checks. They are discovered automatically and kept in step as the cluster changes. When something breaks, IANN says <b>why</b> (CrashLoopBackOff, OOMKilled, ImagePullBackOff, Unschedulable…) and gives the <code>kubectl</code> command to look closer.</p>
       ${dK8sAdd}
@@ -560,7 +863,57 @@ notifications:
       rollup: 15m
 `)}
       <p>Match criteria: <code>environments</code>, <code>hosts</code>, <code>host_groups</code>, <code>services</code>, <code>service_groups</code>, <code>namespaces</code> (Kubernetes), <code>states</code> (WARNING, CRITICAL, UNKNOWN, RECOVERY). Every user can also manage their own subscriptions under <b>Notifications</b>. These go to their profile email and are limited to the environments they can see.</p>
-      ${callout('info', 'Every delivery attempt is written to the <b>Events</b> log, including failures with the SMTP error, so you can always see why an email didn\'t arrive.')}` },
+      <p><b>Roll-up:</b> <code>rollup: 5m</code> collects a subscription's alerts and sends one digest when the window closes. <code>rollup: 0s</code> sends every alert as soon as it happens. Leave <code>rollup</code> out to use <code>notifications.default_rollup</code>. Digests still waiting are sent when IANN shuts down.</p>
+      ${callout('info', 'Every delivery attempt is written to the <b>Events</b> log, including failures with the SMTP or HTTP error, so you can always see why an alert didn\'t arrive.')}
+      <h3>Webhooks: Slack, Teams, Discord, Google Chat and more</h3>
+      <p>Define each endpoint once under <code>notifications.webhooks</code>, then add <code>webhooks: [NAME]</code> to any subscription. The subscription's matching, states and roll-up apply exactly as for email; <code>to</code> is optional when a subscription has webhooks.</p>
+      ${code(`
+notifications:
+  webhooks:
+    - name: ops-slack
+      type: slack                    # slack | teams | discord | google_chat | mattermost | generic
+      url_env: IANN_SLACK_WEBHOOK    # keeps the secret URL out of the config
+    - name: teams-oncall
+      type: teams
+      url_env: IANN_TEAMS_WEBHOOK
+    - name: pagerduty
+      type: generic                  # any HTTP API: you write the body
+      url: https://events.pagerduty.com/v2/enqueue
+      body: |
+        {
+          "routing_key": {{env "IANN_PAGERDUTY_KEY" | json}},
+          "event_action": {{if eq .Worst "RECOVERY"}}"resolve"{{else}}"trigger"{{end}},
+          "dedup_key": {{json (index .Alerts 0).Key}},
+          "payload": {
+            "summary": {{json .Title}},
+            "source": {{json .Server}},
+            "severity": {{if eq .Worst "CRITICAL"}}"critical"{{else if eq .Worst "WARNING"}}"warning"{{else}}"info"{{end}}
+          }
+        }
+  subscriptions:
+    - name: prod-oncall
+      environments: [prod]
+      states: [CRITICAL, RECOVERY]
+      webhooks: [ops-slack, pagerduty]
+      rollup: 0s
+    - name: platform
+      to: [platform@example.com]
+      webhooks: [teams-oncall]
+      rollup: 5m
+`)}
+      ${table(['type', 'Where to get the URL', 'What is sent'], [
+        ['<code>slack</code>', 'Slack app → <b>Incoming Webhooks</b>', 'The title, then one coloured attachment per alert with the output, hint and a link'],
+        ['<code>teams</code>', 'Teams channel → <b>Workflows</b> → “Post to a channel when a webhook request is received”', 'An Adaptive Card: one coloured container per alert, and an <b>Open</b> button'],
+        ['<code>discord</code>', 'Channel settings → <b>Integrations → Webhooks</b>', 'One coloured embed per alert. Mentions are disabled'],
+        ['<code>google_chat</code>', 'Space → <b>Apps &amp; integrations → Webhooks</b>', 'A formatted text message'],
+        ['<code>mattermost</code>', '<b>Integrations → Incoming Webhooks</b>', 'Slack-style attachments, with Markdown left as is'],
+        ['<code>generic</code>', 'Any service that accepts HTTP', 'The message as JSON (below), or your own <code>body</code> template'],
+      ])}
+      <h3>Webhook fields</h3>
+      ${ref([['name', 'string', '', 'Subscriptions refer to it'], ['type', 'enum', 'generic', 'slack | teams | discord | google_chat | mattermost | generic'], ['url / url_env', 'string', '', 'The endpoint, or the environment variable holding it. Use url_env: these URLs are secrets'], ['headers', 'map', '', 'Extra HTTP headers. Values may use ${NAME} for environment variables'], ['timeout', 'duration', '10s', 'Per attempt'], ['method', 'enum', 'POST', 'generic only: POST | PUT | PATCH'], ['body', 'template', 'JSON', 'generic only: Go template for the request body'], ['content_type', 'string', 'application/json', 'generic only']])}
+      <p><b>The generic message</b>, sent as JSON when there is no <code>body</code> and available in a body template: <code>.Title</code> (the email subject), <code>.Summary</code>, <code>.Server</code>, <code>.Subscription</code>, <code>.Worst</code> (most severe state), <code>.Count</code>, <code>.Link</code>, <code>.Test</code> and <code>.Alerts</code>. Each alert has <code>.Key .Kind .Host .Service .Environment .State .Previous .Output .Hint .ErrorKind .Link .NotesURL .Changes .Time</code>. <code>.State</code> is CRITICAL, WARNING, UNKNOWN or RECOVERY. Template functions: <code>json</code> (encode safely; use it for every string), <code>env</code>, <code>upper</code>, <code>lower</code>, <code>truncate N</code>.</p>
+      <p><b>Delivery:</b> chat formats show up to 10 alerts and count the rest. Network errors, HTTP 429 and 5xx are retried twice (honouring <code>Retry-After</code>); other errors are not. Errors in the Events log never include the URL. Admins can send a test message from the <b>Notifications</b> page. Webhooks are set in the configuration only; personal subscriptions in the UI are email.</p>
+      ${callout('warn', '⚠ With a roll-up, one message covers several alerts. Services that track incidents by key, like PagerDuty, should use <code>rollup: 0s</code> so each message is a single alert.')}` },
     { id: 'users', title: 'Users & permissions', html: `
       ${table(['Permission', 'viewer', 'operator', 'admin'], [
         ['View dashboards, hosts, services, events', '✓', '✓', '✓'],
@@ -568,9 +921,15 @@ notifications:
         ['Acknowledge, recheck, run checks now', '', '✓', '✓'],
         ['Test SSH connections, view configuration', '', '✓', '✓'],
         ['Approve host keys, install SSH keys', '', '', '✓'],
-        ['Reload config, send test email, manage users', '', '', '✓'],
+        ['Reload config, send test emails and webhooks, manage users', '', '', '✓'],
         ['Add, test and remove Kubernetes clusters', '', '', '✓'],
+        ['Discover, register and remove hosts with the host wizard', '', '', '✓'],
+        ['Add, change and delete host groups, services and service groups in the UI', '', '', '✓'],
+        ['Create and revoke their own API tokens', '✓', '✓', '✓'],
+        ['Read configuration through the API', '', '✓', '✓'],
+        ['Change configuration through the API (and Ansible)', '', '', '✓'],
       ].map((r) => r.map((c, i) => (i && c ? `<span style="color:var(--ok);font-weight:800">${c}</span>` : c))))}
+      <p>Accounts are local (created here or with <code>iann user add</code>) or come from your identity provider with <a href="#/docs/sso">single sign-on</a>, tagged <b>SSO</b>.</p>
       <p>Users can be limited to <b>environments</b>. They then see only those hosts, services, events and groups. Admins always see everything.</p>
       <p><b>Security:</b> passwords are hashed with bcrypt (cost 12). Sessions use random tokens in HttpOnly, SameSite=Strict cookies, and only hashes are stored. Changes require a CSRF header. Failed logins are rate-limited, a strict Content-Security-Policy is applied, and generated passwords must be changed at first login.</p>
       ${code(`
@@ -578,15 +937,182 @@ iann user add alice -role operator -email alice@example.com -env prod,staging
 iann user passwd alice
 iann user list
 `)}` },
+    { id: 'sso', title: 'Single sign-on (OIDC)', html: `
+      <p class="lead">Let people sign in with your identity provider (Keycloak, Microsoft Entra ID, Okta, Google, Authentik, Dex, GitLab… anything that speaks <b>OpenID Connect</b>). It is off until you add <code>auth.oidc</code>; local accounts and the password sign-in keep working beside it, so the admin you created at setup can always get in.</p>
+      ${dOIDC}
+      <h3>Set it up</h3>
+      <ol class="doc-steps">
+        <li>Register IANN with your identity provider as a <b>confidential client</b> (web application) using the authorization code flow. Its redirect (callback) URL is <code>https://YOUR-IANN/api/oidc/callback</code>.</li>
+        <li>Have the provider put the user's groups in the ID token or userinfo (a <code>groups</code> claim; see the table below).</li>
+        <li>Add <code>auth.oidc</code> to your configuration, export the secret, and reload. The sign-in page shows the button.</li>
+      </ol>
+      ${code(`
+server:
+  base_url: https://iann.example.com     # the callback is base_url + /api/oidc/callback
+auth:
+  oidc:
+    issuer: https://sso.example.com/realms/ops
+    client_id: iann
+    client_secret_env: IANN_OIDC_SECRET  # export IANN_OIDC_SECRET=… for the IANN server
+    label: Sign in with Example SSO
+    roles:                               # identity provider group → IANN role
+      admin: [iann-admins]
+      operator: [sre, oncall]
+      viewer: [staff]
+    # default_role: viewer               # for everyone else; leave out to refuse them
+`)}
+      <h3>Who gets which role</h3>
+      ${table(['Situation', 'What happens'], [
+        ['First sign-in', 'An IANN account is created, named after <code>username_claim</code> (default <code>preferred_username</code>, else the email), with the highest role whose groups include one of theirs. It is tagged <b>SSO</b> on the Users page.'],
+        ['In none of the groups', 'They get <code>default_role</code>; without one they are refused and the sign-in page says why. No account is created.'],
+        ['Later sign-ins, <code>roles</code> set', 'The role follows their groups every time: the identity provider decides. The last active admin is never demoted, so nobody is locked out.'],
+        ['Later sign-ins, only <code>default_role</code>', 'The role an admin gives them on the Users page stays.'],
+        ['Name and email', 'Updated from the provider at each sign-in (an email marked unverified is ignored). The email is where alert emails go.'],
+        ['Environments', 'Set per user on the Users page, as for local accounts; they are kept across sign-ins.'],
+        ['A local account already has that username', 'Refused: an SSO identity never takes over a local account. Rename or delete the local one first.'],
+        ['Their username changes at the provider', 'Same account: accounts are linked by the issuer and the subject (<code>sub</code>), not the name.'],
+        ['Disabled on the Users page', 'Refused. Deleting the account instead lets them back in with a new one at the next sign-in.'],
+      ])}
+      <p>SSO accounts have no IANN password: <b>Reset password</b> is hidden for them and the password sign-in refuses them. Signing out ends the IANN session only, not the one at your provider. Sessions last <code>server.session_ttl</code>; a role change applies at the next sign-in.</p>
+      <h3>Providers</h3>
+      ${table(['Provider', 'Issuer', 'Groups'], [
+        ['Keycloak', '<code>https://HOST/realms/REALM</code>', 'Add a <i>Group Membership</i> mapper (claim <code>groups</code>, no full path), or use realm roles with <code>groups_claim: realm_access.roles</code>'],
+        ['Microsoft Entra ID', '<code>https://login.microsoftonline.com/TENANT/v2.0</code>', 'App roles: <code>groups_claim: roles</code> and role values in <code>roles:</code>. Group claims hold object IDs, so list those.'],
+        ['Okta', '<code>https://ORG.okta.com</code> (or an authorization server)', 'Add a <code>groups</code> claim to the app; add <code>scopes: [openid, profile, email, groups]</code> if your setup needs it'],
+        ['Google', '<code>https://accounts.google.com</code>', 'No groups: use <code>default_role</code> and set roles on the Users page'],
+        ['Authentik, Dex, GitLab', 'the provider\'s issuer URL', '<code>groups</code> claim (Dex and GitLab: request the <code>groups</code> scope)'],
+      ])}
+      <h3>Security</h3>
+      <p>IANN uses the authorization code flow with <b>PKCE</b>, a one-time <b>state</b> bound to the browser by a short-lived cookie (no login CSRF), and a <b>nonce</b>. The ID token comes over the back channel and IANN checks its signature against the provider's published keys (RS, PS and ES 256/384/512, EdDSA; never <code>none</code> or HMAC), its issuer, audience, expiry and nonce. Keys are cached and refetched when the provider rotates them. Keep the client secret in <code>client_secret_env</code>, not in the file.</p>
+      ${table(['Sign-in page says', 'Fix'], [
+        ['the identity provider can\'t be reached', 'IANN must reach <code>ISSUER/.well-known/openid-configuration</code> (proxy, DNS, certificate)'],
+        ['the provider calls itself …', 'Set <code>issuer</code> to exactly the value in the discovery document'],
+        ['token endpoint refused the code: invalid_client', 'Wrong <code>client_id</code> or secret, or <code>client_secret_env</code> isn\'t exported for the server'],
+        ['token endpoint refused the code: invalid_grant', 'Usually the redirect URL: register exactly the one IANN uses (<code>base_url</code> + <code>/api/oidc/callback</code>)'],
+        ['none of the groups that get a role', 'The groups claim is missing or named differently: check <code>groups_claim</code> and the provider\'s mapper'],
+        ['expired / not valid yet', 'The IANN server\'s clock is off (2 minutes of leeway)'],
+      ])}` },
+    { id: 'api', title: 'Configuration API & Ansible', html: `
+      <p class="lead">Everything you can write in IANN's YAML can also be set through its <b>configuration API</b>, and so with the <b>iann.iann</b> Ansible collection: hosts, host groups, services, service groups, environments, commands, checks, profiles, Kubernetes clusters, webhooks, subscriptions and the global settings.</p>
+      ${dAPI}
+      <h3>API tokens</h3>
+      <p>Scripts and Ansible sign in with an <b>API token</b>. Create one on <a href="#/profile">your profile page</a> (<b>API tokens</b>) or with <code>iann token create USER -name ansible -expires 90d</code>; it is shown once. Send it as <code>Authorization: Bearer iann_…</code>. A token acts as its user, with that user's role and environments at the time it is used, so changing configuration needs an <b>admin</b>'s token. Tokens are stored hashed (<code>data/tokens.json</code>), can expire, are listed with when they were last used, and can be revoked on the profile page, with <code>iann token revoke ID</code>, or by an admin (<code>DELETE /api/tokens/ID</code>). Deleting or disabling the user stops their tokens. A token can't create tokens.</p>
+      <h3>Endpoints</h3>
+      ${table(['Request', 'Does'], [
+        ['<code>GET /api/v1/config</code>', 'Every kind and section: how many objects, how many the API manages, where sections are set'],
+        ['<code>GET /api/v1/config/schema</code>', 'Every kind, section and field, with types'],
+        ['<code>GET /api/v1/config/KIND</code>', 'All objects of a kind, from every file: <code>managed</code> (in <code>data/objects.yaml</code>) or with their <code>src</code> file:line'],
+        ['<code>GET /api/v1/config/KIND/NAME</code>', 'One object, and any of the same name <code>elsewhere</code>'],
+        ['<code>PUT /api/v1/config/KIND/NAME</code>', 'Make the object exactly the JSON body (fields left out are removed). Answers <code>changed</code>, <code>created</code>, the stored <code>object</code> and a <code>diff</code> (before/after YAML)'],
+        ['<code>DELETE /api/v1/config/KIND/NAME</code>', 'Delete it; already absent is <code>changed: false</code>. A deleted group is also dropped from references in the file'],
+        ['<code>GET|PUT|DELETE /api/v1/config/settings/SECTION</code>', 'A global section: <code>server</code>, <code>auth</code>, <code>defaults</code>, <code>ssh</code>, <code>smtp</code> or <code>notifications</code> (<code>default_rollup</code>). GET also returns the <code>effective</code> values'],
+      ])}
+      <p>KIND is the YAML key: <code>environments</code>, <code>commands</code>, <code>checks</code>, <code>profiles</code>, <code>hosts</code>, <code>host_groups</code>, <code>services</code>, <code>service_groups</code>, <code>kubernetes</code>, <code>webhooks</code>, <code>subscriptions</code>. Add <code>?dry_run=1</code> to PUT or DELETE to check a change without saving it. Reading needs the operator role (<code>view_config</code>), changing needs admin (<code>edit_config</code>).</p>
+      ${code(`
+curl -X PUT https://iann.example.com/api/v1/config/hosts/web01 \\
+  -H "Authorization: Bearer $IANN_TOKEN" \\
+  -d '{"address": "10.0.0.11", "environment": "prod", "profiles": ["linux"], "ssh": {"user": "iann"}}'
+# {"changed": true, "created": true, "object": {...}, "diff": {"before": "", "after": "name: web01\\n..."}}
+`)}
+      ${table(['When', 'What happens'], [
+        ['The change would make the configuration invalid', '<code>422</code> with IANN\'s <code>problems</code> (file:line, message, hint); nothing is saved. Problems that were already there are marked <code>new: false</code>'],
+        ['A field IANN doesn\'t know, or of the wrong type', '<code>400</code> naming the field and listing the valid ones'],
+        ['The name is defined in your own files', '<code>409</code> with where: the API only changes what it manages. Built-in checks and profiles can be replaced (e.g. <code>checks/linux-disk</code> for new thresholds)'],
+        ['A section your own files set', '<code>409</code> with where; remove it there to manage it through the API. <code>server.listen</code>, <code>data_dir</code>, <code>tls_cert</code> and <code>tls_key</code> are read at start-up and stay in your file'],
+        ['Secrets (webhook <code>url</code> and <code>headers</code>, SMTP <code>password</code>, OIDC <code>client_secret</code>)', 'Never returned: shown as <code>********</code>. Sending <code>********</code> back keeps the stored value. Prefer the <code>*_env</code> fields'],
+      ])}
+      <h3>Ansible: the iann.iann collection</h3>
+      <p>The collection is in <code>ansible/ansible_collections/iann/iann</code>. Install it with <code>ansible-galaxy collection install ansible/ansible_collections/iann/iann</code> (or <code>make ansible-build</code> for a tarball). There is a module per kind (<code>iann.iann.host</code>, <code>host_group</code>, <code>service</code>, <code>service_group</code>, <code>environment</code>, <code>check</code>, <code>command</code>, <code>profile</code>, <code>kubernetes_cluster</code>, <code>webhook</code>, <code>subscription</code>) whose options are the YAML fields, plus <code>iann.iann.settings</code>, <code>iann.iann.config_object</code> (any kind, fields as a dictionary) and <code>iann.iann.config_info</code> (read). They are idempotent, support check mode and <code>--diff</code>, and fail with IANN's problems and hints. Set <code>IANN_URL</code> and <code>IANN_TOKEN</code>, or the options once with <code>module_defaults</code>:</p>
+      ${code(`
+- hosts: localhost
+  connection: local
+  gather_facts: false
+  module_defaults:
+    group/iann.iann.iann:
+      iann_url: https://iann.example.com
+      iann_token: "{{ vault_iann_token }}"
+  tasks:
+    - name: Web servers
+      iann.iann.host_group:
+        name: web
+        members: ["web*"]
+        profiles: [linux]
+
+    - name: Hosts from the inventory
+      iann.iann.host:
+        name: "{{ item }}"
+        address: "{{ hostvars[item].ansible_host }}"
+        environment: prod
+        ssh: { user: iann }
+      loop: "{{ groups['webservers'] }}"
+
+    - name: HTTPS on every web server
+      iann.iann.service:
+        name: https
+        host_groups: [web]
+        command: http
+        args: { url: "https://$HOSTADDRESS$/", expect_status: 200-399 }
+
+    - name: Check defaults
+      iann.iann.settings:
+        section: defaults
+        settings: { interval: 1m, max_attempts: 3 }
+`)}
+      ${callout('tip', 'A task describes the <b>whole</b> object, as the YAML does: options left out are removed. For an IANN run entirely by Ansible, keep <code>iann.yaml</code> to its <code>server:</code> block, so every other section can be set by Ansible.')}` },
+    { id: 'themes', title: 'Themes', html: `
+      <p>Pick a theme with the palette button in the top bar, or under <b>Your profile → Appearance</b>. The choice is saved in your browser. Until you pick one, the server default applies.</p>
+      ${table(['Theme', 'ID', 'Notes'], [
+        ['System', '<code>system</code>', 'Midnight or Daylight, following your operating system. The default.'],
+        ['Midnight', '<code>dark</code>', 'The original dark theme.'],
+        ['Daylight', '<code>light</code>', 'Light, for bright rooms.'],
+        ['Fjord', '<code>fjord</code>', 'Muted arctic blues, dark.'],
+        ['Sand', '<code>sand</code>', 'Warm paper and ink, light.'],
+        ['Phosphor', '<code>phosphor</code>', 'Green-screen terminal, monospace everywhere.'],
+        ['High contrast', '<code>contrast</code>', 'Black and white. Status colours stay distinct with the common forms of colour blindness (OK blue, WARNING yellow, CRITICAL orange).'],
+      ])}
+      ${dThemes}
+      <h3>Set the default</h3>
+      ${code(`
+server:
+  theme: fjord                 # system (default) or any theme ID
+  theme_css: themes/acme.css   # optional: your own themes (relative to this file)
+`)}
+      <h3>Add your own theme</h3>
+      <p>A theme is one CSS block. Put it in the file named by <code>server.theme_css</code>; it appears in everyone's picker on their next page load. The file is re-read on every request, so you can edit it while IANN runs. <code>iann validate</code> reports a missing file or an unknown <code>server.theme</code>.</p>
+      ${css(`
+[data-theme="acme"] {
+  --theme-label: "Acme";       /* name in the picker */
+  color-scheme: light;         /* light or dark */
+  --bg: #fafafa; --bg2: #f1f1f3; --panel: #fff; --panel-solid: #fff; --panel2: #f4f4f6;
+  --border: rgba(0,0,0,.08); --border2: rgba(0,0,0,.16);
+  --text: #18181b; --text2: #52525b; --text3: #a1a1aa; --hover: rgba(0,0,0,.04);
+  --shadow: 0 8px 24px -12px rgba(0,0,0,.2); --glow: none;
+  --accent: #e11d48; --accent2: #f59e0b;
+  --ok: #16a34a; --warn: #d97706; --crit: #dc2626; --unk: #9333ea; --pend: #71717a;
+}
+`)}
+      ${table(['Variable', 'Used for'], [
+        ['<code>--bg --bg2</code>', 'Page background; inputs and code blocks'],
+        ['<code>--panel --panel-solid --panel2</code>', 'Cards (may be translucent); menus and dialogs (opaque); buttons and raised areas'],
+        ['<code>--border --border2</code>', 'Quiet and stronger borders'],
+        ['<code>--text --text2 --text3</code>', 'Body text, secondary text, hints'],
+        ['<code>--hover --shadow --glow</code>', 'Hover background, card shadow, page background image (<code>none</code> for flat)'],
+        ['<code>--accent --accent2</code>', 'Links, focus, selection, the brand gradient and diagrams'],
+        ['<code>--ok --warn --crit --unk --pend</code>', 'The status colours, everywhere: pills, charts, heat map, diagrams'],
+      ])}
+      <p>Everything else is derived from these, and a theme may override it too: <code>--brand-grad</code> (primary buttons), <code>--on-accent</code> and <code>--on-status</code> (text on the gradient and on solid status colours), <code>--err-text</code>, <code>--warn-text</code>, <code>--side-bg</code>, <code>--topbar-bg</code>, <code>--overlay</code>, <code>--syn-key --syn-str --syn-num --syn-var</code> (YAML highlighting), <code>--font</code> and <code>--mono</code>.</p>
+      ${callout('tip', '💡 To adjust a built-in theme, use its ID and set only what you want to change: <code>[data-theme="dark"] { --accent: #e11d48; }</code>. A new theme must set every base colour above; <code>iann validate</code> warns if one is missing. Copy a theme from <code>/themes.css</code> as a starting point.')}` },
     { id: 'troubleshooting', title: 'Troubleshooting', html: `
       <p>Every failed check is classified. The error kind appears as a red tag next to the check, with a hint about what to do.</p>
       ${table(['Error kind', 'Meaning', 'Usual fix'], [
         ['<span class="tag err">command_not_found</span>', 'Exit 127: the binary doesn\'t exist on the target', 'Install the plugin or fix the path'],
         ['<span class="tag err">permission_denied</span>', 'Exit 126: not executable', '<code>chmod +x</code> the plugin'],
         ['<span class="tag err">timeout</span>', 'Didn\'t finish within <code>timeout</code>', 'Raise the timeout or find out why it\'s slow'],
-        ['<span class="tag err">ssh_auth</span>', 'Key not accepted', 'Install IANN\'s key, check the user'],
+        ['<span class="tag err">ssh_auth</span>', 'Key or password not accepted, or the account is locked after failed logins (pam_faillock)', 'Install IANN\'s key, check the user; for a lock, wait or run <code>faillock --user USER --reset</code>'],
         ['<span class="tag err">ssh_host_key</span>', 'Host key unknown or changed', 'Verify, then approve under SSH &amp; Keys'],
-        ['<span class="tag err">ssh_connect</span>', 'Refused, DNS failure or timeout reaching sshd', 'Check the address, port, firewall, sshd'],
+        ['<span class="tag err">ssh_connect</span>', 'Refused, DNS failure or timeout reaching sshd; or sshd hung up during login', 'Check the address, port, firewall, sshd. If sshd hung up, its log on the host says why: PAM account rules, a leftover <code>/run/nologin</code>, <code>AllowUsers</code>, <code>MaxStartups</code>'],
+        ['<span class="tag err">conn_auth</span>', 'Docker, kubectl or WinRM credentials rejected: Docker socket permission, Kubernetes RBAC (pods/exec), WinRM user or password', 'Follow the hint: socket group, RBAC, the WinRM user and <code>password_env</code>'],
+        ['<span class="tag err">conn_connect</span>', 'Cannot reach the target: no Docker socket, no such container or pod (or it is stopped), kubectl cannot reach the API server, nothing on the WinRM port', 'Check the name, that it runs, and the network. <b>Test connection</b> on the host page shows the failing step.'],
         ['<span class="tag err">network</span>', 'Built-in probe couldn\'t connect', 'Check DNS, the port, the TLS certificate'],
         ['<span class="tag err">bad_output</span>', 'Plugin printed nothing', 'Plugins must print a status line'],
         ['<span class="tag err">config</span>', 'Invalid argument or key file', 'Fix the configuration'],
@@ -600,19 +1126,44 @@ iann user list
         <div class="doc-card"><b>Run now &amp; show output</b><p>The same thing from a check's page in the UI.</p></div>
         <div class="doc-card"><b>iann validate</b><p>Lists every configuration problem with file:line and suggestions.</p></div>
         <div class="doc-card"><b>Defined at</b><p>Every check links to the YAML line that created it.</p></div>
-      </div>` },
+      </div>
+      <h3>An alert didn't arrive</h3>
+      <p>Open <b>Events</b> and filter on notifications: every delivery is logged as <i>emailed</i>, <i>sent to webhook</i>, <i>NOT SENT</i> or <i>FAILED</i> with the reason. Only HARD changes alert, acknowledged problems don't, and a roll-up sends when its window closes.</p>
+      ${table(['In the Events log', 'Meaning', 'Fix'], [
+        ['<code>NOT SENT (no SMTP configured)</code>', 'The subscription has email recipients but no server', 'Add <code>notifications.smtp</code>, or use webhooks'],
+        ['<code>environment variable … (url_env) is not set</code>', 'IANN was started without the webhook\'s variable', 'Export it where IANN runs (systemd <code>Environment=</code>, Docker <code>-e</code>)'],
+        ['<code>HTTP 400</code>', 'The service rejected the message', 'Check <code>type</code> matches the service; for <code>generic</code>, check the body template'],
+        ['<code>HTTP 401 / 403 / 404</code>', 'Bad, revoked or deleted webhook URL or token', 'Create a new webhook in the service and update the URL'],
+        ['<code>HTTP 429 / 5xx</code>, timeouts', 'Rate limit or outage; retried twice', 'Usually passes on its own; raise <code>timeout</code> for slow endpoints'],
+      ])}
+      <p>Use <b>Send test</b> on the Notifications page to try an email server or webhook without waiting for a real alert.</p>` },
     { id: 'reference', title: 'Configuration reference', html: `
-      <h3>server</h3>${ref([['listen', 'string', ':8080', 'Address for the web UI'], ['data_dir', 'path', './data', 'State, users and keys (relative to the config file)'], ['title', 'string', 'IANN', 'UI and email title'], ['base_url', 'url', '', 'Used for links in emails'], ['tls_cert / tls_key', 'path', '', 'Serve HTTPS directly'], ['workers', 'int', '32', 'Checks run in parallel'], ['session_ttl', 'duration', '12h', 'Login session lifetime']])}
-      <h3>defaults</h3>${ref([['interval', 'duration', '60s', 'Normal check interval'], ['retry_interval', 'duration', '15s', 'Interval while SOFT'], ['max_attempts', 'int', '3', 'Failures before HARD'], ['timeout', 'duration', '30s', 'Per-check timeout'], ['environment', 'string', 'prod (starter) / default', 'For objects that don\'t name one'], ['host_check', 'string', 'host-alive', 'Check for hosts; "none" disables it']])}
-      <h3>ssh</h3>${ref([['user', 'string', 'iann', 'Default SSH user'], ['port', 'int', '22', ''], ['key_file', 'path', '', 'Extra private key'], ['password_env', 'string', '', 'Env var holding a password'], ['use_agent', 'bool', 'true', 'Use ssh-agent keys'], ['host_key_policy', 'enum', 'tofu', 'tofu | prompt | strict | insecure'], ['enable_for_all_hosts', 'bool', 'false', 'Treat every host as SSH-enabled'], ['connect_timeout', 'duration', '10s', '']])}
-      <h3>hosts[]</h3>${ref([['name', 'string', '', 'Unique; letters, digits, . _ - (no /)'], ['address', 'string', 'name', 'IP or DNS name'], ['environment', 'string', 'defaults', ''], ['groups', 'list', '', 'Host groups (created if undeclared)'], ['check', 'string', 'host-alive', 'Check/command, or "none"'], ['ssh', 'map', '', 'enabled, user, port, key_file, password_env'], ['profiles', 'list', '', 'Service bundles to add, e.g. [linux]'], ['vars', 'map', '', 'Custom macros'], ['tags, description, notes, notes_url', '', '', 'Shown in the UI; notes_url becomes a Runbook button']])}
-      <h3>services[]</h3>${ref([['name', 'string', '', 'Unique per host'], ['hosts / host_groups', 'list', '', 'Where it runs (globs allowed). Neither = standalone'], ['check | command', 'string', '', 'Reference a check, or a command directly'], ['args', 'list|map', '', 'Merged over the check\'s args'], ['environment', 'string', '', 'Standalone services only'], ['interval, retry_interval, max_attempts, timeout, run_on', '', '', 'Override the check/defaults'], ['groups', 'list', '', 'Service groups'], ['vars, description, notes, notes_url', '', '', '']])}
+      <h3>server</h3>${ref([['listen', 'string', ':8080', 'Address for the web UI'], ['data_dir', 'path', './data', 'State, users and keys (relative to the config file), and the configuration IANN writes itself: <code>kubernetes.yaml</code> (Add cluster), <code>hosts.yaml</code> (host wizard) and <code>objects.yaml</code> (groups and services added in the UI)'], ['title', 'string', 'IANN', 'UI and email title'], ['base_url', 'url', '', 'Used for links in emails'], ['tls_cert / tls_key', 'path', '', 'Serve HTTPS directly'], ['workers', 'int', '32', 'Checks run in parallel'], ['session_ttl', 'duration', '12h', 'Login session lifetime'], ['theme', 'string', 'system', 'Default UI theme: system, dark, light, fjord, sand, phosphor, contrast or a custom ID'], ['theme_css', 'path', '', 'CSS file with your own themes (relative to the config file)']])}
+      <h3>auth.oidc</h3>${ref([['issuer', 'url', '', 'Identity provider (https; http only for localhost)'], ['client_id', 'string', '', 'IANN\'s client ID at the provider'], ['client_secret_env / client_secret', 'string', '', 'Environment variable holding the secret (preferred), or the secret. Neither: a public client (PKCE only)'], ['redirect_url', 'url', 'base_url + /api/oidc/callback', 'Callback registered at the provider; the path must be /api/oidc/callback'], ['scopes', 'list', 'openid profile email', 'openid is always added'], ['label', 'string', 'Sign in with SSO', 'Button text'], ['username_claim', 'string', 'preferred_username', 'Claim for the IANN username (email if missing)'], ['groups_claim', 'string', 'groups', 'Claim with the groups; a dotted path works (realm_access.roles)'], ['roles', 'map', '', 'admin / operator / viewer → groups ("*" = everyone). Set: the role follows the groups at each sign-in'], ['default_role', 'string', '', 'Role for people in no listed group; empty refuses them']])}
+      <h3>defaults</h3>${ref([['interval', 'duration', '60s', 'Normal check interval'], ['retry_interval', 'duration', '15s', 'Interval while SOFT'], ['max_attempts', 'int', '3', 'Failures before HARD'], ['timeout', 'duration', '30s', 'Per-check timeout'], ['environment', 'string', 'prod (starter) / default', 'For objects that don\'t name one'], ['host_check', 'string', 'host-alive', 'Check for hosts; "none" disables it'], ['connection', 'enum', 'local', 'Connection of hosts that name none and have no connection block: ssh | docker | kubectl | winrm | local (see Connections)']])}
+      <h3>ssh</h3>${ref([['user', 'string', 'iann', 'Default SSH user'], ['port', 'int', '22', ''], ['key_file', 'path', '', 'Extra private key'], ['password_env', 'string', '', 'Env var holding a password'], ['use_agent', 'bool', 'true', 'Use ssh-agent keys'], ['host_key_policy', 'enum', 'tofu', 'tofu | prompt | strict | insecure'], ['enable_for_all_hosts', 'bool', 'false', 'Deprecated: use defaults.connection: ssh'], ['connect_timeout', 'duration', '10s', '']])}
+      <h3>hosts[]</h3>${ref([['name', 'string', '', 'Unique; letters, digits, . _ - (no /)'], ['address', 'string', 'name', 'IP or DNS name'], ['environment', 'string', 'defaults', 'Environment the host and its checks belong to'], ['groups', 'list', '', 'Host groups (created if undeclared)'], ['check', 'string', 'host-alive', 'Check/command, or "none"'], ['connection', 'enum', 'its block\'s type, else defaults.connection, else local', 'How IANN reaches the host: ssh | docker | kubectl | winrm | local (see Connections)'], ['ssh', 'map', '', 'SSH settings (below); implies connection: ssh'], ['docker', 'map', '', 'Docker settings (below); implies connection: docker'], ['kubectl', 'map', '', 'kubectl settings (below); implies connection: kubectl'], ['winrm', 'map', '', 'WinRM settings (below); implies connection: winrm'], ['profiles', 'list', '', 'Service bundles to add, e.g. [linux]'], ['vars', 'map', '', 'Custom macros'], ['tags, description, notes, notes_url', '', '', 'Shown in the UI; notes_url becomes a Runbook button']])}
+      <h3>hosts[].ssh</h3>${ref([['enabled', 'bool', 'true with an ssh block', 'false: run this host\'s checks locally even though defaults.connection is ssh'], ['user', 'string', 'ssh.user', 'SSH login user'], ['port', 'int', '22', 'SSH port'], ['key_file', 'path', 'IANN\'s key', 'Private key for this host'], ['password_env', 'string', '', 'Environment variable with a password (key login is preferred)']])}
+      <h3>hosts[].docker</h3>${ref([['container', 'string', 'the host\'s address', 'Container name or ID'], ['user', 'string', 'the image\'s', 'User to run as in the container'], ['socket', 'string', 'docker.socket', 'Docker API: unix:///path or tcp://host:port']])}
+      <h3>hosts[].kubectl</h3>${ref([['pod', 'string', 'the host\'s address', 'Pod name'], ['namespace', 'string', 'kubectl.namespace', 'Namespace of the pod'], ['container', 'string', 'the pod\'s default', 'Container in the pod'], ['cluster', 'string', '', 'A kubernetes[] entry whose kubeconfig and context to use'], ['context', 'string', 'kubectl.context', 'kubeconfig context'], ['kubeconfig', 'path', 'kubectl.kubeconfig', 'kubeconfig file']])}
+      <h3>hosts[].winrm</h3>${ref([['user', 'string', 'winrm.user', 'user, DOMAIN\\user or user@domain'], ['password_env', 'string', 'winrm.password_env', 'Environment variable with the password'], ['port', 'int', '5985 / 5986 with https', 'WinRM port'], ['https', 'bool', 'winrm.https', 'Use the HTTPS listener'], ['insecure', 'bool', 'winrm.insecure', 'HTTPS: don\'t verify the certificate'], ['auth', 'enum', 'winrm.auth', 'ntlm | basic']])}
+      <h3>docker</h3>${ref([['socket', 'string', 'unix:///var/run/docker.sock or $DOCKER_HOST', 'Docker API of the docker connection']])}
+      <h3>kubectl</h3>${ref([['binary', 'path', 'kubectl', 'kubectl to run'], ['kubeconfig', 'path', 'kubectl\'s own', 'Default kubeconfig'], ['context', 'string', 'current context', 'Default context'], ['namespace', 'string', 'default', 'Default namespace']])}
+      <h3>winrm</h3>${ref([['user', 'string', '', 'Default WinRM user'], ['password_env', 'string', '', 'Environment variable with the password'], ['port', 'int', '5985 / 5986 with https', ''], ['https', 'bool', 'false', 'HTTPS listener; over HTTP, NTLM encrypts every message'], ['insecure', 'bool', 'false', 'HTTPS: don\'t verify the certificate'], ['ca_file', 'path', 'system CAs', 'CA for the HTTPS certificate'], ['auth', 'enum', 'ntlm', 'ntlm | basic (basic needs https, or AllowUnencrypted on the host)'], ['connect_timeout', 'duration', '10s', '']])}
+      <h3>environments[]</h3>${ref([['name', 'string', '', 'Referred to by hosts, services and clusters, and by users\' environment limits'], ['description', 'string', '', 'Shown in the UI'], ['color', 'string', 'a theme colour', 'CSS colour of the environment\'s tag, e.g. #d9534f']])}
+      <h3>services[]</h3>${ref([['name', 'string', '', 'Unique per host'], ['hosts / host_groups', 'list', '', 'Where it runs (globs allowed). Neither = standalone'], ['check | command', 'string', '', 'Reference a check, or a command directly'], ['args', 'list|map', '', 'Merged over the check\'s args'], ['environment', 'string', '', 'Standalone services only'], ['interval, retry_interval, max_attempts, timeout, run_on', '', '', 'Override the check/defaults'], ['groups', 'list', '', 'Service groups'], ['vars, description, notes, notes_url', '', '', 'Custom macros, and text shown in the UI; notes_url becomes a Runbook button']])}
       <h3>commands.NAME / checks.NAME</h3>${ref([['line', 'string', '', 'Command: shell line with macros'], ['builtin', 'string', '', 'Command: one of the built-ins'], ['run_on', 'enum', 'auto', 'auto | local | remote'], ['command', 'string', '', 'Check: command to use'], ['args, interval, retry_interval, max_attempts, timeout, description', '', '', 'Check: reusable settings']])}
-      <h3>kubernetes[]</h3>${ref([['name', 'string', 'context name', 'Host name for the cluster'], ['context / kubeconfig', 'string', 'current context', 'Which kubeconfig context (KUBECONFIG or ~/.kube/config)'], ['all_contexts', 'bool', 'false', 'One cluster per context in the kubeconfig'], ['in_cluster', 'bool', 'false', 'Use the pod\'s service account'], ['server, token_env | token_file, ca_file, insecure', '', '', 'Direct API access without a kubeconfig'], ['environment', 'string', 'defaults', ''], ['namespace_environments', 'map', '', 'Namespace glob → environment'], ['namespaces / exclude_namespaces', 'list', 'all', 'Namespace globs'], ['workloads, node_checks, service_checks', 'bool', 'true', 'Create per-object checks'], ['interval, max_attempts', '', '1m, 2', ''], ['groups, description, notes_url', '', '', ''], ['simulate', 'bool', 'false', 'A fake cluster for demos']])}
+      <h3>kubernetes[]</h3>${ref([['name', 'string', 'context name', 'Host name for the cluster'], ['context / kubeconfig', 'string', 'current context', 'Which kubeconfig context (KUBECONFIG or ~/.kube/config)'], ['all_contexts', 'bool', 'false', 'One cluster per context in the kubeconfig'], ['in_cluster', 'bool', 'false', 'Use the pod\'s service account'], ['server, token_env | token_file, ca_file, insecure', '', '', 'Direct API access without a kubeconfig'], ['environment', 'string', 'defaults', 'Environment of the cluster\'s checks'], ['namespace_environments', 'map', '', 'Namespace glob → environment'], ['namespaces / exclude_namespaces', 'list', 'all', 'Namespace globs'], ['workloads, node_checks, service_checks', 'bool', 'true', 'Create per-object checks'], ['interval, max_attempts', '', '1m, 2', 'How often to poll the cluster, and failures before HARD'], ['groups, description, notes_url', '', '', 'Service groups for its checks, and text shown in the UI'], ['thresholds', 'map', '', 'When workloads, nodes and capacity turn WARNING or CRITICAL (below)'], ['simulate', 'bool', 'false', 'A fake cluster for demos']])}
       <h3>kubernetes[].thresholds</h3>${ref([['restarts_warn / restart_window', 'int / duration', '3 / 1h', 'Restarts that make a workload WARNING'], ['pending_after', 'duration', '5m', 'How long a pod may stay Pending'], ['capacity_warn / capacity_crit', '%', '85 / 95', 'Cluster requests vs. allocatable'], ['node_usage_warn / node_usage_crit', '%', '90 / 97', 'Node CPU/memory usage (metrics-server)'], ['cert_warn_days', 'int', '14', 'API server / client certificate expiry']])}
-      <h3>host_groups[] / service_groups[]</h3>${ref([['name', 'string', '', ''], ['description', 'string', '', ''], ['members', 'list', '', 'Host globs / "service" or "host/service" globs'], ['profiles', 'list', '', 'Host groups only: profiles applied to every member']])}
+      <h3>host_groups[] / service_groups[]</h3>${ref([['name', 'string', '', ''], ['description', 'string', '', ''], ['members', 'list', '', 'Host globs / "service" or "host/service" globs'], ['profiles', 'list', '', 'Host groups only: profiles applied to every member'], ['extend', 'bool', 'false', 'Service groups only: add these members to the group of this name declared in another file, instead of declaring it again (an error). The host wizard uses it']])}
+      <p>Built-in service groups: <code>linux-default</code> holds the <code>linux</code> profile's checks on every host that has it, and <code>windows-default</code> the <code>windows</code> profile's. A declaration of that name replaces it; <code>extend: true</code> adds to it.</p>
       <h3>profiles.NAME</h3>${ref([['description', 'string', '', ''], ['include', 'list', '', 'Profiles to start from'], ['exclude', 'list', '', 'Service names to drop (globs)'], ['services', 'list', '', 'Like services[], without hosts, host_groups or environment']])}
-      <p>Built in: <code>linux</code>. A profile you define with the same name replaces it.</p>
+      <p>Built in: <code>linux</code> and <code>windows</code>. A profile you define with the same name replaces it.</p>
+      <h3>notifications</h3>${ref([['default_rollup', 'duration', '0s', 'Roll-up for subscriptions that don\'t set one (the starter config uses 5m)'], ['smtp', 'map', '', 'Email server, below'], ['webhooks', 'list', '', 'Chat and HTTP endpoints, below'], ['subscriptions', 'list', '', 'Who gets which alerts, below']])}
+      <h3>notifications.smtp</h3>${ref([['host', 'string', '', 'No host = alerts are logged, not emailed'], ['port', 'int', '587 / 465 / 25', 'By tls mode'], ['tls', 'enum', 'starttls if offered', 'starttls | tls | none'], ['username', 'string', '', ''], ['password / password_env', 'string', '', 'Prefer password_env'], ['from', 'string', 'iann@HOSTNAME', ''], ['insecure_skip_verify', 'bool', 'false', 'Accept any certificate']])}
+      <h3>notifications.webhooks[]</h3>${ref([['name', 'string', '', 'Subscriptions refer to it'], ['type', 'enum', 'generic', 'slack | teams | discord | google_chat | mattermost | generic'], ['url / url_env', 'string', '', 'One of the two; url_env names an environment variable'], ['headers', 'map', '', 'Values may use ${NAME}'], ['timeout', 'duration', '10s', 'Per attempt'], ['method, body, content_type', '', 'POST, JSON, application/json', 'generic only']])}
+      <p>See <a href="#/docs/notifications">Notifications</a> for the formats and the body template.</p>
+      <h3>notifications.subscriptions[]</h3>${ref([['name', 'string', 'subscription-N', 'Shown in the UI and in Events'], ['to', 'list', '', 'Email addresses'], ['webhooks', 'list', '', 'Webhook names. A subscription needs to, webhooks or both'], ['environments, hosts, host_groups, services, service_groups, namespaces', 'list', 'all', 'Match criteria (globs). All given must match'], ['states', 'list', 'all', 'WARNING, CRITICAL, UNKNOWN, RECOVERY'], ['rollup', 'duration', 'default_rollup', '0s = send immediately']])}
       <p>Durations accept <code>30s</code>, <code>5m</code>, <code>1h30m</code> or a bare number of seconds. Unknown fields are errors, with a suggestion for what you probably meant.</p>` },
     { id: 'cli', title: 'CLI reference', html: `
       ${table(['Command', 'Does'], [
@@ -622,6 +1173,8 @@ iann user list
         ['<code>iann test KEY</code>', 'Run one check now and explain the result'],
         ['<code>iann list</code>', 'List every check, its environment and where it runs'],
         ['<code>iann user add|passwd|list</code>', 'Manage users offline'],
+        ['<code>iann token create USER -name N [-expires 90d]</code>', 'Create an API token (printed once); <code>-expires never</code> for none'],
+        ['<code>iann token list [USER]</code> / <code>iann token revoke ID</code>', 'List or revoke API tokens; a running server picks the change up at once'],
         ['<code>iann ssh-key</code>', 'Print IANN\'s public key'],
         ['<code>iann ssh-install HOST [-user U]</code>', 'Install the key using a one-time password'],
         ['<code>iann k8s contexts</code>', 'List kubeconfig contexts and whether each is monitored'],

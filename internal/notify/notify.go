@@ -1,5 +1,6 @@
-// Package notify routes state changes to email subscriptions, with optional
-// rollup (digest) windows.
+// Package notify routes state changes to subscriptions, which deliver by
+// email and to webhooks (Slack, Teams, Discord, …), with optional rollup
+// (digest) windows.
 package notify
 
 import (
@@ -138,7 +139,7 @@ func (n *Notifier) Notify(ev engine.Event, st engine.State, m *config.Model) {
 			go n.deliver(s, []item{{ev, st}})
 			continue
 		}
-		key := s.Name + "|" + strings.Join(s.To, ",")
+		key := s.Name + "|" + strings.Join(s.To, ",") + "|" + strings.Join(s.Webhooks, ",")
 		n.mu.Lock()
 		b, ok := n.batches[key]
 		if !ok {
@@ -222,6 +223,12 @@ func (n *Notifier) deliver(s *config.Subscription, items []item) {
 	}
 	sort.SliceStable(list, func(i, j int) bool { return list[i].Ev.To.Rank() > list[j].Ev.To.Rank() })
 
+	if len(s.Webhooks) > 0 {
+		n.sendWebhooks(m, s, buildMessage(m, s, list, changes))
+	}
+	if len(s.To) == 0 {
+		return
+	}
 	subject := buildSubject(m, list)
 	text, html := renderBody(m, s, list, changes)
 	smtpCfg := m.Cfg.Notifications.SMTP

@@ -1,0 +1,65 @@
+package web
+
+import (
+	"net/http"
+
+	"github.com/iann/iann/internal/auth"
+	"github.com/iann/iann/internal/engine"
+)
+
+func (s *Server) myTokens(w http.ResponseWriter, r *http.Request, u *auth.User) {
+	writeJSON(w, s.Users.Tokens(u.Username))
+}
+
+func (s *Server) allTokens(w http.ResponseWriter, r *http.Request, u *auth.User) {
+	writeJSON(w, s.Users.Tokens(""))
+}
+
+func (s *Server) createToken(w http.ResponseWriter, r *http.Request, u *auth.User) {
+	if _, ok := viaToken(r); ok {
+		httpErr(w, http.StatusForbidden, "an API token can't create tokens: sign in to the web UI, or use iann token create")
+		return
+	}
+	var req struct {
+		Name    string `json:"name"`
+		Expires string `json:"expires"`
+	}
+	if err := readJSON(r, &req); err != nil {
+		httpErr(w, http.StatusBadRequest, "bad request")
+		return
+	}
+	ttl, err := auth.ParseTTL(req.Expires)
+	if err != nil {
+		httpErr(w, http.StatusBadRequest, err.Error())
+		return
+	}
+	secret, t, err := s.Users.CreateToken(u.Username, req.Name, ttl)
+	if err != nil {
+		httpErr(w, http.StatusBadRequest, err.Error())
+		return
+	}
+	s.Engine.AddEvent(engine.Event{Type: "system", User: u.Username, Message: "created API token " + t.Name})
+	writeJSON(w, map[string]any{"token": secret, "info": t})
+}
+
+func (s *Server) revokeMyToken(w http.ResponseWriter, r *http.Request, u *auth.User) {
+	s.revoke(w, r, u, u.Username)
+}
+
+func (s *Server) revokeAnyToken(w http.ResponseWriter, r *http.Request, u *auth.User) {
+	s.revoke(w, r, u, "")
+}
+
+func (s *Server) revoke(w http.ResponseWriter, r *http.Request, u *auth.User, owner string) {
+	t, err := s.Users.RevokeToken(r.PathValue("id"), owner)
+	if err != nil {
+		httpErr(w, http.StatusNotFound, err.Error())
+		return
+	}
+	msg := "revoked API token " + t.Name
+	if t.Username != u.Username {
+		msg += " of " + t.Username
+	}
+	s.Engine.AddEvent(engine.Event{Type: "system", User: u.Username, Message: msg})
+	writeJSON(w, map[string]bool{"ok": true})
+}

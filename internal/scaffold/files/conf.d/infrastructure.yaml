@@ -12,7 +12,7 @@ hosts:
     environment: dev
     description: The machine running IANN
     groups: [iann]
-    # No ssh: block, so host checks (disk/load/memory) run locally.
+    # No connection (no ssh: block), so host checks (disk/load/memory) run locally.
 
   # A real remote host would look like this:
   # - name: web01

@@ -1,7 +1,7 @@
 VERSION ?= 1.0.0
 LDFLAGS := -s -w -X main.version=$(VERSION)
 
-.PHONY: build test e2e e2e-down demo dist clean
+.PHONY: build test e2e e2e-down ansible-test ansible-modules ansible-build lab lab-vm lab-all lab-down demo dist clean
 
 build:
 	CGO_ENABLED=0 go build -ldflags "$(LDFLAGS)" -o iann ./cmd/iann
@@ -17,6 +17,35 @@ e2e:
 
 e2e-down:
 	cd test/e2e && vagrant destroy -f
+
+# The iann.iann Ansible collection (ansible/ansible_collections/iann/iann).
+# ansible-test: sanity checks, then a playbook run against a real IANN.
+# ansible-modules: regenerate the per-kind modules from IANN's config types.
+ANSIBLE_COLLECTION := ansible/ansible_collections/iann/iann
+ansible-test:
+	cd $(ANSIBLE_COLLECTION) && ansible-test sanity --local
+	test/ansible/run.sh
+
+ansible-modules:
+	IANN_UPDATE_ANSIBLE=1 go test ./internal/objects -run Ansible
+
+ansible-build:
+	cd $(ANSIBLE_COLLECTION) && ansible-galaxy collection build --force --output-path $(CURDIR)/dist
+
+# Host wizard lab (test/lab/README.md): 30 Docker containers / 10 Vagrant VMs
+# with an "iann" user, registered through the wizard's API and verified.
+# IANN_LAB_KEEP=1 keeps the lab running; `make lab-down` removes it.
+lab:
+	test/lab/lab.sh test docker
+
+lab-vm:
+	test/lab/lab.sh test vm
+
+lab-all:
+	test/lab/lab.sh test all
+
+lab-down:
+	test/lab/lab.sh down all
 
 # Create a demo configuration (first time) and run it.
 demo: build

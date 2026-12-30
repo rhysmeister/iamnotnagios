@@ -12,11 +12,22 @@ server:
   listen: ":8080"
   data_dir: ./data            # users, state, SSH keys (relative to this file)
   title: IANN
+  theme: system               # default UI theme: system (follows the OS) | dark | light | fjord | sand | phosphor | contrast
+  # theme_css: themes.css     # your own themes, as [data-theme="ID"] { … } CSS blocks (see Documentation → Themes)
   # base_url: https://iann.example.com   # used for links in alert emails
   # tls_cert: /etc/iann/tls.crt
   # tls_key:  /etc/iann/tls.key
   # workers: 32               # concurrent checks
   # session_ttl: 12h
+
+# Single sign-on with your identity provider (OpenID Connect). Off unless set;
+# the password sign-in and local users keep working. See Documentation → Single sign-on.
+# auth:
+#   oidc:
+#     issuer: https://sso.example.com/realms/ops
+#     client_id: iann
+#     client_secret_env: IANN_OIDC_SECRET   # callback: base_url + /api/oidc/callback
+#     roles: { admin: [iann-admins], operator: [sre], viewer: [staff] }
 
 # Defaults for every check unless overridden by a check or service.
 defaults:
@@ -26,18 +37,35 @@ defaults:
   timeout: 30s
   environment: prod           # for hosts/services that don't name one
   host_check: host-alive      # builtin ping; set `check: none` on a host to disable
+  # connection: ssh           # for hosts with no connection of their own (default: local)
 
 # SSH is used to run checks on remote hosts. IANN generates its own key on
 # first start (see the "SSH & Keys" page or `iann ssh-key`).
+# The quickest way to add Linux hosts is the web UI: Hosts → Add hosts. It
+# connects with a password once, installs IANN's key, discovers the listening
+# ports and writes the hosts to data/hosts.yaml (loaded with this file).
+# Hosts with profiles: [linux] (the wizard's default) get CPU, memory, disk and
+# other basics, gathered in the built-in service group linux-default.
+# Host groups, services and service groups can be added in the web UI too,
+# and every kind of object and setting through the API (/api/v1/config) or
+# the iann.iann Ansible collection. They go to data/objects.yaml: this file is
+# never written by IANN. For an IANN run by Ansible, keep only server: here.
 ssh:
   user: iann
   port: 22
   host_key_policy: tofu       # tofu: trust first key, ask on change | prompt | strict | insecure
   # key_file: ~/.ssh/id_ed25519   # optional extra key; ssh-agent is used too
-  # enable_for_all_hosts: true    # run checks over SSH on every host
+
+# Connections: how IANN reaches a host to run its checks. A host's ssh: block
+# means ssh; docker:, kubectl: and winrm: blocks (or connection: TYPE) pick
+# another type, and hosts with none run their checks on this server (or use
+# defaults.connection above). Defaults for the other types:
+# docker: { socket: unix:///var/run/docker.sock }
+# kubectl: { context: prod, namespace: default }
+# winrm: { user: 'CORP\iann', password_env: IANN_WINRM_PASSWORD }
 
 notifications:
-  default_rollup: 5m          # group alerts into one email every 5 minutes (0 = immediately)
+  default_rollup: 5m          # group alerts into one message every 5 minutes (0 = immediately)
   # smtp:
   #   host: smtp.example.com
   #   port: 587
@@ -45,12 +73,19 @@ notifications:
   #   username: iann@example.com
   #   password_env: IANN_SMTP_PASSWORD   # read from the environment
   #   from: "IANN <iann@example.com>"
+  # Webhooks send alerts to chat or any HTTP API. Subscriptions use them with
+  # `webhooks: [NAME]`. See Documentation → Notifications for the formats.
+  # webhooks:
+  #   - name: ops-slack
+  #     type: slack             # slack | teams | discord | google_chat | mattermost | generic
+  #     url_env: IANN_SLACK_WEBHOOK   # the webhook URL, read from the environment
   subscriptions:
     - name: prod-oncall
       to: [oncall@example.com]
       environments: [prod]
       states: [CRITICAL, RECOVERY]
       rollup: 0s              # page immediately
+      # webhooks: [ops-slack]   # …and post to Slack too
     - name: platform-team-digest
       to: [platform@example.com]
       host_groups: [web*, databases]

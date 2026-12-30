@@ -1,0 +1,82 @@
+# What must hold after apply.yml: reads, check mode, refusals.
+- name: Check IANN
+  hosts: localhost
+  connection: local
+  gather_facts: false
+  module_defaults:
+    group/iann.iann.iann:
+      validate_certs: false
+  tasks:
+    - name: Read hosts
+      iann.iann.config_info:
+        kind: hosts
+      register: found_hosts
+
+    - name: Both hosts are managed by the API
+      ansible.builtin.assert:
+        that:
+          - found_hosts.objects | selectattr('managed') | map(attribute='name') | sort | list == ['web01', 'web02']
+          - (found_hosts.objects | selectattr('name', 'equalto', 'web01') | first).object.tags == ['ansible']
+
+    - name: Effective defaults
+      iann.iann.config_info:
+        section: defaults
+      register: defaults
+
+    - name: Defaults applied
+      ansible.builtin.assert:
+        that: defaults.config.effective.max_attempts == 2
+
+    - name: Check mode adds nothing
+      iann.iann.host:
+        name: web03
+        address: 127.0.0.3
+      check_mode: true
+      diff: true
+      register: dry
+
+    - name: Check mode reported the change and a diff
+      ansible.builtin.assert:
+        that:
+          - dry is changed
+          - "'address: 127.0.0.3' in dry.diff.after"
+
+    - name: Not created
+      iann.iann.config_info:
+        kind: hosts
+        name: web03
+      register: web03
+      failed_when: false
+
+    - name: Really absent
+      ansible.builtin.assert:
+        that: web03.status | default(0) == 404
+
+    - name: An invalid service is refused with IANN's problem
+      iann.iann.service:
+        name: broken
+        hosts: [web01]
+        command: no-such-command
+      register: broken
+      ignore_errors: true
+
+    - name: Refused, and why
+      ansible.builtin.assert:
+        that:
+          - broken is failed
+          - "'no-such-command' in broken.msg"
+
+    - name: An unknown option is refused by Ansible
+      iann.iann.config_object:
+        kind: hosts
+        name: web04
+        definition:
+          adress: 1.2.3.4
+      register: typo
+      ignore_errors: true
+
+    - name: Refused with the field name
+      ansible.builtin.assert:
+        that:
+          - typo is failed
+          - "'adress' in typo.msg"

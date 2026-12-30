@@ -36,12 +36,19 @@ const k8sUsage = `Kubernetes:
                                   (-kubeconfig: also print how to build a kubeconfig from it)
 `
 
-// loadModel loads the configuration plus clusters added via UI/CLI.
+// loadModel loads the configuration plus the clusters and hosts added
+// through the UI or CLI (data/kubernetes.yaml, data/hosts.yaml).
 func loadModel(cfgPath string) (*config.Model, config.Problems) {
 	m, probs := engine.LoadModel(cfgPath)
-	managed := filepath.Join(dataDir(cfgPath, m), "kubernetes.yaml")
-	if _, err := os.Stat(managed); err == nil {
-		return engine.LoadModel(cfgPath, managed)
+	var managed []string
+	for _, f := range engine.ManagedFileNames {
+		p := filepath.Join(dataDir(cfgPath, m), f)
+		if _, err := os.Stat(p); err == nil {
+			managed = append(managed, p)
+		}
+	}
+	if len(managed) > 0 {
+		return engine.LoadModel(cfgPath, managed...)
 	}
 	return m, probs
 }

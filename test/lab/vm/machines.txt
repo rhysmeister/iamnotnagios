@@ -1,0 +1,18 @@
+# The IANN lab's virtual machines, read by the Vagrantfile and lab.sh.
+# Boxes are bento's multi-architecture builds (amd64 and arm64). Replace one
+# with IANN_LAB_BOX_<NAME>, e.g. IANN_LAB_BOX_VM09_LEAP16=bento/opensuse-leap-15.6.
+#
+# Roles: web = nginx on :80; app = nginx on :80, an HTTP app on :8080 and an
+# admin endpoint on 127.0.0.1:5000 (which IANN can only check as a process).
+#
+# name              box                        ip              role
+vm01-ubuntu2404     bento/ubuntu-24.04         192.168.56.11   web
+vm02-ubuntu2204     bento/ubuntu-22.04         192.168.56.12   app
+vm03-debian12       bento/debian-12            192.168.56.13   web
+vm04-debian13       bento/debian-13            192.168.56.14   app
+vm05-rocky9         bento/rockylinux-9         192.168.56.15   web
+vm06-alma9          bento/almalinux-9          192.168.56.16   app
+vm07-oracle9        bento/oraclelinux-9        192.168.56.17   web
+vm08-fedora         bento/fedora-latest        192.168.56.18   app
+vm09-leap16         bento/opensuse-leap-16.0   192.168.56.19   web
+vm10-stream9        bento/centos-stream-9      192.168.56.20   app

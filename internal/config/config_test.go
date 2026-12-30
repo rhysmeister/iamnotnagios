@@ -89,3 +89,45 @@ func TestExpand(t *testing.T) {
 		t.Fatalf("%q %v", out, unk)
 	}
 }
+
+func TestServiceGroupExtend(t *testing.T) {
+	m := load(t, `
+hosts:
+  - { name: web01 }
+  - { name: db01 }
+services:
+  - { name: http, hosts: [web01], command: dummy }
+  - { name: pg, hosts: [db01], command: dummy }
+service_groups:
+  - { name: stack, extend: true, members: ["db01/*"] }   # before the declaration: order must not matter
+  - { name: stack, description: The stack, members: ["web01/*"] }
+  - { name: fresh, extend: true, members: ["web01/http"] } # extends nothing: declares it
+`)
+	if m.Problems.HasErrors() {
+		t.Fatalf("problems: %v", m.Problems)
+	}
+	g := m.ServiceGroups["stack"]
+	if g == nil || g.Description != "The stack" || strings.Join(g.Members, ",") != "web01/http,db01/pg" {
+		t.Fatalf("stack: %+v", g)
+	}
+	if f := m.ServiceGroups["fresh"]; f == nil || len(f.Members) != 1 {
+		t.Fatalf("fresh: %+v", f)
+	}
+
+	m = load(t, `
+hosts: [{ name: web01 }]
+services: [{ name: http, hosts: [web01], command: dummy }]
+service_groups:
+  - { name: stack, members: ["web01/*"] }
+  - { name: stack, members: ["*/http"] }
+`)
+	found := false
+	for _, p := range m.Problems {
+		if p.Severity == "error" && strings.Contains(p.Message, "duplicate service group") && strings.Contains(p.Hint, "extend: true") {
+			found = true
+		}
+	}
+	if !found {
+		t.Fatalf("a duplicate declaration without extend must be an error with a hint: %v", m.Problems)
+	}
+}

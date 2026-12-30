@@ -7,6 +7,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"github.com/iann/iann/internal/conn"
 	"os/exec"
 	"strings"
 	"time"
@@ -18,7 +19,7 @@ import (
 
 // Runner executes checks.
 type Runner struct {
-	SSH *sshx.Manager
+	Conns *conn.Manager
 }
 
 // Exec runs a shell command on the object's execution target.
@@ -32,7 +33,10 @@ type Env struct {
 	List   []string
 	Exec   Exec
 	Target string
-	SSH    *sshx.Manager
+	// Conn is the host's connection (nil for hosts without one), and Conns
+	// runs commands through it: the connection builtin uses them.
+	Conn  *config.ConnTarget
+	Conns *conn.Manager
 }
 
 // Arg returns a named argument, falling back to a positional one and a default.
@@ -67,9 +71,9 @@ func (r *Runner) Run(ctx context.Context, m *config.Model, o *config.Object) (re
 		}
 	}()
 
-	var target *config.SSHTarget
+	var target *config.ConnTarget
 	if o.Host != "" {
-		target = m.HostSSH[o.Host]
+		target = m.HostConn[o.Host]
 	}
 	exe, where := r.executor(o, target)
 	cmd := o.Command
@@ -83,7 +87,7 @@ func (r *Runner) Run(ctx context.Context, m *config.Model, o *config.Object) (re
 	if !ok {
 		return status.Fail(status.Unknown, status.ErrConfig, "unknown builtin "+cmd.Builtin, "")
 	}
-	env := &Env{Obj: o, Model: m, Args: map[string]string{}, List: o.Args.List, Exec: exe, Target: where, SSH: r.SSH}
+	env := &Env{Obj: o, Model: m, Args: map[string]string{}, List: o.Args.List, Exec: exe, Target: where, Conn: target, Conns: r.Conns}
 	for k, v := range o.Args.Map {
 		env.Args[strings.ToLower(k)] = v
 	}
@@ -112,11 +116,11 @@ func formatArgs(m map[string]string, l []string) string {
 	return " " + strings.Join(parts, " ")
 }
 
-func (r *Runner) executor(o *config.Object, t *config.SSHTarget) (Exec, string) {
+func (r *Runner) executor(o *config.Object, t *config.ConnTarget) (Exec, string) {
 	if o.RunOn == "remote" && t != nil {
 		return func(ctx context.Context, cmd string) (sshx.ExecResult, error) {
-			return r.SSH.Run(ctx, t, cmd)
-		}, fmt.Sprintf("ssh://%s@%s", t.User, t.HostPort())
+			return r.Conns.Run(ctx, t, cmd)
+		}, t.String()
 	}
 	return runLocal, "local"
 }
@@ -195,7 +199,7 @@ func firstLine(s string) string {
 }
 
 func fromErr(err error) status.Result {
-	var se *sshx.Error
+	var se *status.ExecError
 	if errors.As(err, &se) {
 		st := status.Unknown
 		if se.Kind == status.ErrTimeout {

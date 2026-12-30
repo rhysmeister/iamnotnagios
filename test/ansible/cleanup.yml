@@ -1,0 +1,32 @@
+# Removes everything apply.yml added. Run twice: the second run changes nothing.
+- name: Remove IANN configuration
+  hosts: localhost
+  connection: local
+  gather_facts: false
+  module_defaults:
+    group/iann.iann.iann:
+      validate_certs: false
+  tasks:
+    - name: Objects
+      iann.iann.config_object:
+        kind: "{{ item.0 }}"
+        name: "{{ item.1 }}"
+        state: absent
+      loop:
+        - [subscriptions, oncall]
+        - [webhooks, ops]
+        - [service_groups, frontend]
+        - [services, iann-port]
+        - [services, echo]
+        - [hosts, web01]
+        - [hosts, web02]
+        - [host_groups, web]
+        - [checks, iann-port]
+        - [commands, always-ok]
+        - [profiles, tiny]
+        - [environments, prod]
+
+    - name: Settings
+      iann.iann.settings:
+        section: defaults
+        state: absent

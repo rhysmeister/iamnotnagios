@@ -11,8 +11,8 @@ import (
 // BuiltinProfilesYAML defines the profiles and checks that ship with IANN.
 // It uses the normal configuration language, so it doubles as an example:
 // copy a check into your own config under the same name to change its
-// thresholds for every host, or define your own profile called "linux" to
-// replace this one entirely.
+// thresholds for every host, or define your own profile called "linux" (or
+// "windows") to replace it entirely.
 //
 // Keep this in step with the "Host profiles" section of docs.js.
 const BuiltinProfilesYAML = `
@@ -55,6 +55,24 @@ checks:
     command: systemd
     interval: 2m
     description: Failed systemd units
+  windows-cpu:
+    command: win_cpu
+    description: CPU busy % (sampled over 1s)
+  windows-memory:
+    command: win_memory
+    description: Physical memory used, and the commit charge
+  windows-disk:
+    command: win_disk
+    args: { drive: all }
+    description: Space used on every fixed drive
+  windows-uptime:
+    command: win_uptime
+    interval: 5m
+    description: Warns for 10 minutes after a reboot
+  windows-services:
+    command: win_service
+    interval: 2m
+    description: Automatic services that are not running
 
 profiles:
   linux:
@@ -71,6 +89,14 @@ profiles:
       - { name: uptime,    check: linux-uptime,    groups: [system] }
       - { name: clock,     check: linux-clock,     groups: [system] }
       - { name: systemd,   check: linux-systemd,   groups: [system] }
+  windows:
+    description: Essential Windows host health (CPU, memory, disks, uptime, automatic services), over a winrm connection
+    services:
+      - { name: cpu,      check: windows-cpu,      groups: [system] }
+      - { name: memory,   check: windows-memory,   groups: [system] }
+      - { name: disk,     check: windows-disk,     groups: [system, capacity] }
+      - { name: uptime,   check: windows-uptime,   groups: [system] }
+      - { name: services, check: windows-services, groups: [system] }
 `
 
 // builtinProfiles parses BuiltinProfilesYAML. It is parsed afresh for every
@@ -240,6 +266,21 @@ func (r *resolver) expandProfile(name string, stack []string) ([]*Service, error
 	return kept, nil
 }
 
+// ProfileServices returns the services a profile adds to a host (includes
+// and excludes applied), for a resolved model. Unknown or cyclic profiles
+// return nil.
+func (m *Model) ProfileServices(name string) []*Service {
+	if m == nil || m.Cfg == nil {
+		return nil
+	}
+	r := &resolver{cfg: m.Cfg}
+	svcs, err := r.expandProfile(name, nil)
+	if err != nil {
+		return nil
+	}
+	return svcs
+}
+
 // applyProfiles creates the services of every profile applied to a host,
 // directly or through a host group. A service defined explicitly for the
 // same host and name wins over the profile's, so you can override one
@@ -316,9 +357,9 @@ func (r *resolver) applyProfiles() {
 				r.serviceOnHost(s, s.Check+s.Command, h, pr.name)
 			}
 		}
-		if _, hasSSH := r.m.HostSSH[hn]; !hasSSH && !isLoopback(h) {
-			r.warnf(h.Src, "host "+hn, "add an 'ssh:' block to the host (then: iann ssh-install "+hn+"), or set ssh.enable_for_all_hosts",
-				"host has profiles but no SSH, so their checks run on the IANN server and report its CPU, disks and memory, not %s's", hn)
+		if _, hasConn := r.m.HostConn[hn]; !hasConn && !h.connSet && !isLoopback(h) {
+			r.warnf(h.Src, "host "+hn, "give the host a connection: an 'ssh:' block (then: iann ssh-install "+hn+"), or set defaults.connection; or connection: local if that is intended",
+				"host has profiles but no connection, so their checks run on the IANN server and report its CPU, disks and memory, not %s's", hn)
 		}
 	}
 }
@@ -338,4 +379,44 @@ func isLoopback(h *Host) bool {
 		return true
 	}
 	return strings.HasPrefix(h.Address, "127.")
+}
+
+// ProfileOS says which hosts a profile is for: "windows" when its checks
+// use the win_* builtins, "linux" when they use the Linux host builtins or
+// shell commands that run on the host, "" when it fits either (only network
+// checks).
+func (m *Model) ProfileOS(name string) string {
+	os := ""
+	for _, sv := range m.ProfileServices(name) {
+		cmd, runOn := sv.Command, sv.RunOn
+		if cmd == "" {
+			cmd = sv.Check
+			if ck := m.Cfg.Checks[sv.Check]; ck != nil {
+				cmd = ck.Command
+				if runOn == "" {
+					runOn = ck.RunOn
+				}
+			}
+		}
+		b := ""
+		if c := m.Cfg.Commands[cmd]; c != nil {
+			b = c.Builtin
+			if runOn == "" {
+				runOn = c.RunOn
+			}
+			if b == "" && runOn == "local" {
+				continue // a plugin on the IANN server
+			}
+		} else if _, ok := Builtins[cmd]; ok {
+			b = cmd
+		}
+		switch {
+		case WindowsBuiltins[b]:
+			return "windows"
+		case NetworkBuiltins[b]:
+		default:
+			os = "linux"
+		}
+	}
+	return os
 }
