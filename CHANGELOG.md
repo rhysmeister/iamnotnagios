@@ -10,6 +10,12 @@ user-visible change. Before tagging a release, move them under a heading
 
 ### Added
 
+- **Backup and restore**: `iann backup` writes the configuration files and the data
+  directory (users, tokens, state, history, downtimes, ping URLs, audit log, SSH key and
+  trust; not sessions) to one `.tar.gz` (mode 0600), safely while IANN runs. `iann restore`
+  checks the backup's versions and refuses to overwrite files without `-force`; `-list`
+  shows what a backup holds. Files the configuration names outside its directory are listed
+  for you to copy. Docs: moving to a new server and a warm standby.
 - **Availability reports**: **Reports** in the sidebar and `GET /api/v1/reports/availability`
   give the share of time each check spent in each HARD state over a period (last 7/30/90
   days, this or last month, or any `since`/`until`), per check or rolled up by host group,

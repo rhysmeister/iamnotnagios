@@ -367,6 +367,15 @@
     ${box(560, 174, 300, 76, 'Shown apart, not counted', ['downtime 2h', 'no data (before the history, never checked)'], C.mute)}`,
   'Availability is the share of counted time in OK. Downtime and time without results are reported separately.');
 
+  const dBackup = svg(960, 230, `
+    ${box(20, 20, 250, 80, 'Configuration directory', ['iann.yaml, conf.d/*.yaml', 'theme CSS, keys inside it'], C.acc)}
+    ${box(20, 120, 250, 90, 'Data directory', ['users, tokens, state, downtimes', 'history/, audit.log, ssh/ (key, trust)', 'not sessions.json'], C.vio)}
+    ${box(360, 65, 230, 100, 'iann backup', ['iann-backup-HOST-DATE.tar.gz', 'manifest.json first', 'mode 0600'], C.ok)}
+    ${box(680, 65, 260, 100, 'iann restore -to DIR', ['checks versions and targets', 'before writing anything', 'then: iann validate, iann serve'], C.warn)}
+    ${arrow('M272 60 C315 60 315 100 358 100', { col: 'acc', flow: true })}${arrow('M272 165 C315 165 315 130 358 130', { col: 'vio', flow: true })}
+    ${arrow('M592 115 L678 115', { col: 'ok', flow: true })}`,
+  'One file holds everything IANN needs to start again elsewhere. Files the configuration names outside its directory are listed, not copied.');
+
   const dFlap = svg(960, 250, `
     <rect x="330" y="22" width="320" height="168" rx="12" class="d-window"/>${label(490, 44, 'flapping: state changes are not notified')}
     <path class="d-arrow" d="M60 190 L900 190" style="stroke:var(--text3)"/>
@@ -1708,6 +1717,36 @@ curl -s -H "Authorization: Bearer $IANN_TOKEN" \\
       <h3>notifications.subscriptions[]</h3>${ref([['name', 'string', 'subscription-N', 'Shown in the UI and in Events'], ['to', 'list', '', 'Email addresses'], ['webhooks', 'list', '', 'Webhook names. A subscription needs to, webhooks or both'], ['environments, hosts, host_groups, services, service_groups, namespaces', 'list', 'all', 'Match criteria (globs). All given must match'], ['states', 'list', 'all but ACK', 'WARNING, CRITICAL, UNKNOWN, RECOVERY, ACK'], ['rollup', 'duration', 'default_rollup', '0s = send immediately'], ['renotify', 'duration', 'default_renotify', 'Repeat a HARD problem this often until it is acknowledged or recovers; 0s = never. At least 1m'], ['escalate', 'list', '', 'Escalation tiers, each with after, to and webhooks (table below): more recipients while the problem stays unacknowledged'], ['period', 'string', '', 'A time period: send only inside it (see Time periods)'], ['catch_up', 'bool', 'false', 'With period: when it begins, send the problems still open']])}
       <h3>notifications.subscriptions[].escalate[]</h3>${ref([['after', 'duration', '', 'How long after the first notification, still unacknowledged, the tier is told. Later than the tier before'], ['to', 'list', '', 'Email addresses'], ['webhooks', 'list', '', 'Webhook names. A tier needs to, webhooks or both']])}
       <p>Durations accept <code>30s</code>, <code>5m</code>, <code>1h30m</code>, whole days such as <code>7d</code>, or a bare number of seconds. Unknown fields are errors, with a suggestion for what you probably meant.</p>` },
+    { id: 'backup', title: 'Backup and restore', html: `
+      <p><code>iann backup</code> writes one <code>.tar.gz</code> holding the configuration files and the data directory: users, API tokens, current state, the history, ad-hoc downtimes, ping URLs, the audit log, IANN's SSH key and the host keys it trusts. It runs while IANN is running: every JSON file is replaced whole when written, so the backup holds a consistent copy of each, at most 30 seconds behind for the state.</p>
+      ${dBackup}
+      ${code(`
+iann backup -c /etc/iann/iann.yaml -o /backup/iann-$(date +%F).tar.gz
+iann restore -list /backup/iann-2026-12-31.tar.gz          # what it holds
+iann restore -to /etc/iann /backup/iann-2026-12-31.tar.gz  # on the new server, IANN stopped
+iann validate -c /etc/iann/iann.yaml
+`)}
+      ${table(['', 'In the backup?'], [
+        ['The YAML files the configuration loads, and files it names inside its directory (theme CSS, SSH keys, CA files)', 'Yes'],
+        ['Files it names <b>outside</b> its directory', 'No: <code>iann backup</code> lists them, copy them yourself'],
+        ['Secrets in environment variables (<code>password_env</code>, <code>token_env</code>, SMTP passwords …)', 'No: only their names are in the configuration. Set them on the new server too'],
+        ['<code>data/history/</code>', 'Yes, unless <code>-no-history</code>'],
+        ['<code>sessions.json</code>, <code>*.bak</code>', 'No: everyone signs in again'],
+      ])}
+      <p>The file is created with mode 0600 and never overwrites an existing one. It holds password and token hashes and IANN's SSH private key, so store it like a secret.</p>
+      <p><b>Restoring</b> puts the configuration in <code>-to</code> (default: the current directory) and the data in <code>server.data_dir</code> from the backup, relative to it, or in <code>-data</code>. Before writing anything it checks that the backup is readable, that no data file was written by a newer IANN, and that no file would be overwritten. Stop IANN and pass <code>-force</code> to restore over an existing installation. Data from an older IANN is upgraded when it starts, as on any upgrade.</p>
+      <h3>Moving IANN to a new server</h3>
+      <ol>
+        <li>Install the same or a newer IANN on the new server.</li>
+        <li>On the old one: <code>iann backup -o move.tar.gz</code>, and stop IANN.</li>
+        <li>Copy the file across, then <code>iann restore -to /etc/iann move.tar.gz</code>. Copy any files it lists as outside the configuration, and set the same environment variables.</li>
+        <li><code>iann validate</code>, then start IANN. The monitored hosts already trust its SSH key, and its host-key trust came along, so nothing asks again.</li>
+      </ol>
+      <h3>Warm standby</h3>
+      <p>IANN has no built-in high availability yet. For a standby, take a backup every few minutes from cron, copy it to the standby, and restore it there with <code>-force</code> while IANN is stopped. To fail over, start IANN on the standby. Never run both at once: each would notify every problem.</p>
+      ${code(`
+*/5 * * * *  cd /var/backups/iann && rm -f new.tar.gz && iann backup -c /etc/iann/iann.yaml -o new.tar.gz && mv new.tar.gz latest.tar.gz
+`)}` },
     { id: 'cli', title: 'CLI reference', html: `
       ${table(['Command', 'Does'], [
         ['<code>iann init [dir]</code>', 'Write a commented starter configuration (never overwrites)'],
@@ -1720,6 +1759,9 @@ curl -s -H "Authorization: Bearer $IANN_TOKEN" \\
         ['<code>iann token list [USER]</code> / <code>iann token revoke ID</code>', 'List or revoke API tokens; a running server picks the change up at once'],
         ['<code>iann downtime add KEY... -for 2h | -until T [-comment C] [-no-services]</code>', 'Silence hosts or services; a running server applies it within seconds'],
         ['<code>iann downtime list</code> / <code>iann downtime remove ID</code>', 'List downtimes in effect and to come; end an ad-hoc one now'],
+        ['<code>iann submit KEY STATUS [OUTPUT]</code>', 'Send a passive result to a running IANN (see Passive checks)'],
+        ['<code>iann backup [-o FILE] [-no-history]</code>', 'Write the configuration and data directory to a .tar.gz (see Backup and restore)'],
+        ['<code>iann restore [-to DIR] [-data DIR] [-force] [-list] FILE</code>', 'Restore a backup; refuses to overwrite without <code>-force</code>'],
         ['<code>iann ssh-key</code>', 'Print IANN\'s public key'],
         ['<code>iann ssh-install HOST [-user U]</code>', 'Install the key using a one-time password'],
         ['<code>iann k8s contexts</code>', 'List kubeconfig contexts and whether each is monitored'],

@@ -55,6 +55,10 @@ Usage:
   iann downtime remove ID         end an ad-hoc downtime now
   iann submit HOST/SERVICE STATUS [OUTPUT] [-url U] [-token T]
                                   send a passive result to a running IANN ($IANN_URL, $IANN_TOKEN)
+  iann backup  [-c config] [-o FILE] [-no-history]
+                                  write the configuration and data directory to a .tar.gz
+  iann restore [-to DIR] [-data DIR] [-force] [-list] FILE
+                                  restore a backup (stop IANN first)
   iann ssh-key                    print IANN's SSH public key
   iann ssh-install [-c config] HOST [-user U]
                                   install IANN's key on HOST (asks for the password once)
@@ -91,6 +95,10 @@ func main() {
 		err = cmdDowntime(args)
 	case "submit":
 		err = cmdSubmit(args)
+	case "backup":
+		err = cmdBackup(args)
+	case "restore":
+		err = cmdRestore(args)
 	case "ssh-key":
 		err = cmdSSHKey(args)
 	case "k8s", "kubernetes", "kube":

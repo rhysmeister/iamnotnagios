@@ -86,6 +86,16 @@ func decode(b []byte) (int, json.RawMessage, error) {
 // Read returns the data of f in dir at the current version, upgrading the
 // file on disk first if it is older. A missing file returns os.ErrNotExist
 // (test it with errors.Is).
+// FileVersion reports the format version of the file at p.
+func FileVersion(p string) (int, error) {
+	b, err := os.ReadFile(p)
+	if err != nil {
+		return 0, err
+	}
+	v, _, err := decode(b)
+	return v, err
+}
+
 func Read(dir string, f *File) (json.RawMessage, error) {
 	path := filepath.Join(dir, f.Name)
 	b, err := os.ReadFile(path)
