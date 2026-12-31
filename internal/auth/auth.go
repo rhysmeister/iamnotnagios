@@ -44,12 +44,14 @@ const (
 	ActViewConfig  Action = "view_config"
 	ActTestEmail   Action = "test_email"
 	ActManageK8s   Action = "manage_k8s"
+	ActManageHosts Action = "manage_hosts" // host wizard: discover, register, remove
+	ActEditConfig  Action = "edit_config"  // add, change and delete host groups, services and service groups (data/objects.yaml)
 )
 
 var rolePerms = map[Role]map[Action]bool{
 	RoleViewer:   {ActView: true},
 	RoleOperator: {ActView: true, ActAck: true, ActRecheck: true, ActTestSSH: true, ActViewConfig: true},
-	RoleAdmin:    {ActView: true, ActAck: true, ActRecheck: true, ActTestSSH: true, ActManageSSH: true, ActManageUsers: true, ActReload: true, ActViewConfig: true, ActTestEmail: true, ActManageK8s: true},
+	RoleAdmin:    {ActView: true, ActAck: true, ActRecheck: true, ActTestSSH: true, ActManageSSH: true, ActManageUsers: true, ActReload: true, ActViewConfig: true, ActTestEmail: true, ActManageK8s: true, ActManageHosts: true, ActEditConfig: true},
 }
 
 // User is an IANN account.
@@ -65,6 +67,12 @@ type User struct {
 	Created       time.Time              `json:"created"`
 	LastLogin     time.Time              `json:"last_login,omitempty"`
 	Subscriptions []*config.Subscription `json:"subscriptions"`
+	// Source is "oidc" for an account created by single sign-on (no
+	// password; it signs in only through the identity provider), empty for
+	// a local account. OIDCIssuer and OIDCSubject link it to the identity.
+	Source      string `json:"source,omitempty"`
+	OIDCIssuer  string `json:"oidc_issuer,omitempty"`
+	OIDCSubject string `json:"oidc_subject,omitempty"`
 }
 
 // Public returns a copy without secrets.
@@ -99,11 +107,13 @@ type Session struct {
 
 // Store persists users and sessions in the data directory.
 type Store struct {
-	dir      string
-	mu       sync.Mutex
-	users    map[string]*User
-	sessions map[string]*Session // keyed by sha256(token)
-	TTL      time.Duration
+	dir       string
+	mu        sync.Mutex
+	users     map[string]*User
+	sessions  map[string]*Session // keyed by sha256(token)
+	tokens    map[string]*Token   // API tokens, keyed by sha256(secret); loaded on first use
+	tokensMod time.Time           // tokens.json's mtime when read
+	TTL       time.Duration
 }
 
 var usernameRe = regexp.MustCompile(`^[a-zA-Z0-9][a-zA-Z0-9._@-]{0,63}$`)
@@ -262,6 +272,9 @@ func (s *Store) SetPassword(username, password string, mustChange bool) error {
 	if !ok {
 		return fmt.Errorf("no such user %q", username)
 	}
+	if u.Source == SourceOIDC {
+		return fmt.Errorf("%s signs in with single sign-on and has no IANN password", username)
+	}
 	u.PasswordHash = string(h)
 	u.MustChangePW = mustChange
 	s.dropSessionsLocked(username)
@@ -281,6 +294,7 @@ func (s *Store) Delete(username string) error {
 	}
 	delete(s.users, username)
 	s.dropSessionsLocked(username)
+	s.dropTokensLocked(username)
 	return s.saveUsersLocked()
 }
 
@@ -324,10 +338,10 @@ func (s *Store) Authenticate(username, password string) (User, error) {
 	s.mu.Lock()
 	u, ok := s.users[username]
 	var hash []byte
-	if ok {
+	if ok && u.PasswordHash != "" {
 		hash = []byte(u.PasswordHash)
 	} else {
-		hash = dummyHash
+		hash, ok = dummyHash, false // unknown, or an SSO account: same timing
 	}
 	s.mu.Unlock()
 	if err := bcrypt.CompareHashAndPassword(hash, []byte(password)); err != nil || !ok {
@@ -342,6 +356,100 @@ func (s *Store) Authenticate(username, password string) (User, error) {
 	cp := *u
 	s.mu.Unlock()
 	return cp, nil
+}
+
+// SourceOIDC marks accounts created by single sign-on.
+const SourceOIDC = "oidc"
+
+// External is an identity confirmed by an OIDC identity provider.
+type External struct {
+	Issuer, Subject string
+	Username        string // from username_claim; made safe by SafeUsername
+	Name, Email     string
+}
+
+// ExternalLogin signs in an SSO identity: the account linked to its issuer
+// and subject, or a new one. role is from the group mapping; empty means no
+// access. With syncRole, an existing account's role follows role (the
+// identity provider decides); otherwise it keeps the role an admin gave it.
+// A local account with the same username is never taken over.
+func (s *Store) ExternalLogin(e External, role Role, syncRole bool) (User, bool, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	var u *User
+	for _, x := range s.users {
+		if x.Source == SourceOIDC && x.OIDCIssuer == e.Issuer && x.OIDCSubject == e.Subject {
+			u = x
+			break
+		}
+	}
+	created := false
+	if u == nil {
+		if role == "" {
+			return User{}, false, errors.New("your account has no access to IANN: you are in none of the groups that get a role")
+		}
+		name := SafeUsername(e.Username)
+		if name == "" {
+			name = SafeUsername(e.Email)
+		}
+		if name == "" {
+			return User{}, false, errors.New("the identity provider sent no usable username: set auth.oidc.username_claim (e.g. email)")
+		}
+		if x, taken := s.users[name]; taken {
+			if x.Source != SourceOIDC {
+				return User{}, false, fmt.Errorf("a local IANN account named %q already exists; an admin must delete or rename it before %s can sign in with SSO", name, name)
+			}
+			return User{}, false, fmt.Errorf("the username %q belongs to another SSO identity; an admin must delete that account first", name)
+		}
+		u = &User{Username: name, Role: role, Source: SourceOIDC, OIDCIssuer: e.Issuer, OIDCSubject: e.Subject, Created: time.Now()}
+		s.users[name] = u
+		created = true
+	}
+	if u.Disabled {
+		return User{}, false, errors.New("account disabled")
+	}
+	if syncRole && !created && u.Role != role {
+		if role == "" {
+			return User{}, false, errors.New("your account has no access to IANN any more: you are in none of the groups that get a role")
+		}
+		// Never lock everyone out: the last active admin stays admin.
+		if lastAdmin := u.Role == RoleAdmin && s.adminCountLocked() <= 1; !lastAdmin {
+			u.Role = role
+		}
+	}
+	if e.Name != "" {
+		u.Name = e.Name
+	}
+	if e.Email != "" {
+		u.Email = e.Email
+	}
+	u.LastLogin = time.Now()
+	if err := s.saveUsersLocked(); err != nil {
+		return User{}, false, err
+	}
+	return *u, created, nil
+}
+
+// SafeUsername turns a claim into an IANN username: invalid characters
+// become '-', at most 64 characters. Empty if nothing usable is left.
+func SafeUsername(v string) string {
+	var b strings.Builder
+	for _, r := range strings.TrimSpace(v) {
+		switch {
+		case r >= 'a' && r <= 'z', r >= 'A' && r <= 'Z', r >= '0' && r <= '9', r == '.', r == '_', r == '@', r == '-':
+			b.WriteRune(r)
+		default:
+			b.WriteRune('-')
+		}
+	}
+	n := strings.Trim(b.String(), "-._@")
+	if len(n) > 64 {
+		n = n[:64]
+	}
+	if !usernameRe.MatchString(n) {
+		return ""
+	}
+	return n
 }
 
 func hashToken(t string) string {
@@ -405,6 +513,7 @@ func (s *Store) AllSubscriptions() []*config.Subscription {
 			c := *sub
 			c.Name = u.Username + ": " + sub.Name
 			c.To = config.StringList{u.Email}
+			c.Webhooks = nil // users subscribe by email; webhooks are routed in the configuration
 			if len(u.Environments) > 0 && u.Role != RoleAdmin {
 				if len(c.Environments) == 0 {
 					c.Environments = append([]string{}, u.Environments...)

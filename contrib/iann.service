@@ -8,7 +8,9 @@ User=iann
 Group=iann
 Environment=IANN_CONFIG=/etc/iann/iann.yaml
 Environment=IANN_DATA_DIR=/var/lib/iann
-# EnvironmentFile=/etc/iann/env   # e.g. IANN_SMTP_PASSWORD=...
+# Secrets, one VAR=value per line (chmod 600): IANN_SMTP_PASSWORD=..., webhook URLs named
+# by url_env (IANN_SLACK_WEBHOOK=https://hooks.slack.com/...), keys used in webhook bodies.
+# EnvironmentFile=/etc/iann/env
 ExecStart=/usr/local/bin/iann serve
 Restart=on-failure
 AmbientCapabilities=CAP_NET_RAW

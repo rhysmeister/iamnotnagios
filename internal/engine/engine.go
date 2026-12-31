@@ -6,6 +6,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"github.com/iann/iann/internal/conn"
 	"hash/fnv"
 	"log"
 	"math/rand"
@@ -119,6 +120,7 @@ type Engine struct {
 	DataDir    string
 	Runner     *checks.Runner
 	SSH        *sshx.Manager
+	Conns      *conn.Manager // every connection type, ssh through SSH
 	Notifier   Notifier
 	Kube       *kube.Manager
 
@@ -150,7 +152,8 @@ func New(configPath, dataDir string, ssh *sshx.Manager) *Engine {
 	if fi, err := os.Stat(configPath); err != nil || !fi.IsDir() {
 		cfgDir = filepath.Dir(configPath)
 	}
-	return &Engine{ConfigPath: configPath, DataDir: dataDir, SSH: ssh, Runner: &checks.Runner{SSH: ssh}, Kube: kube.NewManager(dataDir, cfgDir),
+	conns := conn.New(ssh)
+	return &Engine{ConfigPath: configPath, DataDir: dataDir, SSH: ssh, Runner: &checks.Runner{Conns: conns}, Conns: conns, Kube: kube.NewManager(dataDir, cfgDir),
 		states: map[string]*State{}, dirty: map[string]bool{}, subs: map[chan Update]struct{}{}, started: time.Now(),
 		dynamic: map[string][]*config.Object{}, restored: map[string]*State{}}
 }
@@ -298,13 +301,66 @@ func (e *Engine) syncStatesLocked(first bool) {
 	_ = first
 }
 
+// ManagedFileNames are the configuration files IANN maintains itself in its
+// data directory: clusters added with "Add cluster" / `iann k8s add`, hosts
+// added with the host wizard, and host groups, services and service groups
+// added in the web UI.
+var ManagedFileNames = []string{"kubernetes.yaml", "hosts.yaml", "objects.yaml"}
+
 // ManagedFiles are extra configuration files maintained by IANN itself.
 func (e *Engine) ManagedFiles() []string {
-	if e.Kube == nil {
-		return nil
+	var out []string
+	if e.Kube != nil {
+		out = append(out, e.Kube.ManagedFile())
 	}
-	return []string{e.Kube.ManagedFile()}
+	return append(out, e.HostsFile(), e.ObjectsFile())
 }
+
+// ObjectsFile holds the host groups, services and service groups added in
+// the web UI.
+func (e *Engine) ObjectsFile() string { return filepath.Join(e.DataDir, "objects.yaml") }
+
+// TryManaged loads the configuration as it would be if the managed file
+// path contained b (nil: no such file), without changing anything on disk.
+// Problems in that file are reported against path.
+func (e *Engine) TryManaged(path string, b []byte) (config.Problems, error) {
+	files := e.ManagedFiles()
+	cand := path
+	if b != nil {
+		// Not *.yaml: a config directory or an include glob must never pick it up.
+		f, err := os.CreateTemp(filepath.Dir(path), "."+filepath.Base(path)+".check-*")
+		if err != nil {
+			return nil, err
+		}
+		cand = f.Name()
+		defer os.Remove(cand)
+		if _, err := f.Write(b); err != nil {
+			f.Close()
+			return nil, err
+		}
+		if err := f.Close(); err != nil {
+			return nil, err
+		}
+	} else {
+		cand = filepath.Join(filepath.Dir(path), ".absent-"+filepath.Base(path)) // skipped: does not exist
+	}
+	for i, f := range files {
+		if f == path {
+			files[i] = cand
+		}
+	}
+	_, probs := LoadModel(e.ConfigPath, files...)
+	for i := range probs {
+		if probs[i].File == cand {
+			probs[i].File = path
+		}
+		probs[i].Message = strings.ReplaceAll(probs[i].Message, cand, path)
+	}
+	return probs, nil
+}
+
+// HostsFile is where hosts registered with the host wizard are kept.
+func (e *Engine) HostsFile() string { return filepath.Join(e.DataDir, "hosts.yaml") }
 
 func (e *Engine) dynamicObjectsLocked() []*config.Object {
 	var names []string

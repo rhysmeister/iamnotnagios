@@ -14,8 +14,10 @@ import (
 	"net/url"
 	"os"
 	"path/filepath"
+	"slices"
 	"sort"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/iann/iann/internal/auth"
@@ -24,6 +26,7 @@ import (
 	"github.com/iann/iann/internal/notify"
 	"github.com/iann/iann/internal/sshx"
 	"github.com/iann/iann/internal/status"
+	"github.com/iann/iann/internal/themes"
 )
 
 //go:embed static
@@ -39,8 +42,14 @@ type Server struct {
 	Notifier *notify.Notifier
 	Secure   bool
 	Version  string
+	// OIDCClient talks to the identity provider (tests replace it).
+	OIDCClient *http.Client
 
-	limiter *auth.RateLimiter
+	limiter   *auth.RateLimiter
+	oidcOnce  sync.Once
+	oidcState *oidcAuth
+	hostsMu   sync.Mutex // serialises changes to data/hosts.yaml
+	objectsMu sync.Mutex // serialises changes to data/objects.yaml
 }
 
 type ctxKey struct{}
@@ -56,8 +65,14 @@ func (s *Server) Handler() http.Handler {
 		files.ServeHTTP(w, r)
 	}))
 
+	mux.HandleFunc("GET /themes.css", func(w http.ResponseWriter, r *http.Request) { serveCSS(w, themes.CSS) })
+	mux.HandleFunc("GET /theme.css", func(w http.ResponseWriter, r *http.Request) { serveCSS(w, s.customThemeCSS()) })
+	mux.HandleFunc("GET /api/themes", s.themes)
 	mux.HandleFunc("POST /api/login", s.login)
 	mux.HandleFunc("POST /api/logout", s.logout)
+	mux.HandleFunc("GET /api/auth/methods", s.authMethods)
+	mux.HandleFunc("GET /api/oidc/login", s.oidcLogin)
+	mux.HandleFunc("GET "+config.OIDCCallbackPath, s.oidcCallback)
 	mux.HandleFunc("GET /api/health", func(w http.ResponseWriter, r *http.Request) { writeJSON(w, map[string]any{"ok": true}) })
 
 	h := func(pattern string, act auth.Action, fn func(http.ResponseWriter, *http.Request, *auth.User)) {
@@ -81,14 +96,17 @@ func (s *Server) Handler() http.Handler {
 	h("POST /api/ssh/reject", auth.ActManageSSH, s.sshReject)
 	h("POST /api/ssh/forget", auth.ActManageSSH, s.sshForget)
 	h("POST /api/ssh/install", auth.ActManageSSH, s.sshInstall)
-	h("POST /api/ssh/diagnose", auth.ActTestSSH, s.sshDiagnose)
+	h("POST /api/ssh/diagnose", auth.ActTestSSH, s.sshDiagnose) // any connection type; kept for older clients
+	h("POST /api/conn/diagnose", auth.ActTestSSH, s.sshDiagnose)
 	h("GET /api/users", auth.ActManageUsers, s.listUsers)
 	h("POST /api/users", auth.ActManageUsers, s.createUser)
 	h("PUT /api/users/{name}", auth.ActManageUsers, s.updateUser)
 	h("DELETE /api/users/{name}", auth.ActManageUsers, s.deleteUser)
 	h("POST /api/users/{name}/reset", auth.ActManageUsers, s.resetPassword)
+	h("PUT /api/users/{name}/password", auth.ActManageUsers, s.setUserPassword)
 	h("GET /api/notifications", auth.ActViewConfig, s.notifications)
 	h("POST /api/notifications/test", auth.ActTestEmail, s.testEmail)
+	h("POST /api/notifications/webhooks/{name}/test", auth.ActTestEmail, s.testWebhook)
 	h("GET /api/k8s", auth.ActView, s.k8sList)
 	h("GET /api/k8s/clusters/{name}", auth.ActView, s.k8sCluster)
 	h("GET /api/k8s/contexts", auth.ActManageK8s, s.k8sContexts)
@@ -96,8 +114,51 @@ func (s *Server) Handler() http.Handler {
 	h("POST /api/k8s/clusters", auth.ActManageK8s, s.k8sAdd)
 	h("DELETE /api/k8s/clusters/{name}", auth.ActManageK8s, s.k8sRemove)
 	h("GET /api/k8s/rbac", auth.ActView, s.k8sRBAC)
+	h("GET /api/hosts/wizard", auth.ActManageHosts, s.hostsWizard)
+	h("POST /api/hosts/discover", auth.ActManageHosts, s.hostsDiscover)
+	h("POST /api/hosts/register", auth.ActManageHosts, s.hostsRegister)
+	h("DELETE /api/hosts/registered/{name}", auth.ActManageHosts, s.hostsRemove)
+	h("GET /api/me/tokens", auth.ActView, s.myTokens)
+	h("POST /api/me/tokens", auth.ActView, s.createToken)
+	h("DELETE /api/me/tokens/{id}", auth.ActView, s.revokeMyToken)
+	h("GET /api/tokens", auth.ActManageUsers, s.allTokens)
+	h("DELETE /api/tokens/{id}", auth.ActManageUsers, s.revokeAnyToken)
+	s.configAPI(h)
+	h("GET /api/objects", auth.ActEditConfig, s.objectsList)
+	h("POST /api/objects/{kind}", auth.ActEditConfig, s.objectsPut)
+	h("DELETE /api/objects/{kind}/{name}", auth.ActEditConfig, s.objectsDelete)
 
 	return s.secure(mux)
+}
+
+func serveCSS(w http.ResponseWriter, b []byte) {
+	w.Header().Set("Content-Type", "text/css; charset=utf-8")
+	w.Header().Set("Cache-Control", "no-cache")
+	_, _ = w.Write(b)
+}
+
+// customThemeCSS reads server.theme_css on every request, so edits show up on
+// the next page load. It is empty when no file is configured or readable.
+func (s *Server) customThemeCSS() []byte {
+	m := s.Engine.Model()
+	if m == nil || m.Cfg.Server.ThemeCSS == "" {
+		return nil
+	}
+	b, err := os.ReadFile(m.Cfg.Server.ThemeCSS)
+	if err != nil {
+		return nil
+	}
+	return b
+}
+
+// themes lists the available themes and the default. It needs no login, so
+// the sign-in page is themed too.
+func (s *Server) themes(w http.ResponseWriter, r *http.Request) {
+	def := themes.System
+	if m := s.Engine.Model(); m != nil && m.Cfg.Server.Theme != "" {
+		def = m.Cfg.Server.Theme
+	}
+	writeJSON(w, map[string]any{"default": def, "themes": themes.Merge(themes.Parse(s.customThemeCSS()))})
 }
 
 // secure adds security headers and CSRF protection.
@@ -113,7 +174,9 @@ func (s *Server) secure(next http.Handler) http.Handler {
 		}
 		if r.Method != http.MethodGet && r.Method != http.MethodHead {
 			// Custom header cannot be sent cross-origin without a CORS preflight, which we never grant.
-			if r.Header.Get("X-IANN") != "1" {
+			// API clients authenticate with a bearer token instead of a cookie: a
+			// browser never sends one on its own, so there is nothing to forge.
+			if r.Header.Get("X-IANN") != "1" && bearer(r) == "" {
 				httpErr(w, http.StatusForbidden, "missing X-IANN header (CSRF protection)")
 				return
 			}
@@ -131,15 +194,26 @@ func (s *Server) secure(next http.Handler) http.Handler {
 
 func (s *Server) authed(act auth.Action, fn func(http.ResponseWriter, *http.Request, *auth.User)) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		c, err := r.Cookie(cookieName)
-		if err != nil {
-			httpErr(w, http.StatusUnauthorized, "not logged in")
-			return
-		}
-		u, ok := s.Users.Lookup(c.Value)
-		if !ok {
-			httpErr(w, http.StatusUnauthorized, "session expired")
-			return
+		var u auth.User
+		if b := bearer(r); b != "" {
+			var tok auth.Token
+			var ok bool
+			if u, tok, ok = s.Users.LookupToken(b); !ok {
+				httpErr(w, http.StatusUnauthorized, "invalid, expired or revoked API token")
+				return
+			}
+			r = r.WithContext(context.WithValue(r.Context(), tokenKey{}, tok))
+		} else {
+			c, err := r.Cookie(cookieName)
+			if err != nil {
+				httpErr(w, http.StatusUnauthorized, "not logged in")
+				return
+			}
+			var ok bool
+			if u, ok = s.Users.Lookup(c.Value); !ok {
+				httpErr(w, http.StatusUnauthorized, "session expired")
+				return
+			}
 		}
 		if u.MustChangePW && act != "" && r.URL.Path != "/api/me" {
 			httpErr(w, http.StatusForbidden, "password change required")
@@ -151,6 +225,23 @@ func (s *Server) authed(act auth.Action, fn func(http.ResponseWriter, *http.Requ
 		}
 		fn(w, r, &u)
 	})
+}
+
+type tokenKey struct{}
+
+// bearer returns the API token in the Authorization header, if any.
+func bearer(r *http.Request) string {
+	h := r.Header.Get("Authorization")
+	if len(h) > 7 && strings.EqualFold(h[:7], "bearer ") {
+		return strings.TrimSpace(h[7:])
+	}
+	return ""
+}
+
+// viaToken returns the API token a request was made with, if any.
+func viaToken(r *http.Request) (auth.Token, bool) {
+	t, ok := r.Context().Value(tokenKey{}).(auth.Token)
+	return t, ok
 }
 
 func writeJSON(w http.ResponseWriter, v any) {
@@ -219,7 +310,7 @@ func (s *Server) logout(w http.ResponseWriter, r *http.Request) {
 
 func (s *Server) meDoc(u *auth.User) map[string]any {
 	var perms []auth.Action
-	for _, a := range []auth.Action{auth.ActView, auth.ActAck, auth.ActRecheck, auth.ActTestSSH, auth.ActManageSSH, auth.ActManageUsers, auth.ActReload, auth.ActViewConfig, auth.ActTestEmail, auth.ActManageK8s} {
+	for _, a := range []auth.Action{auth.ActView, auth.ActAck, auth.ActRecheck, auth.ActTestSSH, auth.ActManageSSH, auth.ActManageUsers, auth.ActReload, auth.ActViewConfig, auth.ActTestEmail, auth.ActManageK8s, auth.ActManageHosts, auth.ActEditConfig} {
 		if u.Can(a) {
 			perms = append(perms, a)
 		}
@@ -304,6 +395,7 @@ func (s *Server) putSubs(w http.ResponseWriter, r *http.Request, u *auth.User) {
 			}
 		}
 		sub.To = nil
+		sub.Webhooks = nil // webhooks are routed in the configuration only
 	}
 	if err := s.Users.Update(u.Username, func(x *auth.User) error { x.Subscriptions = subs; return nil }); err != nil {
 		httpErr(w, http.StatusBadRequest, err.Error())
@@ -315,18 +407,21 @@ func (s *Server) putSubs(w http.ResponseWriter, r *http.Request, u *auth.User) {
 // ------------------------------------------------------------------ data
 
 type hostDoc struct {
-	Name        string            `json:"name"`
-	Address     string            `json:"address"`
-	Description string            `json:"description,omitempty"`
-	Environment string            `json:"environment"`
-	Groups      []string          `json:"groups"`
-	Tags        []string          `json:"tags,omitempty"`
-	SSH         *config.SSHTarget `json:"ssh,omitempty"`
-	HasCheck    bool              `json:"has_check"`
-	Notes       string            `json:"notes,omitempty"`
-	NotesURL    string            `json:"notes_url,omitempty"`
-	Src         config.Source     `json:"src"`
-	Kube        string            `json:"kube,omitempty"`
+	Name        string             `json:"name"`
+	Address     string             `json:"address"`
+	Description string             `json:"description,omitempty"`
+	Environment string             `json:"environment"`
+	Groups      []string           `json:"groups"`
+	Tags        []string           `json:"tags,omitempty"`
+	SSH         *config.SSHTarget  `json:"ssh,omitempty"`
+	Connection  string             `json:"connection"`     // ssh, docker, kubectl, winrm or local
+	Conn        *config.ConnTarget `json:"conn,omitempty"` // nil for local
+	HasCheck    bool               `json:"has_check"`
+	Notes       string             `json:"notes,omitempty"`
+	NotesURL    string             `json:"notes_url,omitempty"`
+	Src         config.Source      `json:"src"`
+	Kube        string             `json:"kube,omitempty"`
+	Registered  bool               `json:"registered,omitempty"` // added with the host wizard (data/hosts.yaml)
 }
 
 func (s *Server) snapshot(w http.ResponseWriter, r *http.Request, u *auth.User) {
@@ -334,6 +429,9 @@ func (s *Server) snapshot(w http.ResponseWriter, r *http.Request, u *auth.User) 
 	m := snap.Model
 	cs := s.Engine.ConfigStatus()
 	doc := map[string]any{"time": time.Now(), "config": map[string]any{"errors": cs.Errors, "warnings": cs.Warnings, "stale": cs.Stale, "loaded_at": cs.LoadedAt}}
+	if u.Can(auth.ActEditConfig) {
+		doc["objects_file"] = s.Engine.ObjectsFile() // objects defined there can be edited in the UI
+	}
 	if m == nil {
 		doc["envs"], doc["hosts"], doc["states"], doc["host_groups"], doc["service_groups"], doc["events"] = []any{}, []any{}, []any{}, []any{}, []any{}, []any{}
 		writeJSON(w, doc)
@@ -362,7 +460,7 @@ func (s *Server) snapshot(w http.ResponseWriter, r *http.Request, u *auth.User) 
 		g := hostGroups[hn]
 		sort.Strings(g)
 		hosts = append(hosts, hostDoc{Name: hn, Address: h.Address, Description: h.Description, Environment: h.Environment,
-			Groups: g, Tags: h.Tags, SSH: m.HostSSH[hn], HasCheck: m.ObjByKey[hn] != nil, Notes: h.Notes, NotesURL: h.NotesURL, Src: h.Src, Kube: h.Kube})
+			Groups: g, Tags: h.Tags, SSH: m.HostSSH[hn], Connection: h.Connection, Conn: m.HostConn[hn], HasCheck: m.ObjByKey[hn] != nil, Notes: h.Notes, NotesURL: h.NotesURL, Src: h.Src, Kube: h.Kube, Registered: s.isRegistered(h)})
 	}
 	states := make([]engine.State, 0, len(snap.States))
 	for _, o := range m.Objects {
@@ -373,7 +471,7 @@ func (s *Server) snapshot(w http.ResponseWriter, r *http.Request, u *auth.User) 
 	groupDocs := func(gs map[string]*config.Group, visible func(string) bool) []config.Group {
 		var out []config.Group
 		for _, g := range gs {
-			c := config.Group{Name: g.Name, Description: g.Description, Src: g.Src}
+			c := config.Group{Name: g.Name, Description: g.Description, Src: g.Src, Members: []string{}} // [] not null: the UI filters it
 			for _, mem := range g.Members {
 				if visible(mem) {
 					c.Members = append(c.Members, mem)
@@ -606,7 +704,7 @@ func redact(s string) string {
 	lines := strings.Split(s, "\n")
 	for i, l := range lines {
 		t := strings.TrimSpace(l)
-		for _, k := range []string{"password:", "token:"} {
+		for _, k := range []string{"password:", "token:", "client_secret:"} {
 			if strings.HasPrefix(t, k) {
 				idx := strings.Index(l, k)
 				lines[i] = l[:idx] + k + " \"********\""
@@ -688,7 +786,24 @@ func (s *Server) target(u *auth.User, host string) (*config.SSHTarget, error) {
 	}
 	t := m.HostSSH[host]
 	if t == nil {
-		return nil, fmt.Errorf("host %s has no SSH configured (add an 'ssh:' block)", host)
+		return nil, fmt.Errorf("host %s does not connect over SSH (its connection is %s)", host, h.Connection)
+	}
+	return t, nil
+}
+
+// connTarget is a host's connection, of any type.
+func (s *Server) connTarget(u *auth.User, host string) (*config.ConnTarget, error) {
+	m := s.Engine.Model()
+	if m == nil {
+		return nil, errors.New("no configuration")
+	}
+	h, ok := m.Hosts[host]
+	if !ok || !u.CanSeeEnv(h.Environment) {
+		return nil, fmt.Errorf("unknown host %q", host)
+	}
+	t := m.HostConn[host]
+	if t == nil {
+		return nil, fmt.Errorf("host %s has no connection: its checks run on the IANN server (give it e.g. an 'ssh:' block)", host)
 	}
 	return t, nil
 }
@@ -735,14 +850,14 @@ func (s *Server) sshDiagnose(w http.ResponseWriter, r *http.Request, u *auth.Use
 		Host string `json:"host"`
 	}
 	_ = readJSON(r, &req)
-	t, err := s.target(u, req.Host)
+	t, err := s.connTarget(u, req.Host)
 	if err != nil {
 		httpErr(w, http.StatusBadRequest, err.Error())
 		return
 	}
 	ctx, cancel := context.WithTimeout(r.Context(), 30*time.Second)
 	defer cancel()
-	writeJSON(w, map[string]any{"steps": s.SSH.Diagnose(ctx, t), "target": t})
+	writeJSON(w, map[string]any{"steps": s.Engine.Conns.Diagnose(ctx, t), "target": t, "type": t.Type, "label": t.String()})
 }
 
 // ------------------------------------------------------------------ users
@@ -759,6 +874,9 @@ type userReq struct {
 	Environments []string  `json:"environments"`
 	Password     string    `json:"password"`
 	Disabled     bool      `json:"disabled"`
+	// MustChangePW, when true, makes the user choose a new password at their
+	// next sign-in. A generated password always has to be changed.
+	MustChangePW bool `json:"must_change_password"`
 }
 
 func (s *Server) createUser(w http.ResponseWriter, r *http.Request, u *auth.User) {
@@ -772,7 +890,7 @@ func (s *Server) createUser(w http.ResponseWriter, r *http.Request, u *auth.User
 		pw, generated = auth.RandomPassword(), true
 	}
 	err := s.Users.Create(auth.User{Username: req.Username, Name: req.Name, Email: req.Email, Role: req.Role,
-		Environments: req.Environments, MustChangePW: generated}, pw)
+		Environments: req.Environments, MustChangePW: generated || req.MustChangePW}, pw)
 	if err != nil {
 		httpErr(w, http.StatusBadRequest, err.Error())
 		return
@@ -818,6 +936,26 @@ func (s *Server) deleteUser(w http.ResponseWriter, r *http.Request, u *auth.User
 	writeJSON(w, map[string]bool{"ok": true})
 }
 
+// setUserPassword sets the password an admin (or Ansible) chose. Unlike
+// resetPassword it never returns one.
+func (s *Server) setUserPassword(w http.ResponseWriter, r *http.Request, u *auth.User) {
+	name := r.PathValue("name")
+	var req struct {
+		Password     string `json:"password"`
+		MustChangePW bool   `json:"must_change_password"`
+	}
+	if err := readJSON(r, &req); err != nil || req.Password == "" {
+		httpErr(w, http.StatusBadRequest, "send {\"password\": \"...\"}")
+		return
+	}
+	if err := s.Users.SetPassword(name, req.Password, req.MustChangePW); err != nil {
+		httpErr(w, http.StatusBadRequest, err.Error())
+		return
+	}
+	s.Engine.AddEvent(engine.Event{Type: "system", User: u.Username, Message: "set password for " + name})
+	writeJSON(w, map[string]bool{"ok": true})
+}
+
 func (s *Server) resetPassword(w http.ResponseWriter, r *http.Request, u *auth.User) {
 	name := r.PathValue("name")
 	pw := auth.RandomPassword()
@@ -837,6 +975,25 @@ func (s *Server) notifications(w http.ResponseWriter, r *http.Request, u *auth.U
 	if m != nil {
 		smtp := m.Cfg.Notifications.SMTP
 		doc["smtp"] = map[string]any{"host": smtp.Host, "port": smtp.Port, "from": smtp.From, "tls": smtp.TLS, "configured": smtp.Host != ""}
+		hooks := []map[string]any{}
+		for _, wh := range m.Cfg.Notifications.Webhooks {
+			// Only the host is shown: webhook URLs usually carry a secret token.
+			h := map[string]any{"name": wh.Name, "type": wh.Type, "url_env": wh.URLEnv}
+			if target, err := wh.TargetURL(); err != nil {
+				h["error"] = err.Error()
+			} else if pu, err := url.Parse(target); err == nil {
+				h["host"] = pu.Host
+			}
+			var subs []string
+			for _, sub := range m.Cfg.Notifications.Subscriptions {
+				if slices.Contains(sub.Webhooks, wh.Name) {
+					subs = append(subs, sub.Name)
+				}
+			}
+			h["subscriptions"] = subs
+			hooks = append(hooks, h)
+		}
+		doc["webhooks"] = hooks
 		doc["subscriptions"] = m.Cfg.Notifications.Subscriptions
 		doc["default_rollup"] = m.Cfg.Notifications.DefaultRollup
 	}
@@ -844,6 +1001,14 @@ func (s *Server) notifications(w http.ResponseWriter, r *http.Request, u *auth.U
 		doc["user_subscriptions"] = s.Users.AllSubscriptions()
 	}
 	writeJSON(w, doc)
+}
+
+func (s *Server) testWebhook(w http.ResponseWriter, r *http.Request, u *auth.User) {
+	if err := s.Notifier.SendTestWebhook(r.PathValue("name")); err != nil {
+		httpErr(w, http.StatusBadGateway, err.Error())
+		return
+	}
+	writeJSON(w, map[string]bool{"ok": true})
 }
 
 func (s *Server) testEmail(w http.ResponseWriter, r *http.Request, u *auth.User) {

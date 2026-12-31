@@ -1,0 +1,6 @@
+ancestor: null
+releases:
+  1.0.0:
+    changes:
+      release_summary: First release. One module per kind of IANN object, plus settings, config_object, config_info and user.
+    release_date: "2026-12-30"

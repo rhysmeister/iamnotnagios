@@ -1,0 +1,225 @@
+# IANN test lab, Docker part: 30 Linux hosts on 22 distribution images, and
+# IANN itself on the same network so it reaches every host and every port by
+# name. Use test/lab/lab.sh rather than running this directly; see README.md.
+#
+# Every host runs sshd with an "iann" user (password $IANN_LAB_PASSWORD,
+# passwordless sudo) and stand-in services for its role (see entrypoint.sh).
+# The service name (web01) is the address IANN connects to; the hostname
+# (web01-ubuntu2404) is what the host wizard suggests as the IANN name.
+#
+# Replace an image for one host with LAB_BASE_<HOST>, e.g.
+#   LAB_BASE_WEB05=fedora:43 test/lab/lab.sh up docker
+name: iann-lab
+
+x-host: &host
+  networks: [lab]
+  restart: unless-stopped
+  labels: { iann.lab: host }
+  stop_grace_period: 2s
+
+services:
+  iann:
+    build: { context: ../../.., dockerfile: Dockerfile, args: { VERSION: lab } }
+    image: iann-lab/iann
+    ports: ["127.0.0.1:${IANN_LAB_PORT:-8080}:8080"]
+    environment:
+      IANN_ADMIN_PASSWORD: "${IANN_LAB_ADMIN_PASSWORD:-iann-lab-admin}"
+    volumes:
+      - ../iann:/etc/iann:ro
+      - iann-data:/var/lib/iann
+      # The Docker API, for the hosts in ../iann/conf.d/docker-connection.yaml
+      # (connection: docker). The socket is root:root 0660: group 0 may use it.
+      # That gives IANN control of Docker: fine for this lab, think twice elsewhere.
+      - /var/run/docker.sock:/var/run/docker.sock
+    group_add: ["0"]
+    networks: [lab]
+    restart: unless-stopped
+
+  web01:
+    <<: *host
+    hostname: web01-ubuntu2404
+    build: { context: ., args: { BASE: "${LAB_BASE_WEB01:-ubuntu:24.04}" } }
+    environment: { LAB_ROLE: web, LAB_PASSWORD: "${IANN_LAB_PASSWORD:-iann-lab}" }
+
+  web02:
+    <<: *host
+    hostname: web02-debian12
+    build: { context: ., args: { BASE: "${LAB_BASE_WEB02:-debian:12}" } }
+    environment: { LAB_ROLE: web, LAB_PASSWORD: "${IANN_LAB_PASSWORD:-iann-lab}" }
+
+  web03:
+    <<: *host
+    hostname: web03-rocky9
+    build: { context: ., args: { BASE: "${LAB_BASE_WEB03:-rockylinux/rockylinux:9}" } }
+    environment: { LAB_ROLE: web, LAB_PASSWORD: "${IANN_LAB_PASSWORD:-iann-lab}" }
+
+  web04:
+    <<: *host
+    hostname: web04-alpine323
+    build: { context: ., args: { BASE: "${LAB_BASE_WEB04:-alpine:3.23}" } }
+    environment: { LAB_ROLE: web, LAB_PASSWORD: "${IANN_LAB_PASSWORD:-iann-lab}" }
+
+  web05:
+    <<: *host
+    hostname: web05-fedora
+    build: { context: ., args: { BASE: "${LAB_BASE_WEB05:-fedora:latest}" } }
+    environment: { LAB_ROLE: web, LAB_PASSWORD: "${IANN_LAB_PASSWORD:-iann-lab}" }
+
+  web06:
+    <<: *host
+    hostname: web06-leap16
+    build: { context: ., args: { BASE: "${LAB_BASE_WEB06:-registry.opensuse.org/opensuse/leap:16.0}" } }
+    environment: { LAB_ROLE: web, LAB_PASSWORD: "${IANN_LAB_PASSWORD:-iann-lab}" }
+
+  db01:
+    <<: *host
+    hostname: db01-ubuntu2204
+    build: { context: ., args: { BASE: "${LAB_BASE_DB01:-ubuntu:22.04}" } }
+    environment: { LAB_ROLE: db, LAB_PASSWORD: "${IANN_LAB_PASSWORD:-iann-lab}" }
+
+  db02:
+    <<: *host
+    hostname: db02-debian13
+    build: { context: ., args: { BASE: "${LAB_BASE_DB02:-debian:13}" } }
+    environment: { LAB_ROLE: db, LAB_PASSWORD: "${IANN_LAB_PASSWORD:-iann-lab}" }
+
+  db03:
+    <<: *host
+    hostname: db03-alma9
+    build: { context: ., args: { BASE: "${LAB_BASE_DB03:-almalinux:9}" } }
+    environment: { LAB_ROLE: db, LAB_PASSWORD: "${IANN_LAB_PASSWORD:-iann-lab}" }
+
+  db04:
+    <<: *host
+    hostname: db04-oracle9
+    build: { context: ., args: { BASE: "${LAB_BASE_DB04:-oraclelinux:9}" } }
+    environment: { LAB_ROLE: db, LAB_PASSWORD: "${IANN_LAB_PASSWORD:-iann-lab}" }
+
+  db05:
+    <<: *host
+    hostname: db05-amzn2023
+    build: { context: ., args: { BASE: "${LAB_BASE_DB05:-amazonlinux:2023}" } }
+    environment: { LAB_ROLE: db, LAB_PASSWORD: "${IANN_LAB_PASSWORD:-iann-lab}" }
+
+  db06:
+    <<: *host
+    hostname: db06-tumbleweed
+    build: { context: ., args: { BASE: "${LAB_BASE_DB06:-registry.opensuse.org/opensuse/tumbleweed:latest}" } }
+    environment: { LAB_ROLE: db, LAB_PASSWORD: "${IANN_LAB_PASSWORD:-iann-lab}" }
+
+  cache01:
+    <<: *host
+    hostname: cache01-alpine321
+    build: { context: ., args: { BASE: "${LAB_BASE_CACHE01:-alpine:3.21}" } }
+    environment: { LAB_ROLE: cache, LAB_PASSWORD: "${IANN_LAB_PASSWORD:-iann-lab}" }
+
+  cache02:
+    <<: *host
+    hostname: cache02-ubuntu2604
+    build: { context: ., args: { BASE: "${LAB_BASE_CACHE02:-ubuntu:26.04}" } }
+    environment: { LAB_ROLE: cache, LAB_PASSWORD: "${IANN_LAB_PASSWORD:-iann-lab}" }
+
+  cache03:
+    <<: *host
+    hostname: cache03-stream9
+    build: { context: ., args: { BASE: "${LAB_BASE_CACHE03:-quay.io/centos/centos:stream9}" } }
+    environment: { LAB_ROLE: cache, LAB_PASSWORD: "${IANN_LAB_PASSWORD:-iann-lab}" }
+
+  cache04:
+    <<: *host
+    hostname: cache04-debian12
+    build: { context: ., args: { BASE: "${LAB_BASE_CACHE04:-debian:12}" } }
+    environment: { LAB_ROLE: cache, LAB_PASSWORD: "${IANN_LAB_PASSWORD:-iann-lab}" }
+
+  cache05:
+    <<: *host
+    # Arch publishes amd64 images only, and its sshd crashes under emulation:
+    # on arm64, lab.sh sets these to Manjaro (Arch-based, pacman, multi-arch).
+    hostname: "${LAB_HOSTNAME_CACHE05:-cache05-arch}"
+    platform: "${LAB_PLATFORM_CACHE05:-linux/amd64}"
+    build: { context: ., args: { BASE: "${LAB_BASE_CACHE05:-archlinux:latest}" } }
+    environment: { LAB_ROLE: cache, LAB_PASSWORD: "${IANN_LAB_PASSWORD:-iann-lab}" }
+
+  cache06:
+    <<: *host
+    hostname: cache06-rocky8
+    build: { context: ., args: { BASE: "${LAB_BASE_CACHE06:-rockylinux/rockylinux:8}" } }
+    environment: { LAB_ROLE: cache, LAB_PASSWORD: "${IANN_LAB_PASSWORD:-iann-lab}" }
+
+  app01:
+    <<: *host
+    hostname: app01-ubuntu2404
+    build: { context: ., args: { BASE: "${LAB_BASE_APP01:-ubuntu:24.04}" } }
+    environment: { LAB_ROLE: app, LAB_PASSWORD: "${IANN_LAB_PASSWORD:-iann-lab}" }
+
+  app02:
+    <<: *host
+    hostname: app02-alma10
+    build: { context: ., args: { BASE: "${LAB_BASE_APP02:-almalinux:10}" } }
+    environment: { LAB_ROLE: app, LAB_PASSWORD: "${IANN_LAB_PASSWORD:-iann-lab}" }
+
+  app03:
+    <<: *host
+    hostname: app03-rocky10
+    build: { context: ., args: { BASE: "${LAB_BASE_APP03:-rockylinux/rockylinux:10}" } }
+    environment: { LAB_ROLE: app, LAB_PASSWORD: "${IANN_LAB_PASSWORD:-iann-lab}" }
+
+  app04:
+    <<: *host
+    hostname: app04-debian13
+    build: { context: ., args: { BASE: "${LAB_BASE_APP04:-debian:13}" } }
+    environment: { LAB_ROLE: app, LAB_PASSWORD: "${IANN_LAB_PASSWORD:-iann-lab}" }
+
+  app05:
+    <<: *host
+    hostname: app05-oracle8
+    build: { context: ., args: { BASE: "${LAB_BASE_APP05:-oraclelinux:8}" } }
+    environment: { LAB_ROLE: app, LAB_PASSWORD: "${IANN_LAB_PASSWORD:-iann-lab}" }
+
+  app06:
+    <<: *host
+    hostname: app06-alpine322
+    build: { context: ., args: { BASE: "${LAB_BASE_APP06:-alpine:3.22}" } }
+    environment: { LAB_ROLE: app, LAB_PASSWORD: "${IANN_LAB_PASSWORD:-iann-lab}" }
+
+  mq01:
+    <<: *host
+    hostname: mq01-ubuntu2204
+    build: { context: ., args: { BASE: "${LAB_BASE_MQ01:-ubuntu:22.04}" } }
+    environment: { LAB_ROLE: mq, LAB_PASSWORD: "${IANN_LAB_PASSWORD:-iann-lab}" }
+
+  mq02:
+    <<: *host
+    hostname: mq02-stream10
+    build: { context: ., args: { BASE: "${LAB_BASE_MQ02:-quay.io/centos/centos:stream10}" } }
+    environment: { LAB_ROLE: mq, LAB_PASSWORD: "${IANN_LAB_PASSWORD:-iann-lab}" }
+
+  mq03:
+    <<: *host
+    hostname: mq03-fedora
+    build: { context: ., args: { BASE: "${LAB_BASE_MQ03:-fedora:latest}" } }
+    environment: { LAB_ROLE: mq, LAB_PASSWORD: "${IANN_LAB_PASSWORD:-iann-lab}" }
+
+  mq04:
+    <<: *host
+    hostname: mq04-amzn2023
+    build: { context: ., args: { BASE: "${LAB_BASE_MQ04:-amazonlinux:2023}" } }
+    environment: { LAB_ROLE: mq, LAB_PASSWORD: "${IANN_LAB_PASSWORD:-iann-lab}" }
+
+  mq05:
+    <<: *host
+    hostname: mq05-leap16
+    build: { context: ., args: { BASE: "${LAB_BASE_MQ05:-registry.opensuse.org/opensuse/leap:16.0}" } }
+    environment: { LAB_ROLE: mq, LAB_PASSWORD: "${IANN_LAB_PASSWORD:-iann-lab}" }
+
+  mq06:
+    <<: *host
+    hostname: mq06-rocky9
+    build: { context: ., args: { BASE: "${LAB_BASE_MQ06:-rockylinux/rockylinux:9}" } }
+    environment: { LAB_ROLE: mq, LAB_PASSWORD: "${IANN_LAB_PASSWORD:-iann-lab}" }
+
+networks:
+  lab: {}
+
+volumes:
+  iann-data: {}

@@ -26,7 +26,7 @@ function ring(label, req, use, size = 74) {
     <svg width="${size}" height="${size}" viewBox="0 0 74 74"><g transform="rotate(-90 37 37)">
       <circle r="${r}" cx="37" cy="37" fill="none" stroke="var(--bg2)" stroke-width="7"/>
       <circle r="${r}" cx="37" cy="37" fill="none" stroke="${COLORS[st]}" stroke-width="7" stroke-linecap="round" stroke-dasharray="${reqLen} ${C}"/>
-      ${use != null ? `<circle r="${r2}" cx="37" cy="37" fill="none" stroke="var(--bg2)" stroke-width="3"/><circle r="${r2}" cx="37" cy="37" fill="none" stroke="#38bdf8" stroke-width="3" stroke-linecap="round" stroke-dasharray="${useLen} ${C2}"/>` : ''}
+      ${use != null ? `<circle r="${r2}" cx="37" cy="37" fill="none" style="stroke:var(--bg2)" stroke-width="3"/><circle r="${r2}" cx="37" cy="37" fill="none" style="stroke:var(--accent)" stroke-width="3" stroke-linecap="round" stroke-dasharray="${useLen} ${C2}"/>` : ''}
     </g><text x="37" y="41" text-anchor="middle" class="ring-v">${req.toFixed(0)}%</text></svg><div class="ring-l">${esc(label)}</div></div>`;
 }
 // A horizontal bar: requested vs allocatable, with a usage marker.
@@ -121,7 +121,7 @@ function k8sTips() {
   return `<div class="dim small" style="margin-top:18px">Kubernetes checks appear everywhere else in IANN too: each cluster is a host, and nodes, workloads and services are its services (for example <span class="mono">prod-eks/deploy:payments/api</span>). Subscribe to alerts by cluster, environment, namespace or name pattern under <a href="#/notifications">Notifications</a>.</div>`;
 }
 function k8sArt() {
-  return `<svg viewBox="0 0 220 170" width="220" height="170"><defs><linearGradient id="kg" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#22d3ee"/><stop offset="1" stop-color="#8b5cf6"/></linearGradient></defs>
+  return `<svg viewBox="0 0 220 170" width="220" height="170"><defs><linearGradient id="kg" x1="0" y1="0" x2="1" y2="1"><stop offset="0" style="stop-color:var(--accent)"/><stop offset="1" style="stop-color:var(--accent2)"/></linearGradient></defs>
     <g fill="none" stroke="url(#kg)" stroke-width="3" stroke-linejoin="round"><path d="M110 14 168 42l14 63-40 50H78L38 105l14-63z"/><circle cx="110" cy="88" r="18"/>
     <path d="M110 34v34M110 106v30M58 74l34 9M128 93l36 10M74 132l24-30M122 74l24-30" stroke-linecap="round"/></g>
     <g class="k8s-art-dots"><circle cx="30" cy="30" r="5" fill="var(--ok)"/><circle cx="196" cy="28" r="5" fill="var(--ok)"/><circle cx="200" cy="140" r="5" fill="var(--warn)"/><circle cx="20" cy="140" r="5" fill="var(--ok)"/></g></svg>`;

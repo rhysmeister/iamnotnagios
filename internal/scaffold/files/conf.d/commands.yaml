@@ -2,10 +2,14 @@
 #  Commands say HOW to run something; checks are reusable WHAT + WHEN.
 #
 #  Built-in commands are always available by name, no definition needed:
-#    ping tcp http tls dns ssh dummy    – run from the IANN server
-#    disk inodes load memory procs      – run on the host (over SSH if it has
-#    cpu swap diskio uptime clock         an `ssh:` block, otherwise locally);
-#    systemd                              no plugins needed on the target.
+#    ping tcp http tls dns connection   – run from the IANN server
+#    dummy
+#    disk inodes load memory procs      – run on the host (through its
+#    cpu swap diskio uptime clock         connection: ssh, docker, kubectl;
+#    systemd                              otherwise locally); no plugins
+#                                         needed on the target.
+#    win_cpu win_memory win_disk        – the same on Windows (winrm)
+#    win_uptime win_service
 #
 #  `profiles: [linux]` on a host uses the built-in checks linux-cpu,
 #  linux-disk, … To change their thresholds everywhere, define a check with
@@ -17,8 +21,8 @@
 #  "| perfdata". Macros: $HOSTNAME$ $HOSTADDRESS$ $SERVICENAME$ $ENVIRONMENT$
 #  $ARG1$.. (list args), $NAME$ (map args / host & service vars). $$ = "$".
 #
-#  run_on: auto (default) runs on the host over SSH when the host has SSH
-#  configured, otherwise on the IANN server. Use local/remote to force it.
+#  run_on: auto (default) runs on the host through its connection when it
+#  has one, otherwise on the IANN server. Use local/remote to force it.
 # ─────────────────────────────────────────────────────────────────────────────
 
 commands:

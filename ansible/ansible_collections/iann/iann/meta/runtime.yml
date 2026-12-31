@@ -1,0 +1,19 @@
+---
+requires_ansible: ">=2.15.0"
+action_groups:
+  iann:
+    - check
+    - command
+    - config_info
+    - config_object
+    - environment
+    - host
+    - host_group
+    - kubernetes_cluster
+    - profile
+    - service
+    - service_group
+    - settings
+    - subscription
+    - user
+    - webhook

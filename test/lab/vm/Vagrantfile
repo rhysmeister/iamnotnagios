@@ -1,0 +1,45 @@
+# IANN test lab, VM part: ten Linux VMs on a host-only network, each with an
+# "iann" user (password $IANN_LAB_PASSWORD, passwordless sudo) that the host
+# wizard registers. Use test/lab/lab.sh rather than vagrant directly; see
+# test/lab/README.md. The machines are listed in machines.txt.
+#
+#   IANN_LAB_PROVIDER=virtualbox   (default) or parallels, libvirt, vmware_desktop
+#   IANN_LAB_VM_MEMORY=1024        MiB per VM
+#   IANN_LAB_BOX_<NAME>=box        another box for one machine (NAME upper-cased, - → _)
+#
+# VMs need a private network IANN can reach, so the qemu provider (no
+# private networks) is not supported here; the e2e lab (test/e2e) is.
+
+MACHINES = File.readlines(File.join(__dir__, "machines.txt"))
+  .map(&:strip).reject { |l| l.empty? || l.start_with?("#") }
+  .map { |l| n, box, ip, role = l.split; { name: n, box: box, ip: ip, role: role } }
+
+password = ENV.fetch("IANN_LAB_PASSWORD", "iann-lab")
+memory = ENV.fetch("IANN_LAB_VM_MEMORY", "1024").to_i
+
+Vagrant.configure("2") do |config|
+  config.vm.synced_folder ".", "/vagrant", disabled: true
+  config.vm.boot_timeout = 600
+  config.vm.box_check_update = false
+
+  config.vm.provider "virtualbox" do |vb|
+    vb.cpus = 1
+    vb.memory = memory
+    vb.linked_clone = true
+  end
+  %w[parallels libvirt vmware_desktop].each do |p|
+    config.vm.provider p do |v|
+      v.cpus = 1
+      v.memory = memory
+    end
+  end
+
+  MACHINES.each do |m|
+    config.vm.define m[:name], autostart: true do |vm|
+      vm.vm.box = ENV["IANN_LAB_BOX_#{m[:name].upcase.tr('-', '_')}"] || m[:box]
+      vm.vm.hostname = m[:name]
+      vm.vm.network "private_network", ip: m[:ip]
+      vm.vm.provision "shell", path: "provision.sh", args: [password, m[:role]]
+    end
+  end
+end

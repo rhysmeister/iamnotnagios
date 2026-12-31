@@ -1,0 +1,110 @@
+/* IANN built-in themes.
+ *
+ * A theme is one block `[data-theme="ID"] { … }`. It sets:
+ *   --theme-label   the name shown in the theme picker (a quoted string)
+ *   color-scheme    dark or light (form controls, scrollbars, "system" pairing)
+ *   the base colours listed at the top of app.css
+ * and may override any derived variable (--brand-grad, --on-accent, --syn-key, …).
+ *
+ * Add your own themes in a separate file named by server.theme_css; they use
+ * exactly this format. See Documentation → Themes.
+ */
+
+[data-theme="dark"] {
+  --theme-label: "Midnight";
+  color-scheme: dark;
+  --bg: #070b18; --bg2: #0b1124; --panel: rgba(17,25,51,.72); --panel-solid: #111933; --panel2: #16203f;
+  --border: rgba(148,163,184,.12); --border2: rgba(148,163,184,.22);
+  --text: #e2e8f0; --text2: #94a3b8; --text3: #64748b; --hover: rgba(148,163,184,.08);
+  --shadow: 0 10px 40px -12px rgba(0,0,0,.6);
+  --glow: radial-gradient(1200px 600px at 10% -10%, rgba(56,189,248,.10), transparent 60%), radial-gradient(900px 500px at 100% 0%, rgba(139,92,246,.10), transparent 60%);
+  --accent: #38bdf8; --accent2: #8b5cf6;
+  --ok: #22c55e; --warn: #f59e0b; --crit: #ef4444; --unk: #a855f7; --pend: #64748b;
+  --side-bg: linear-gradient(180deg, rgba(11,17,36,.55), rgba(11,17,36,.25));
+  --topbar-bg: rgba(7,11,24,.7);
+}
+
+[data-theme="light"] {
+  --theme-label: "Daylight";
+  color-scheme: light;
+  --bg: #f4f6fb; --bg2: #eef1f8; --panel: rgba(255,255,255,.85); --panel-solid: #ffffff; --panel2: #f1f4fa;
+  --border: rgba(15,23,42,.08); --border2: rgba(15,23,42,.16);
+  --text: #0f172a; --text2: #475569; --text3: #94a3b8; --hover: rgba(15,23,42,.05);
+  --shadow: 0 10px 30px -14px rgba(15,23,42,.25);
+  --glow: radial-gradient(1200px 600px at 10% -10%, rgba(56,189,248,.12), transparent 60%), radial-gradient(900px 500px at 100% 0%, rgba(139,92,246,.10), transparent 60%);
+  --accent: #0284c7; --accent2: #7c3aed;
+  --ok: #16a34a; --warn: #d97706; --crit: #dc2626; --unk: #9333ea; --pend: #64748b;
+  --side-bg: rgba(255,255,255,.6);
+  --topbar-bg: rgba(244,246,251,.8);
+}
+
+/* Cool arctic blues and frosted greys. */
+[data-theme="fjord"] {
+  --theme-label: "Fjord";
+  color-scheme: dark;
+  --bg: #1f232b; --bg2: #262b35; --panel: rgba(46,52,64,.78); --panel-solid: #2e3440; --panel2: #3b4252;
+  --border: rgba(216,222,233,.10); --border2: rgba(216,222,233,.20);
+  --text: #eceff4; --text2: #b3bccc; --text3: #7b879c; --hover: rgba(216,222,233,.07);
+  --shadow: 0 10px 40px -12px rgba(0,0,0,.5);
+  --glow: radial-gradient(1200px 600px at 10% -10%, rgba(136,192,208,.10), transparent 60%), radial-gradient(900px 500px at 100% 0%, rgba(180,142,173,.08), transparent 60%);
+  --accent: #88c0d0; --accent2: #b48ead;
+  --ok: #a3be8c; --warn: #ebcb8b; --crit: #e06c75; --unk: #c39ac9; --pend: #7b88a1;
+  --brand-grad: linear-gradient(135deg, #88c0d0, #81a1c1);
+  --on-accent: #1f232b;
+  --on-status: #1f232b;
+}
+
+/* Warm paper and ink, for bright rooms and printouts. */
+[data-theme="sand"] {
+  --theme-label: "Sand";
+  color-scheme: light;
+  --bg: #f6f1e7; --bg2: #efe8da; --panel: rgba(255,252,245,.88); --panel-solid: #fffcf5; --panel2: #f3ecdf;
+  --border: rgba(60,45,20,.10); --border2: rgba(60,45,20,.20);
+  --text: #2d2418; --text2: #64563f; --text3: #9c8d75; --hover: rgba(60,45,20,.05);
+  --shadow: 0 10px 30px -14px rgba(60,45,20,.28);
+  --glow: radial-gradient(1200px 600px at 10% -10%, rgba(194,65,12,.08), transparent 60%), radial-gradient(900px 500px at 100% 0%, rgba(15,118,110,.07), transparent 60%);
+  --accent: #c2410c; --accent2: #0f766e;
+  --ok: #4d7c0f; --warn: #b45309; --crit: #b91c1c; --unk: #7e22ce; --pend: #78716c;
+  --on-status: #fff;
+  --side-bg: rgba(255,252,245,.6);
+  --topbar-bg: rgba(246,241,231,.82);
+}
+
+/* Green-screen terminal. Monospace everywhere. */
+[data-theme="phosphor"] {
+  --theme-label: "Phosphor";
+  color-scheme: dark;
+  --font: var(--mono);
+  --bg: #030805; --bg2: #07110a; --panel: rgba(9,22,13,.82); --panel-solid: #0a170e; --panel2: #0f2115;
+  --border: rgba(74,222,128,.14); --border2: rgba(74,222,128,.28);
+  --text: #c6f6d2; --text2: #7dbb8d; --text3: #4f7d5b; --hover: rgba(74,222,128,.07);
+  --shadow: 0 10px 40px -12px rgba(0,0,0,.7);
+  --glow: radial-gradient(1200px 600px at 50% -20%, rgba(74,222,128,.08), transparent 60%);
+  --accent: #4ade80; --accent2: #a3e635;
+  --ok: #4ade80; --warn: #facc15; --crit: #f87171; --unk: #c084fc; --pend: #6b8f74;
+  --brand-grad: linear-gradient(135deg, #22c55e, #65a30d);
+  --on-accent: #021006;
+  --on-status: #021006;
+}
+
+/* Maximum legibility. Status colours from the Okabe–Ito palette, which stays
+ * distinguishable with the common forms of colour blindness:
+ * OK sky blue, WARNING yellow, CRITICAL vermilion. */
+[data-theme="contrast"] {
+  --theme-label: "High contrast";
+  color-scheme: dark;
+  --bg: #000; --bg2: #0a0a0a; --panel: #000; --panel-solid: #000; --panel2: #161616;
+  --border: rgba(255,255,255,.38); --border2: rgba(255,255,255,.65);
+  --text: #fff; --text2: #e6e6e6; --text3: #b8b8b8; --hover: rgba(255,255,255,.14);
+  --shadow: none;
+  --glow: none;
+  --accent: #4cc2ff; --accent2: #ffb000;
+  --ok: #56b4e9; --warn: #f0e442; --crit: #ff6a2b; --unk: #e08ec0; --pend: #a6a6a6;
+  --brand-grad: linear-gradient(135deg, #4cc2ff, #4cc2ff);
+  --on-accent: #000;
+  --on-status: #000;
+  --err-text: #ffb199; --warn-text: #f7f09a;
+  --side-bg: #000; --topbar-bg: #000;
+  --overlay: rgba(0,0,0,.8);
+  --blob1: transparent; --blob2: transparent;
+}

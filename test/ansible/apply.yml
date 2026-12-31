@@ -1,0 +1,102 @@
+# Configures a whole IANN through the iann.iann collection. Run twice: the
+# second run must change nothing (run.sh checks changed=0).
+- name: Configure IANN
+  hosts: localhost
+  connection: local
+  gather_facts: false
+  module_defaults:
+    group/iann.iann.iann:
+      validate_certs: false
+  tasks:
+    - name: Environment
+      iann.iann.environment:
+        name: prod
+        description: Production
+        color: "#d9534f"
+
+    - name: Check defaults
+      iann.iann.settings:
+        section: defaults
+        settings:
+          interval: 1m
+          max_attempts: 2
+          host_check: none
+
+    - name: A command
+      iann.iann.command:
+        name: always-ok
+        line: "echo OK - fine"
+        run_on: local
+
+    - name: A named check
+      iann.iann.check:
+        name: iann-port
+        command: tcp
+        args:
+          host: 127.0.0.1
+          port: "{{ iann_port }}"
+        interval: 30s
+
+    - name: Host group
+      iann.iann.host_group:
+        name: web
+        description: Web servers
+        members: ["web*"]
+
+    - name: Hosts
+      iann.iann.host:
+        name: "{{ item }}"
+        address: 127.0.0.1
+        environment: prod
+        tags: [ansible]
+        check: none
+      loop: [web01, web02]
+
+    - name: Service on the group
+      iann.iann.service:
+        name: iann-port
+        host_groups: [web]
+        check: iann-port
+        groups: [frontend]
+
+    - name: Standalone service
+      iann.iann.service:
+        name: echo
+        command: always-ok
+
+    - name: Service group
+      iann.iann.service_group:
+        name: frontend
+        description: Everything the website needs
+        members: ["*/iann-port"]
+
+    - name: Webhook (URL from the server's environment)
+      iann.iann.webhook:
+        name: ops
+        type: slack
+        url_env: IANN_E2E_SLACK
+
+    - name: Subscription
+      iann.iann.subscription:
+        name: oncall
+        environments: [prod]
+        states: [CRITICAL, RECOVERY]
+        webhooks: [ops]
+
+    - name: Generic module for any kind
+      iann.iann.config_object:
+        kind: profiles
+        name: tiny
+        definition:
+          services:
+            - name: uptime
+              command: uptime
+
+    - name: A user (the password is set only when it is created)
+      iann.iann.user:
+        name: alice
+        full_name: Alice Example
+        email: alice@example.com
+        role: operator
+        environments: [prod]
+        password: ansible-e2e-alice-1

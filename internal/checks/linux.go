@@ -477,7 +477,7 @@ func checkClock(ctx context.Context, e *Env) status.Result {
 		return *rr
 	}
 	if e.Target == "local" {
-		return res(status.OK, "", "check runs on the IANN server, so there is no remote clock to compare (give the host an ssh: block)")
+		return res(status.OK, "", "check runs on the IANN server, so there is no remote clock to compare (give the host a connection, e.g. an ssh: block)")
 	}
 	t0 := time.Now()
 	out, r := remote(ctx, e, "date -u +%s.%N")
@@ -696,7 +696,10 @@ func localMounts(mounts string, exclude []string) []string {
 			continue
 		}
 		dev, mnt, typ := f[0], unescapeMount(f[1]), f[2]
-		if nonLocalFS[typ] || strings.HasPrefix(typ, "fuse") || strings.HasPrefix(typ, "fuse.") {
+		// In a container the root is an overlay: that is its disk. Overlays
+		// elsewhere are other containers' layers, seen from the host.
+		rootOverlay := mnt == "/" && (typ == "overlay" || typ == "aufs")
+		if (nonLocalFS[typ] && !rootOverlay) || strings.HasPrefix(typ, "fuse") || strings.HasPrefix(typ, "fuse.") {
 			continue
 		}
 		if mnt == "/proc" || strings.HasPrefix(mnt, "/proc/") || strings.HasPrefix(mnt, "/sys/") || strings.HasPrefix(mnt, "/dev/") ||

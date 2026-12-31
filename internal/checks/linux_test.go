@@ -186,6 +186,21 @@ gvfsd-fuse /run/user/1000/gvfs fuse.gvfsd-fuse rw 0 0
 	}
 }
 
+// In a container, / is an overlay; files bind-mounted into /etc are not disks.
+func TestLocalMountsContainer(t *testing.T) {
+	mounts := `overlay / overlay rw,relatime,lowerdir=/var/lib/docker/overlay2/l/A,upperdir=/var/lib/docker/overlay2/b/diff 0 0
+proc /proc proc rw 0 0
+tmpfs /dev tmpfs rw 0 0
+shm /dev/shm tmpfs rw 0 0
+/dev/vda1 /etc/resolv.conf ext4 rw 0 0
+/dev/vda1 /etc/hostname ext4 rw 0 0
+/dev/vda1 /data ext4 rw 0 0
+`
+	if got, want := localMounts(mounts, nil), []string{"/", "/data"}; !reflect.DeepEqual(got, want) {
+		t.Fatalf("got %q want %q", got, want)
+	}
+}
+
 func TestEvalDFInodes(t *testing.T) {
 	out := "Filesystem Inodes IUsed IFree IUse% Mounted on\n/dev/sda2 1000 950 50 95% /\n/dev/sda1 0 0 0 - /boot/efi\n"
 	r := evalDF(out, 80, 90, true)

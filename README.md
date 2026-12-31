@@ -2,7 +2,7 @@
 
 A modern infrastructure monitor in the spirit of Nagios / Icinga: a single Go binary
 with a live web UI, a small YAML configuration language, SSH-based remote checks,
-users with permissions and email alerting with roll-ups.
+users with permissions, and alerts by email, Slack, Teams and other webhooks, with roll-ups.
 
 It uses the Nagios states (**OK, WARNING, CRITICAL, UNKNOWN**), SOFT/HARD state logic,
 and runs standard Nagios plugins unchanged.
@@ -24,16 +24,19 @@ infrastructure (`conf.d/demo.yaml`) so you can explore the UI immediately. Delet
 
 | | |
 |---|---|
-| **Web UI** | Live (Server-Sent Events) dark/light UI: overview with health score, per-environment health cards, host-group heat map, problems list, hosts, services, groups, event log, global search (`/` or `⌘K`), environment filter. |
+| **Web UI** | Live (Server-Sent Events) UI with six built-in themes (Midnight, Daylight, Fjord, Sand, Phosphor, High contrast) and your own themes in plain CSS: overview with health score, per-environment health cards, host-group heat map, problems list, hosts, services, groups, event log, global search (`/` or `⌘K`), environment filter. |
 | **Errors are easy to find** | Every failure is classified (`command_not_found`, `ssh_auth`, `ssh_host_key`, `timeout`, `network`, …) and comes with a plain-English hint. The UI shows output, stderr, the exact command line, where it ran, exit code, and a link to the `file:line` that defined it. Services on a down host are grouped under the host and their alerts are suppressed. |
 | **Config language** | YAML for environments, hosts, host groups, services, service groups, checks and commands. Services can be bound to hosts/groups (globs allowed) or stand alone. Errors are reported with `file:line` and "did you mean …?" suggestions. |
 | **Hot reload** | Config files are watched. An invalid change never takes monitoring down: IANN keeps running the last good config and shows the errors in a banner. |
-| **Remote execution** | Checks run over SSH with pooled connections. IANN generates its own key, can install it on a host with a one-time password (UI or `iann ssh-install HOST`), trusts host keys on first use and asks you in the UI when a key changes. "Test SSH connection" diagnoses DNS → TCP → auth → exec step by step. |
-| **Built-in checks** | `ping tcp http tls dns ssh dummy` run from the server; `disk inodes load memory procs cpu swap diskio uptime clock systemd` run on the host (locally or over SSH) with **no plugins needed on the target**. |
-| **Host profiles** | `profiles: [linux]` on a host or host group adds 11 health checks in one line: CPU, load, memory, swap, disk space, inodes, disk I/O, processes, reboots, clock skew and failed systemd units. Works on any distro, busybox included. Tune thresholds globally or per host, or build your own profiles. |
-| **Users & security** | Roles `admin` / `operator` / `viewer`, per-user environment restrictions, bcrypt passwords, HttpOnly SameSite=Strict session cookies, CSRF protection, login rate limiting, strict CSP, forced change of generated passwords. |
+| **Add hosts in a minute** | **Hosts → Add hosts**: paste up to 100 addresses (ranges like `10.0.0.30-39` work) and a password. IANN logs in over SSH, shows each host's OS, CPUs, memory and **listening ports**, probes the ports from the server (reachable? HTTP, TLS, SSH?), and suggests checks: the `linux` profile plus one check per port. It installs its key, proves it can log in **without a password**, and writes the hosts to `data/hosts.yaml`. Containers (**Docker**), pods (**kubectl**) and Windows hosts (**WinRM**, with the `windows` profile) can be added the same way, through their connection: nothing to install in them. Place them in an environment, host groups and a service group as you go: all at once, or per host. |
+| **Configuration API & Ansible** | Every configuration option is also available at `/api/v1/config`: read, idempotent upsert and delete for each kind, plus the global sections, with dry runs and diffs. Changes are checked against the whole configuration first. Scripts authenticate with **API tokens** (`iann token create`, or the profile page). The **`iann.iann` Ansible collection** (`ansible/`) has a module per kind, plus `settings`, `config_object`, `config_info` and `user` (accounts), all with check and diff modes. |
+| **Edit in the UI** | Add, change and delete host groups, services and service groups from the web UI. Every change is checked against the whole configuration before it is saved, and goes to `data/objects.yaml`: your own YAML is never rewritten. |
+| **Connections** | Like Ansible, each host has a `connection`: `ssh` (the usual), `docker` (exec into a container through the Docker API), `kubectl` (exec into a pod), `winrm` (PowerShell on Windows: NTLM or Basic, HTTP or HTTPS) or `local`. A block such as `ssh: { user: iann }` implies its type; `defaults.connection` covers the rest. SSH connections are pooled; IANN generates its own key, can install it with a one-time password (UI or `iann ssh-install HOST`), trusts host keys on first use and asks you in the UI when a key changes. "Test connection" diagnoses any type step by step. |
+| **Built-in checks** | `ping tcp http tls dns connection dummy` run from the server; `disk inodes load memory procs cpu swap diskio uptime clock systemd` run on the host (locally or through its connection) with **no plugins needed on the target**; `win_cpu win_memory win_disk win_uptime win_service` do the same on Windows. |
+| **Host profiles** | `profiles: [linux]` on a host or host group adds 11 health checks in one line: CPU, load, memory, swap, disk space, inodes, disk I/O, processes, reboots, clock skew and failed systemd units. Works on any distro, busybox included. Tune thresholds globally or per host, or build your own profiles. The built-in service group `linux-default` gathers these basics from every Linux host. `profiles: [windows]` does the same for Windows hosts (CPU, memory, disks, uptime, automatic services; group `windows-default`). |
+| **Users & security** | Roles `admin` / `operator` / `viewer`, per-user environment restrictions, optional **single sign-on with OpenID Connect** (Keycloak, Entra ID, Okta, Google…; groups map to roles, local accounts keep working), bcrypt passwords, HttpOnly SameSite=Strict session cookies, CSRF protection, login rate limiting, strict CSP, forced change of generated passwords. |
 | **Kubernetes** | Add a cluster in a minute: pick a kubeconfig context in the UI (**Kubernetes → Add cluster**) or run `iann k8s add`. Nodes, Deployments, StatefulSets, DaemonSets, CronJobs and Services are discovered and checked automatically, with the reason something is broken (CrashLoopBackOff, OOMKilled, ImagePullBackOff, Unschedulable…) and the `kubectl` command to look closer. Read-only, no agent in the cluster; `iann k8s rbac` prints a least-privilege ServiceAccount. |
-| **Email alerts** | Subscriptions by environment, host, host group, service, service group and state, with globs. Per-subscription roll-up (e.g. one digest every 5 minutes). Users manage their own subscriptions in the UI. HTML and plain-text emails. |
+| **Alerts** | Email and webhooks: **Slack, Microsoft Teams, Discord, Google Chat, Mattermost**, or any HTTP API with your own JSON body template (PagerDuty, Opsgenie, ntfy…). Subscriptions by environment, host, host group, service, service group and state, with globs. Per-subscription roll-up (e.g. one digest every 5 minutes). Users manage their own email subscriptions in the UI. HTML and plain-text emails. |
 
 ## Documentation
 
@@ -98,21 +101,65 @@ service_groups:
 notifications:
   default_rollup: 5m
   smtp: { host: smtp.example.com, port: 587, username: iann, password_env: IANN_SMTP_PASSWORD, from: "IANN <iann@example.com>" }
+  webhooks:
+    - { name: ops-slack, type: slack, url_env: IANN_SLACK_WEBHOOK }   # slack teams discord google_chat mattermost generic
   subscriptions:
-    - { name: oncall, to: [oncall@example.com], environments: [prod], states: [CRITICAL, RECOVERY], rollup: 0s }
+    - { name: oncall, to: [oncall@example.com], webhooks: [ops-slack], environments: [prod], states: [CRITICAL, RECOVERY], rollup: 0s }
 ```
+
+**Host wizard**: hosts added under **Hosts → Add hosts** are kept in `data/hosts.yaml`, plain IANN YAML that is
+loaded with your configuration (like clusters in `data/kubernetes.yaml`). A service group entry there uses
+`extend: true` to add members to a group you declared elsewhere. See **Documentation → Adding hosts**.
+
+**Groups and services in the UI**: admins can add, change and delete host groups, services and service groups
+in the web UI (**New host group**, **New service**, **New service group**, and **Edit**/**Delete** on their pages).
+IANN checks each change against the whole configuration, like `iann validate`, and saves it only if there are
+no errors, to `data/objects.yaml`. Your own YAML files are never written; objects defined there are edited in
+YAML. See **Documentation → Groups & services in the UI**.
+
+**Configuration API and Ansible**: `/api/v1/config/KIND/NAME` (`PUT` = the whole object, `DELETE`,
+`?dry_run=1`) and `/api/v1/config/settings/SECTION` cover every configuration option and write the
+same `data/objects.yaml`, after the same check. Authenticate with an API token:
+
+```bash
+iann token create admin -name ansible -expires 90d     # or Profile → API tokens
+export IANN_URL=https://iann.example.com IANN_TOKEN=iann_…
+ansible-galaxy collection install ansible/ansible_collections/iann/iann
+```
+
+```yaml
+- iann.iann.host:
+    name: web01
+    address: 10.0.0.11
+    profiles: [linux]
+    ssh: { user: iann }
+```
+
+Users have their own API (`/api/users`) and module, `iann.iann.user`. See **Documentation → Configuration API & Ansible** and `ansible-doc iann.iann.host`.
 
 **Profiles**: `profiles: [linux]` on a host or host group adds the services `cpu load memory
 swap disk inodes disk-io processes uptime clock systemd`. Change thresholds for every host by
 defining a check with the built-in name (`checks: { linux-disk: { command: disk, args: { path: all, warn: 85 } } }`),
 for one host by defining a service with the same name on it, or write your own profile with
 `profiles: { NAME: { include: [linux], exclude: [systemd], services: [...] } }`.
+These checks are in the built-in service group `linux-default` (every host whose profile is or includes
+`linux`); declare a group of that name to replace it, or use `extend: true` to add to it.
+
+**Themes**: each user picks a theme with the palette button in the top bar (saved in their
+browser). `server.theme` sets the default (`system` follows the OS light/dark setting), and
+`server.theme_css` names a CSS file with your own `[data-theme="ID"] { … }` blocks, which
+appear in everyone's picker. See **Documentation → Themes** for the variables.
 
 **Macros**: `$HOSTNAME$ $HOSTADDRESS$ $SERVICENAME$ $ENVIRONMENT$ $ARG1$…` (list args),
 `$NAME$` for named args and host/service `vars`; `$$` is a literal `$`.
 
-**run_on: auto** runs a check on the host over SSH when the host has SSH configured,
-otherwise on the IANN server. Network builtins always run from the server.
+**run_on: auto** runs a check on the host, through its connection, when the host has one
+(`ssh`, `docker`, `kubectl` or `winrm`), otherwise on the IANN server. Network builtins
+always run from the server. A host's `connection:` (or a block such as `ssh:` or
+`docker:`) picks the type; `defaults.connection` covers hosts that name none.
+
+**Roll-ups**: `rollup: 5m` on a subscription sends one digest per window; `rollup: 0s` sends
+each alert immediately. Leave it out to use `notifications.default_rollup`.
 
 **State logic**: a failing check is retried every `retry_interval` until it has failed
 `max_attempts` times (SOFT), then it becomes HARD and alerts. Recoveries alert immediately.
@@ -176,8 +223,10 @@ Config path: `-c`, `$IANN_CONFIG`, `./iann.yaml`, then `/etc/iann/iann.yaml`.
 - **TLS**: set `server.tls_cert` / `server.tls_key`, or put IANN behind a reverse proxy
   (SSE needs proxy buffering disabled; IANN sends `X-Accel-Buffering: no`).
 
-The data directory holds `users.json`, `sessions.json` (hashed tokens), `state.json`
-(states + event log) and `ssh/` (IANN's key, trusted and pending host keys).
+The data directory holds `users.json`, `sessions.json` (hashed tokens), `tokens.json` (API tokens,
+hashed), `state.json` (states + event log) and `ssh/` (IANN's key, trusted and pending host keys),
+plus the configuration IANN writes itself: `objects.yaml` (the UI's forms, the API and Ansible),
+`hosts.yaml` (host wizard) and `kubernetes.yaml` (Add cluster).
 
 ### Releasing
 
@@ -199,6 +248,17 @@ compares IANN's results with the VMs' own tools, then injects faults (full disk,
 CPU and disk saturation, zombies, failed units, clock skew, memory pressure) and
 checks that IANN catches each one. See `test/e2e/README.md`.
 
+`test/lab/lab.sh test docker` (and `… vm`, `… all`) builds a bigger lab for the host wizard: **30 Docker
+containers on 22 distribution images** (Ubuntu, Debian, Rocky, Alma, Oracle, Fedora, CentOS Stream, Amazon
+Linux, openSUSE, Alpine, Arch) and **10 Vagrant VMs**, each with an `iann` user with a password and
+passwordless sudo, and stand-in services on realistic ports. It registers every host through the wizard's API
+and checks discovery, key installation, passwordless login and the resulting checks. See `test/lab/README.md`.
+
+`make ansible-test` runs `ansible-test sanity` on the `iann.iann` collection, then `test/ansible/run.sh`:
+a real IANN configured by playbooks, which checks idempotency (a second run changes nothing), check mode,
+refusals and cleanup. The per-kind modules are generated from IANN's config types and the configuration
+reference in the docs; `make ansible-modules` regenerates them (`go test` fails when they are stale).
+
 ## Layout
 
 ```
@@ -207,9 +267,15 @@ internal/config     YAML language: loading, validation, resolution, macros
 internal/engine     scheduler, SOFT/HARD state machine, events, persistence, hot reload
 internal/checks     local/SSH execution, Nagios plugin parsing, builtin checks
 internal/sshx       keys, TOFU host keys, connection pool, key install, diagnostics
-internal/auth       users, roles, sessions, rate limiting
-internal/notify     subscription matching, roll-ups, SMTP
+internal/auth       users, roles, sessions, rate limiting, SSO accounts
+internal/notify     subscription matching, roll-ups, SMTP, webhooks (Slack, Teams, …)
 internal/web        REST API, SSE stream, embedded UI (static/, no build step)
+internal/themes     built-in UI themes (themes.css) and theme parsing
+internal/register   host wizard: discovery (SSH, docker, kubectl, winrm), port probing, check suggestions, data/hosts.yaml
+internal/objects    configuration from the UI and the API (every kind and section): data/objects.yaml
 internal/scaffold   files written by `iann init`
 test/e2e            end-to-end lab: Vagrant VMs + fault injection (make e2e)
+test/ansible        the iann.iann collection against a real IANN (make ansible-test)
+ansible/            the iann.iann Ansible collection (modules generated from internal/config)
+test/lab            host wizard lab: 30 containers + 10 VMs registered through the wizard (make lab)
 ```

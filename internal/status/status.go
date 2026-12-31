@@ -113,6 +113,8 @@ const (
 	ErrSSHAuth   = "ssh_auth"
 	ErrSSHKey    = "ssh_host_key"
 	ErrSSHDial   = "ssh_connect"
+	ErrConnAuth  = "conn_auth"    // docker, kubectl or winrm: credentials rejected
+	ErrConnDial  = "conn_connect" // docker, kubectl or winrm: cannot reach the target
 	ErrNetwork   = "network"
 	ErrConfig    = "config"
 	ErrBadOutput = "bad_output"

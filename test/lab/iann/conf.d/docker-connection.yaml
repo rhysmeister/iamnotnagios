@@ -1,0 +1,23 @@
+# Hosts that IANN reaches with `connection: docker`: it runs the checks in the
+# lab containers through the Docker API, with no SSH. Compare them with the
+# same containers registered over SSH by the host wizard (web01-ubuntu2404…).
+# The container names are compose's: iann-lab-SERVICE-1. If a container isn't
+# running (IANN_LAB_ONLY), its host shows conn_connect: no container.
+hosts:
+  - name: web01-docker
+    address: web01
+    environment: lab-docker
+    description: "web01 through the Docker API (connection: docker)"
+    groups: [docker-connection]
+    docker: { container: iann-lab-web01-1 }
+    check: connection          # the containers' host check: can IANN exec into it?
+    profiles: [linux]
+  - name: db01-docker
+    address: db01
+    environment: lab-docker
+    description: db01 as user iann through the Docker API
+    groups: [docker-connection]
+    connection: docker
+    docker: { container: iann-lab-db01-1, user: iann }
+    check: connection
+    profiles: [linux]

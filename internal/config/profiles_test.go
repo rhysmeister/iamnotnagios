@@ -120,17 +120,91 @@ func TestProfileWithoutSSHWarns(t *testing.T) {
 hosts:
   - { name: web01, address: 10.0.0.5, profiles: [linux] }
   - { name: localhost, address: 127.0.0.1, profiles: [linux] }
+  - { name: gateway, address: 10.0.0.1, connection: local, profiles: [linux] }
 `)
 	if !hasProblem(m, "warning", "IANN server") {
-		t.Fatalf("expected a no-SSH warning: %v", m.Problems)
+		t.Fatalf("expected a no-connection warning: %v", m.Problems)
 	}
 	n := 0
 	for _, p := range m.Problems {
-		if strings.Contains(p.Message, "no SSH") {
+		if strings.Contains(p.Message, "no connection") {
 			n++
 		}
 	}
 	if n != 1 {
-		t.Fatalf("localhost should not warn; got %d warnings", n)
+		t.Fatalf("only web01 should warn (not localhost, nor gateway with connection: local); got %d warnings", n)
+	}
+}
+
+func TestLinuxDefaultServiceGroup(t *testing.T) {
+	m := load(t, `
+ssh: { user: iann }
+profiles:
+  db:
+    include: [linux]
+    exclude: [systemd]
+    services:
+      - { name: postgres, command: tcp, args: { port: 5432 } }
+  other:
+    services:
+      - { name: cpu, command: tcp, args: { port: 1 } }   # named like a basic, not from linux
+hosts:
+  - { name: web01, profiles: [linux] }
+  - { name: db01, profiles: [db] }
+  - { name: misc, address: 192.0.2.9, profiles: [other] }
+services:
+  - { name: memory, hosts: [misc], command: tcp, args: { port: 2 } }
+`)
+	if m.Problems.HasErrors() {
+		t.Fatalf("problems: %v", m.Problems)
+	}
+	g := m.ServiceGroups[LinuxDefaultGroup]
+	if g == nil {
+		t.Fatal("no linux-default group")
+	}
+	members := strings.Join(g.Members, " ")
+	for _, want := range []string{"web01/cpu", "web01/systemd", "web01/disk", "db01/memory", "db01/clock"} {
+		if !contains(g.Members, want) {
+			t.Errorf("%s missing from %s", want, members)
+		}
+	}
+	for _, not := range []string{"db01/systemd", "db01/postgres", "misc/cpu", "misc/memory"} {
+		if contains(g.Members, not) {
+			t.Errorf("%s must not be in linux-default", not)
+		}
+	}
+	if !contains(m.ObjByKey["web01/load"].Groups, LinuxDefaultGroup) {
+		t.Error("checks list the group too")
+	}
+	if g.Description == "" {
+		t.Error("built-in group has a description")
+	}
+
+	// Nothing with the linux profile: no group.
+	if m := load(t, "hosts:\n  - { name: a, address: 192.0.2.1 }\n"); m.ServiceGroups[LinuxDefaultGroup] != nil {
+		t.Error("linux-default without any linux host")
+	}
+
+	// Your own linux-default replaces the built-in one; extend adds to it.
+	own := load(t, `
+hosts:
+  - { name: web01, ssh: { user: iann }, profiles: [linux] }
+service_groups:
+  - { name: linux-default, members: ["*/cpu"] }
+`)
+	if got := strings.Join(own.ServiceGroups[LinuxDefaultGroup].Members, " "); got != "web01/cpu" || own.Problems.HasErrors() {
+		t.Errorf("own group: %q %v", got, own.Problems)
+	}
+	ext := load(t, `
+hosts:
+  - { name: web01, ssh: { user: iann }, profiles: [linux] }
+  - { name: x, address: 192.0.2.1 }
+services:
+  - { name: ping-x, hosts: [x], command: ping }
+service_groups:
+  - { name: linux-default, extend: true, members: [ping-x] }
+`)
+	if g := ext.ServiceGroups[LinuxDefaultGroup]; g == nil || !contains(g.Members, "x/ping-x") || !contains(g.Members, "web01/cpu") || ext.Problems.HasErrors() {
+		t.Errorf("extend: %+v %v", g, ext.Problems)
 	}
 }

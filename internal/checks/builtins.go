@@ -26,17 +26,18 @@ import (
 type builtinFn func(ctx context.Context, e *Env) status.Result
 
 var builtins = map[string]builtinFn{
-	"ping":   checkPing,
-	"tcp":    checkTCP,
-	"http":   checkHTTP,
-	"tls":    checkTLS,
-	"dns":    checkDNS,
-	"ssh":    checkSSH,
-	"dummy":  checkDummy,
-	"disk":   checkDisk,
-	"load":   checkLoad,
-	"memory": checkMemory,
-	"procs":  checkProcs,
+	"ping":       checkPing,
+	"tcp":        checkTCP,
+	"http":       checkHTTP,
+	"tls":        checkTLS,
+	"dns":        checkDNS,
+	"ssh":        checkConnection,
+	"connection": checkConnection,
+	"dummy":      checkDummy,
+	"disk":       checkDisk,
+	"load":       checkLoad,
+	"memory":     checkMemory,
+	"procs":      checkProcs,
 	// Linux host health, see linux.go
 	"inodes":  checkInodes,
 	"cpu":     checkCPU,
@@ -45,6 +46,12 @@ var builtins = map[string]builtinFn{
 	"uptime":  checkUptime,
 	"clock":   checkClock,
 	"systemd": checkSystemd,
+	// Windows host health, see windows.go
+	"win_cpu":     checkWinCPU,
+	"win_memory":  checkWinMemory,
+	"win_disk":    checkWinDisk,
+	"win_uptime":  checkWinUptime,
+	"win_service": checkWinService,
 }
 
 func ok(format string, a ...any) status.Result {
@@ -426,20 +433,25 @@ func checkDNS(ctx context.Context, e *Env) status.Result {
 
 // ---------------------------------------------------------------- ssh
 
-func checkSSH(ctx context.Context, e *Env) status.Result {
-	t := e.Model.HostSSH[e.Obj.Host]
-	start := time.Now()
-	r, err := e.SSH.Run(ctx, t, "echo IANN_OK")
+func checkConnection(ctx context.Context, e *Env) status.Result {
+	t := e.Conn
+	if t == nil {
+		return status.Fail(status.Unknown, status.ErrConfig, "host "+e.Obj.Host+" has no connection", "give the host a connection, e.g. an 'ssh:' block")
+	}
+	took, err := e.Conns.Test(ctx, t)
 	if err != nil {
 		rr := fromErr(err)
 		rr.Status = status.Critical
+		rr.RanOn = t.String()
 		return rr
 	}
-	if !strings.Contains(r.Stdout, "IANN_OK") {
-		return res(status.Warning, "", "SSH login to %s worked but command output was unexpected", t.HostPort())
+	ms := float64(took.Microseconds()) / 1000
+	r := res(status.OK, fmt.Sprintf("time=%.3fms;;;0", ms), "%s connection to %s works (%.0fms)", t.Type, t, ms)
+	if t.Type == "ssh" {
+		r = res(status.OK, fmt.Sprintf("time=%.3fms;;;0", ms), "SSH login as %s@%s works (%.0fms)", t.SSH.User, t.SSH.HostPort(), ms)
 	}
-	ms := float64(time.Since(start).Microseconds()) / 1000
-	return res(status.OK, fmt.Sprintf("time=%.3fms;;;0", ms), "SSH login as %s@%s works (%.0fms)", t.User, t.HostPort(), ms)
+	r.RanOn = t.String()
+	return r
 }
 
 // ---------------------------------------------------------------- dummy
