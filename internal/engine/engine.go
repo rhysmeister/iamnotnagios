@@ -3,6 +3,7 @@
 package engine
 
 import (
+	"cmp"
 	"context"
 	crand "crypto/rand"
 	"encoding/hex"
@@ -23,6 +24,7 @@ import (
 	"github.com/iann/iann/internal/conn"
 	"github.com/iann/iann/internal/datadir"
 	"github.com/iann/iann/internal/downtime"
+	"github.com/iann/iann/internal/history"
 
 	"github.com/iann/iann/internal/checks"
 	"github.com/iann/iann/internal/config"
@@ -187,6 +189,9 @@ type Engine struct {
 	// Health: when the scheduler last ran, workers started and busy, and
 	// the last state-save error.
 	lastTick counter
+	// History is the append-only event and downtime log (data/history).
+	History    *history.Store
+	historyErr bool
 	// Reloads that loaded, and that failed (for /metrics).
 	reloadsOK, reloadsFailed counter
 	workers                  counter
@@ -206,9 +211,20 @@ func New(configPath, dataDir string, ssh *sshx.Manager) *Engine {
 		cfgDir = filepath.Dir(configPath)
 	}
 	conns := conn.New(ssh)
-	return &Engine{ConfigPath: configPath, DataDir: dataDir, SSH: ssh, Runner: &checks.Runner{Conns: conns}, Conns: conns, Kube: kube.NewManager(dataDir, cfgDir),
+	var hist *history.Store
+	if dataDir != "" {
+		var err error
+		if hist, err = history.Open(dataDir); err != nil {
+			log.Printf("history: %v (events are kept in memory only)", err)
+		}
+	}
+	e := &Engine{History: hist, ConfigPath: configPath, DataDir: dataDir, SSH: ssh, Runner: &checks.Runner{Conns: conns}, Conns: conns, Kube: kube.NewManager(dataDir, cfgDir),
 		states: map[string]*State{}, dirty: map[string]bool{}, subs: map[chan Update]struct{}{}, started: time.Now(),
 		dynamic: map[string][]*config.Object{}, restored: map[string]*State{}, Downtimes: downtime.Open(dataDir)}
+	if hist != nil {
+		e.migrateEvents()
+	}
+	return e
 }
 
 // Model returns the current model.
@@ -629,6 +645,7 @@ func (e *Engine) Start(ctx context.Context) {
 	e.RefreshDowntimes(time.Now()) // before the first results, so a restart inside a downtime stays quiet
 	go e.downtimer(ctx)
 	go e.heartbeat(ctx)
+	go e.pruner(ctx)
 	e.mu.Lock()
 	e.addEventLocked(Event{Type: "system", Message: fmt.Sprintf("IANN started with %d workers", workers)})
 	e.mu.Unlock()
@@ -965,6 +982,7 @@ func (e *Engine) addEventLocked(ev Event) {
 	if ev.Time.IsZero() {
 		ev.Time = time.Now()
 	}
+	e.appendHistory(history.Events, ev.Time, ev)
 	e.events = append(e.events, ev)
 	if len(e.events) > maxEvents {
 		e.events = e.events[len(e.events)-maxEvents:]
@@ -1299,10 +1317,11 @@ func (e *Engine) watcher(ctx context.Context) {
 }
 
 type persisted struct {
-	// Version 1 tracks State.Notified and State.Held.
+	// Version 1 tracks State.Notified and State.Held. Version 2 keeps the
+	// events in the history (data/history), not here.
 	Version int               `json:"version"`
 	States  map[string]*State `json:"states"`
-	Events  []Event           `json:"events"`
+	Events  []Event           `json:"events,omitempty"` // read from version 1 and older, to move them
 	NextID  int64             `json:"next_id"`
 }
 
@@ -1347,14 +1366,93 @@ func (e *Engine) loadState() {
 			e.restored[k] = st
 		}
 	}
-	e.events = p.Events
-	e.nextEventID = p.NextID
+	e.nextEventID = max(e.nextEventID, p.NextID) // events may have been recorded since New
+	if e.History == nil {
+		e.events = append(p.Events, e.events...)
+		return
+	}
+	e.loadRecentEventsLocked() // events in an older state.json were moved by New (migrateEvents)
+}
+
+// migrateEvents runs in New, before any event is recorded: it moves the
+// events of a state.json written before the history existed into the
+// history (skipping those already there, if a start was interrupted), and
+// sets the next event id past every id in use.
+func (e *Engine) migrateEvents() {
+	var newest Event
+	_ = e.History.Scan(history.Events, time.Time{}, time.Time{}, true, func(l []byte) bool {
+		_ = json.Unmarshal(l, &newest)
+		return false
+	})
+	e.nextEventID = newest.ID
+	b, err := datadir.Read(e.DataDir, datadir.State)
+	if err != nil {
+		return
+	}
+	var p persisted
+	if json.Unmarshal(b, &p) != nil {
+		return
+	}
+	e.nextEventID = max(e.nextEventID, p.NextID)
+	if len(p.Events) == 0 {
+		return
+	}
+	have := map[int64]bool{}
+	_ = e.History.Scan(history.Events, p.Events[0].Time, time.Time{}, false, func(l []byte) bool {
+		var ev Event
+		if json.Unmarshal(l, &ev) == nil {
+			have[ev.ID] = true
+		}
+		return true
+	})
+	n := 0
+	for _, ev := range p.Events {
+		e.nextEventID = max(e.nextEventID, ev.ID)
+		if !have[ev.ID] {
+			e.appendHistory(history.Events, ev.Time, ev)
+			n++
+		}
+	}
+	if n > 0 {
+		log.Printf("state: moved %d events to %s", n, filepath.Join(e.DataDir, history.Dir))
+	}
+}
+
+// loadRecentEventsLocked fills the in-memory event log (the newest
+// maxEvents) from the history.
+func (e *Engine) loadRecentEventsLocked() {
+	var evs []Event
+	_ = e.History.Scan(history.Events, time.Time{}, time.Time{}, true, func(l []byte) bool {
+		var ev Event
+		if json.Unmarshal(l, &ev) == nil {
+			evs = append(evs, ev)
+		}
+		return len(evs) < maxEvents
+	})
+	slices.Reverse(evs)
+	slices.SortStableFunc(evs, func(a, b Event) int { return cmp.Compare(a.ID, b.ID) }) // a migrated day has older ids after newer ones
+	e.events = evs
+	for _, ev := range evs {
+		e.nextEventID = max(e.nextEventID, ev.ID) // state.json may be older than the history
+	}
+}
+
+// appendHistory writes v to a history stream, logging the first failure.
+func (e *Engine) appendHistory(stream string, t time.Time, v any) {
+	b, err := json.Marshal(v)
+	if err == nil {
+		err = e.History.Append(stream, t, b)
+	}
+	if err != nil && !e.historyErr {
+		log.Printf("history: %v", err)
+		e.historyErr = true
+	}
 }
 
 // Save persists state and events to disk.
 func (e *Engine) Save() {
 	e.mu.Lock()
-	p := persisted{Version: 1, States: map[string]*State{}, Events: e.events, NextID: e.nextEventID}
+	p := persisted{Version: 2, States: map[string]*State{}, NextID: e.nextEventID}
 	for k, st := range e.states {
 		c := *st
 		p.States[k] = &c

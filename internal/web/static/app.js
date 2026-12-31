@@ -817,6 +817,35 @@ function pingRow(key) {
   const p = list[0];
   return `<span class="small">made ${dateTime(p.created)} by ${esc(p.created_by)} · last used ${p.last_used ? dateTime(p.last_used) : 'never'}</span> ${mk}${can('recheck') ? ` <button class="btn sm danger" data-act="ping-remove" data-key="${esc(key)}" data-id="${esc(p.id)}">Remove</button>` : ''}`;
 }
+// timelineCard shows an object's HARD states over 24h, 7 or 30 days, from
+// the history (GET /api/timeline).
+const TL_RANGES = [['24h', '24h'], ['7d', '7 days'], ['30d', '30 days']];
+function timelineCard(s) {
+  const range = S.f.trange || '24h';
+  const sig = `${s.key}|${range}|${s.last_hard_change}|${s.downtime || ''}`;
+  const c = S.cache.tl;
+  if (!c || c.sig !== sig) {
+    if (S.cache.tlLoading !== sig) {
+      S.cache.tlLoading = sig;
+      api('GET', `/api/timeline?key=${enc(s.key)}&since=${range}`).then((d) => { S.cache.tl = { sig, d }; refresh(); }).catch(() => {});
+    }
+  }
+  const d = c && c.sig.startsWith(s.key + '|' + range + '|') ? c.d : null;
+  let bar = spinner, sum = '';
+  if (d) {
+    const t0 = new Date(d.from).getTime(), span = Math.max(1, new Date(d.to).getTime() - t0);
+    const tot = {}; let down = 0, known = 0;
+    bar = `<div class="tl-bar">${d.segments.map((g) => {
+      const a = new Date(g.from).getTime(), b = new Date(g.to).getTime(), ms = b - a;
+      if (g.downtime) down += ms; else if (g.status !== 'PENDING') { tot[g.status] = (tot[g.status] || 0) + ms; known += ms; }
+      return `<span class="s-${g.status}${g.downtime ? ' tl-dt' : ''}" style="left:${((a - t0) / span * 100).toFixed(3)}%;width:${(ms / span * 100).toFixed(3)}%" title="${g.status}${g.downtime ? ' · in downtime' : ''} · ${dateTime(g.from)} – ${dateTime(g.to)} (${dur(Math.round(ms / 1000))})"></span>`;
+    }).join('')}</div><div class="tl-axis dim small"><span>${dateTime(d.from)}</span><span>now</span></div>`;
+    sum = ['OK', 'WARNING', 'CRITICAL', 'UNKNOWN'].filter((k) => tot[k]).map((k) => `<span class="s-${k}"><span class="dot"></span> ${k} ${(tot[k] / known * 100).toFixed(tot[k] === known ? 0 : 2)}%</span>`).join(' ')
+      + (down ? ` <span class="dim">· ${dur(Math.round(down / 1000))} in downtime (not counted)</span>` : '')
+      + (!known && !down ? '<span class="dim">No results in this period</span>' : '');
+  }
+  return `<div class="card"><div class="card-h"><h3>Timeline</h3>${seg('trange', TL_RANGES, range)}</div><div class="card-b">${bar}<div class="tl-sum small">${sum}</div></div></div>`;
+}
 function viewObject(key) {
   return {
     head: '',
@@ -854,7 +883,8 @@ function viewObject(key) {
         ${s.long_output ? `<div class="card"><div class="card-h"><h3>Full output</h3></div><div class="card-b"><pre class="pre">${esc(s.long_output)}</pre></div></div>` : ''}
         ${s.stderr ? `<div class="card"><div class="card-h"><h3>stderr</h3><span class="dim small">diagnostic output from the command</span></div><div class="card-b"><pre class="pre" style="color:var(--err-text)">${esc(s.stderr)}</pre></div></div>` : ''}
         ${s.perf && s.perf.length ? `<div class="card"><div class="card-h"><h3>Metrics</h3></div><div class="card-b">${perfBlock(s.perf)}</div></div>` : ''}
-        <div class="card"><div class="card-h"><h3>State history</h3><span class="dim small">last ${hist.length} checks</span></div><div class="card-b">
+        ${timelineCard(s)}
+        <div class="card"><div class="card-h"><h3>Recent checks</h3><span class="dim small">last ${hist.length} results</span></div><div class="card-b">
           <div class="history">${hist.map((p) => `<span class="s-${p.s}" title="${esc(p.s)} · ${new Date(p.t * 1000).toLocaleString()} · ${p.d.toFixed(0)}ms"></span>`).join('') || '<span class="dim small">No history yet</span>'}</div>
           <div class="sec-title" style="margin-top:16px">Check duration (ms)</div>${sparkline(hist)}</div></div>
         <div class="card"><div class="card-h"><h3>Events</h3></div><div class="card-b flush" style="max-height:380px;overflow:auto">${timeline(evs)}</div></div>
@@ -1014,22 +1044,58 @@ function viewAudit() {
 // ───────────────────────────────────────────────────────────── events
 function viewEvents() {
   S.f.etype = S.f.etype || '';
+  // The filters run on the server, over the whole history; live events are
+  // added on top with the same rules.
+  const params = () => {
+    const p = new URLSearchParams({ limit: '500' });
+    if (S.f.etype === 'problems') p.set('problems', '1');
+    else if (S.f.etype === 'suppressed') p.set('suppressed', '1');
+    else if (S.f.etype) p.set('type', S.f.etype);
+    if (S.f.eq) p.set('q', S.f.eq);
+    if (S.f.esince && S.f.esince !== 'all') p.set('since', S.f.esince);
+    return p;
+  };
+  const load = (older) => {
+    const p = params();
+    const sig = p.toString();
+    const cur = S.cache.evq && S.cache.evq.sig === sig ? S.cache.evq : null;
+    if (older && cur && cur.list.length) p.set('before', String(cur.list[0].id));
+    S.cache.evqLoading = sig;
+    api('GET', '/api/events?' + p.toString()).then((evs) => {
+      if (S.cache.evqLoading !== sig) return; // the filters changed meanwhile
+      const list = older && cur ? evs.concat(cur.list) : evs;
+      S.cache.evq = { sig, list, more: evs.length >= 500 };
+      refresh();
+    }).catch((e) => toast(esc(e.message), 'err'));
+  };
+  const match = (e) => {
+    if (S.f.etype === 'problems') return e.type === 'state' && e.to !== 'OK';
+    if (S.f.etype === 'suppressed') return !!e.suppressed;
+    if (S.f.etype && e.type !== S.f.etype) return false;
+    return !S.f.eq || JSON.stringify(e).toLowerCase().includes(S.f.eq.toLowerCase());
+  };
   return {
-    head: pageHead('Events', 'State changes, acknowledgements, notifications, configuration and SSH activity.'),
-    mount() { api('GET', '/api/events?limit=2000').then((evs) => { S.cache.allEvents = evs; refresh(); }).catch(() => {}); },
+    head: pageHead('Events', 'State changes, acknowledgements, notifications, configuration and SSH activity, from the whole history.'),
+    mount() { S.cache.evq = null; load(false); },
     body() {
-      const base = S.cache.allEvents || S.events;
-      const seen = new Set(base.map((e) => e.id));
-      let evs = base.concat(S.events.filter((e) => !seen.has(e.id)));
-      evs = evs.filter((e) => !e.environment || inEnv(e.environment));
-      if (S.f.etype === 'problems') evs = evs.filter((e) => e.type === 'state' && e.to !== 'OK');
-      else if (S.f.etype === 'suppressed') evs = evs.filter((e) => e.suppressed);
-      else if (S.f.etype) evs = evs.filter((e) => e.type === S.f.etype);
-      if (S.f.eq) { const t = S.f.eq.toLowerCase(); evs = evs.filter((e) => JSON.stringify(e).toLowerCase().includes(t)); }
-      return `<div class="filters">${seg('etype', [['', 'All'], ['state', 'State changes'], ['problems', 'Problems only'], ['notification', 'Notifications'], ['suppressed', 'Not notified'], ['ack', 'Acks'], ['comment', 'Comments'], ['downtime', 'Downtimes'], ['flapping', 'Flapping'], ['config', 'Config'], ['ssh', 'SSH'], ['system', 'System']], S.f.etype)}
-        <input type="search" placeholder="Filter events…" data-f="eq" value="${esc(S.f.eq || '')}"></div>
-        <div class="card">${timeline(evs.slice(-500).reverse())}</div>`;
+      const sig = params().toString();
+      if (!S.cache.evq || S.cache.evq.sig !== sig) {
+        clearTimeout(S.cache.evqTimer);
+        S.cache.evqTimer = setTimeout(() => load(false), S.f.eq ? 300 : 0); // wait for typing to stop
+      }
+      const q = S.cache.evq && S.cache.evq.sig === sig ? S.cache.evq : null;
+      const filters = `<div class="filters">${seg('etype', [['', 'All'], ['state', 'State changes'], ['problems', 'Problems only'], ['notification', 'Notifications'], ['suppressed', 'Not notified'], ['ack', 'Acks'], ['comment', 'Comments'], ['downtime', 'Downtimes'], ['flapping', 'Flapping'], ['config', 'Config'], ['ssh', 'SSH'], ['system', 'System']], S.f.etype)}
+        ${seg('esince', [['all', 'All time'], ['24h', '24h'], ['7d', '7 days'], ['30d', '30 days']], S.f.esince || 'all')}
+        <input type="search" placeholder="Filter events…" data-f="eq" value="${esc(S.f.eq || '')}"></div>`;
+      if (!q) return filters + `<div class="card"><div class="card-b">${spinner}</div></div>`;
+      const seen = new Set(q.list.map((e) => e.id));
+      const newest = q.list.length ? q.list[q.list.length - 1].id : 0;
+      const live = S.events.filter((e) => e.id > newest && !seen.has(e.id) && match(e));
+      const evs = q.list.concat(live).filter((e) => !e.environment || inEnv(e.environment));
+      const more = q.more ? `<div class="card-b" style="text-align:center"><button class="btn sm" data-act="events-older">Load older</button></div>` : `<div class="card-b dim small" style="text-align:center">Start of the history${S.f.esince && S.f.esince !== 'all' ? ' for this period' : ''}</div>`;
+      return filters + `<div class="card">${evs.length ? timeline(evs.slice().reverse()) : emptyBox('📜', 'No events match')}${more}</div>`;
     },
+    older() { load(true); },
   };
 }
 
@@ -1377,6 +1443,9 @@ async function doAction(el) {
         if (await confirmBox('Remove the ping URL?', 'Whatever uses it can no longer report.', 'Remove', true)) {
           await api('DELETE', '/api/v1/ping-urls/' + enc(el.dataset.id)); toast('Ping URL removed', 'ok'); loadPings(el.dataset.key);
         }
+        break;
+      case 'events-older':
+        if (S.view && S.view.older) S.view.older();
         break;
       case 'remove-downtime':
         if (await confirmBox('End this downtime now?', 'Problems on its hosts and services alert again. Any problem nobody was told about is notified now.', 'End downtime', true)) {

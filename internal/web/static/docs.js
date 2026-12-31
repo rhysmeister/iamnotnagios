@@ -347,6 +347,16 @@
     ${label(480, 185, 'IANN runs nothing', 'd-note')}`,
   'A passive service is fed from outside. Freshness turns silence into an alert: a job that stopped running is a problem too.');
 
+  const dHistory = svg(960, 220, `
+    ${box(20, 70, 200, 70, 'Engine', ['state changes · acks', 'notifications · config'], C.acc)}
+    ${box(320, 20, 300, 60, 'data/history/events-2026-12-31.jsonl', ['one file a day, appended'], C.ok)}
+    ${box(320, 120, 300, 60, 'data/history/downtime-….jsonl', ['objects entering and leaving downtime'], C.ok)}
+    ${box(720, 20, 220, 60, 'Events page · /api/events', ['filters over the whole history'], C.vio)}
+    ${box(720, 120, 220, 60, 'Older than 400d', ['deleted (history_retention)'], C.crit)}
+    ${arrow('M222 95 C270 95 270 50 318 50', { col: 'acc', flow: true })}${arrow('M222 115 C270 115 270 150 318 150', { col: 'acc', flow: true })}
+    ${arrow('M622 50 L718 50', { col: 'vio', flow: true })}${arrow('M622 150 L718 150', { col: 'crit', dashed: true })}`,
+  'Every event is appended to a file for its day. Nothing is rewritten; old days are deleted after the retention period.');
+
   const dFlap = svg(960, 250, `
     <rect x="330" y="22" width="320" height="168" rx="12" class="d-window"/>${label(490, 44, 'flapping: state changes are not notified')}
     <path class="d-arrow" d="M60 190 L900 190" style="stroke:var(--text3)"/>
@@ -1434,6 +1444,33 @@ server:
       ])}
       <p>Everything else is derived from these, and a theme may override it too: <code>--brand-grad</code> (primary buttons), <code>--on-accent</code> and <code>--on-status</code> (text on the gradient and on solid status colours), <code>--err-text</code>, <code>--warn-text</code>, <code>--side-bg</code>, <code>--topbar-bg</code>, <code>--overlay</code>, <code>--syn-key --syn-str --syn-num --syn-var</code> (YAML highlighting), <code>--font</code> and <code>--mono</code>.</p>
       ${callout('tip', '💡 To adjust a built-in theme, use its ID and set only what you want to change: <code>[data-theme="dark"] { --accent: #e11d48; }</code>. A new theme must set every base colour above; <code>iann validate</code> warns if one is missing. Copy a theme from <code>/themes.css</code> as a starting point.')}` },
+    { id: 'history', title: 'History', html: `
+      <p>IANN keeps its history in <code>data/history/</code>, in append-only JSON lines with one file per day. Every event is written there as it happens: state changes, notifications, acks, comments, downtimes, flapping, configuration and SSH. So are the moments each object enters and leaves a downtime. <code>state.json</code> holds only the current state.</p>
+      ${dHistory}
+      <p>Days older than <code>server.history_retention</code> (default <code>400d</code>) are deleted, at start and every six hours. The files are plain text: <code>grep</code> them, back them up, or ship them elsewhere. When an older IANN's <code>state.json</code> still holds events, they move to the history the first time it starts.</p>
+      ${code(`
+server:
+  history_retention: 400d   # at least 1d
+`)}
+      <h3>The event log</h3>
+      <p>The <b>Events</b> page and <code>GET /api/events</code> filter on the server, over the whole history, newest first. <b>Load older</b> fetches the next page.</p>
+      ${table(['Parameter', 'What'], [
+        ['<code>type</code>', '<code>state</code>, <code>notification</code>, <code>ack</code>, <code>comment</code>, <code>downtime</code>, <code>flapping</code>, <code>config</code>, <code>ssh</code> or <code>system</code>'],
+        ['<code>problems=1</code>', 'Only state changes to a problem'],
+        ['<code>suppressed=1</code>', 'Only problems that were not notified, and why'],
+        ['<code>key</code>', 'One object, or every object on a host'],
+        ['<code>q</code>', 'Text anywhere in the event'],
+        ['<code>since</code>, <code>until</code>', 'RFC 3339, or back from now: <code>24h</code>, <code>7d</code>'],
+        ['<code>limit</code>', 'Default 500, at most 5000'],
+        ['<code>before</code>', 'Only events with a smaller <code>id</code>: pass the smallest id you have for the next page. Fewer than <code>limit</code> events means there are no more'],
+      ])}
+      ${code(`
+curl -s -H "Authorization: Bearer $IANN_TOKEN" \\
+  "https://iann.example.com/api/events?problems=1&since=7d&limit=100"
+`)}
+      <p>Events come back oldest first, and you see only what your role and environments allow.</p>
+      <h3>Timeline</h3>
+      <p>Each host and service page has a <b>Timeline</b> of its HARD states over the last 24 hours, 7 days or 30 days, with the share of time in each state. Time in downtime is striped and not counted. SOFT states count as the HARD state before them, so a problem that recovered before it was confirmed does not show. <code>GET /api/timeline?key=web01/disk&amp;since=7d</code> returns the same segments: <code>from</code>, <code>to</code>, <code>status</code> and <code>downtime</code>. PENDING means IANN has no result for that time, for example before its history starts.</p>` },
     { id: 'passive', title: 'Passive checks', html: `
       <p>Some things IANN can't or shouldn't check itself: a nightly backup, a batch job, a host behind a firewall. A <b>passive</b> service runs nothing. Whatever does the work submits the result, and IANN treats it like any other check: SOFT and HARD states, notifications, acks, downtime, flapping, dependencies and <code>/metrics</code>.</p>
       ${dPassive}
@@ -1607,12 +1644,13 @@ curl -s -H "Authorization: Bearer $IANN_TOKEN" \\
         ['<code>tokens.json</code>', 'API tokens (hashed)'],
         ['<code>audit.log</code>', 'The audit log (JSON lines; <code>audit.log.1</code>…<code>.5</code> are older)'],
         ['<code>pings.json</code>', 'Ping URLs of passive services (hashed)'],
-        ['<code>state.json</code>', 'Check states, history and the event log'],
+        ['<code>state.json</code>', 'The current state of every check'],
+        ['<code>history/</code>', 'The event log and downtime history, one JSON-lines file per stream and day (see History)'],
         ['<code>downtimes.json</code>', 'Ad-hoc downtimes (the UI, the API and <code>iann downtime</code>)'],
       ])}
       <p>When a new IANN finds a file in an older format, it first copies it to <code>NAME.vN.bak</code> (<code>N</code> is the old version), then upgrades it. A file written by a <b>newer</b> IANN is never touched: IANN refuses to start and says which file and versions are involved. To go back to an older IANN after an upgrade, stop IANN and put the <code>.bak</code> files back. Changes made since the upgrade are lost. The YAML IANN writes (<code>objects.yaml</code>, <code>hosts.yaml</code>, <code>kubernetes.yaml</code>) and the <code>ssh/</code> directory are not versioned. What changed in each release is in <code>CHANGELOG.md</code>.</p>` },
     { id: 'reference', title: 'Configuration reference', html: `
-      <h3>server</h3>${ref([['listen', 'string', ':8080', 'Address for the web UI'], ['data_dir', 'path', './data', 'State, users and keys (relative to the config file), and the configuration IANN writes itself: <code>kubernetes.yaml</code> (Add cluster), <code>hosts.yaml</code> (host wizard) and <code>objects.yaml</code> (groups and services added in the UI)'], ['title', 'string', 'IANN', 'UI and email title'], ['base_url', 'url', '', 'Used for links in emails'], ['tls_cert / tls_key', 'path', '', 'Serve HTTPS directly'], ['workers', 'int', '32', 'Checks run in parallel'], ['session_ttl', 'duration', '12h', 'Login session lifetime'], ['theme', 'string', 'system', 'Default UI theme: system, dark, light, fjord, sand, phosphor, contrast or a custom ID'], ['theme_css', 'path', '', 'CSS file with your own themes (relative to the config file)'], ['self_check', 'bool', 'true', 'The iann-health service (see Monitoring IANN itself)'], ['heartbeat', 'map', '', 'url or url_env, every (default 1m): ping a dead man\'s switch while IANN is healthy'], ['metrics', 'map', 'enabled', 'enabled (default true), public (default false: needs an API token). See Prometheus metrics']])}
+      <h3>server</h3>${ref([['listen', 'string', ':8080', 'Address for the web UI'], ['data_dir', 'path', './data', 'State, users and keys (relative to the config file), and the configuration IANN writes itself: <code>kubernetes.yaml</code> (Add cluster), <code>hosts.yaml</code> (host wizard) and <code>objects.yaml</code> (groups and services added in the UI)'], ['title', 'string', 'IANN', 'UI and email title'], ['base_url', 'url', '', 'Used for links in emails'], ['tls_cert / tls_key', 'path', '', 'Serve HTTPS directly'], ['workers', 'int', '32', 'Checks run in parallel'], ['session_ttl', 'duration', '12h', 'Login session lifetime'], ['theme', 'string', 'system', 'Default UI theme: system, dark, light, fjord, sand, phosphor, contrast or a custom ID'], ['theme_css', 'path', '', 'CSS file with your own themes (relative to the config file)'], ['self_check', 'bool', 'true', 'The iann-health service (see Monitoring IANN itself)'], ['history_retention', 'duration', '400d', 'How long data/history keeps events (see History)'], ['heartbeat', 'map', '', 'url or url_env, every (default 1m): ping a dead man\'s switch while IANN is healthy'], ['metrics', 'map', 'enabled', 'enabled (default true), public (default false: needs an API token). See Prometheus metrics']])}
       <h3>auth.oidc</h3>${ref([['issuer', 'url', '', 'Identity provider (https; http only for localhost)'], ['client_id', 'string', '', 'IANN\'s client ID at the provider'], ['client_secret_env / client_secret', 'string', '', 'Environment variable holding the secret (preferred), or the secret. Neither: a public client (PKCE only)'], ['redirect_url', 'url', 'base_url + /api/oidc/callback', 'Callback registered at the provider; the path must be /api/oidc/callback'], ['scopes', 'list', 'openid profile email', 'openid is always added'], ['label', 'string', 'Sign in with SSO', 'Button text'], ['username_claim', 'string', 'preferred_username', 'Claim for the IANN username (email if missing)'], ['groups_claim', 'string', 'groups', 'Claim with the groups; a dotted path works (realm_access.roles)'], ['roles', 'map', '', 'admin / operator / viewer → groups ("*" = everyone). Set: the role follows the groups at each sign-in'], ['default_role', 'string', '', 'Role for people in no listed group; empty refuses them']])}
       <h3>defaults</h3>${ref([['interval', 'duration', '60s', 'Normal check interval'], ['retry_interval', 'duration', '15s', 'Interval while SOFT'], ['max_attempts', 'int', '3', 'Failures before HARD'], ['timeout', 'duration', '30s', 'Per-check timeout'], ['environment', 'string', 'prod (starter) / default', 'For objects that don\'t name one'], ['host_check', 'string', 'host-alive', 'Check for hosts; "none" disables it'], ['connection', 'enum', 'local', 'Connection of hosts that name none and have no connection block: ssh | docker | kubectl | winrm | local (see Connections)'], ['flap_detection', 'bool', 'true', 'Pause the alerts of checks whose results keep changing state (see Flapping)'], ['flap_threshold_high', '%', '20', 'Share of state changes in the last 21 results that starts flapping'], ['flap_threshold_low', '%', '5', 'Share below which flapping stops; lower than flap_threshold_high']])}
       <h3>ssh</h3>${ref([['user', 'string', 'iann', 'Default SSH user'], ['port', 'int', '22', ''], ['key_file', 'path', '', 'Extra private key'], ['password_env', 'string', '', 'Env var holding a password'], ['use_agent', 'bool', 'true', 'Use ssh-agent keys'], ['host_key_policy', 'enum', 'tofu', 'tofu | prompt | strict | insecure'], ['enable_for_all_hosts', 'bool', 'false', 'Deprecated: use defaults.connection: ssh'], ['connect_timeout', 'duration', '10s', '']])}
@@ -1642,7 +1680,7 @@ curl -s -H "Authorization: Bearer $IANN_TOKEN" \\
       <p>See <a href="#/docs/notifications">Notifications</a> for the formats and the body template.</p>
       <h3>notifications.subscriptions[]</h3>${ref([['name', 'string', 'subscription-N', 'Shown in the UI and in Events'], ['to', 'list', '', 'Email addresses'], ['webhooks', 'list', '', 'Webhook names. A subscription needs to, webhooks or both'], ['environments, hosts, host_groups, services, service_groups, namespaces', 'list', 'all', 'Match criteria (globs). All given must match'], ['states', 'list', 'all but ACK', 'WARNING, CRITICAL, UNKNOWN, RECOVERY, ACK'], ['rollup', 'duration', 'default_rollup', '0s = send immediately'], ['renotify', 'duration', 'default_renotify', 'Repeat a HARD problem this often until it is acknowledged or recovers; 0s = never. At least 1m'], ['escalate', 'list', '', 'Escalation tiers, each with after, to and webhooks (table below): more recipients while the problem stays unacknowledged'], ['period', 'string', '', 'A time period: send only inside it (see Time periods)'], ['catch_up', 'bool', 'false', 'With period: when it begins, send the problems still open']])}
       <h3>notifications.subscriptions[].escalate[]</h3>${ref([['after', 'duration', '', 'How long after the first notification, still unacknowledged, the tier is told. Later than the tier before'], ['to', 'list', '', 'Email addresses'], ['webhooks', 'list', '', 'Webhook names. A tier needs to, webhooks or both']])}
-      <p>Durations accept <code>30s</code>, <code>5m</code>, <code>1h30m</code> or a bare number of seconds. Unknown fields are errors, with a suggestion for what you probably meant.</p>` },
+      <p>Durations accept <code>30s</code>, <code>5m</code>, <code>1h30m</code>, whole days such as <code>7d</code>, or a bare number of seconds. Unknown fields are errors, with a suggestion for what you probably meant.</p>` },
     { id: 'cli', title: 'CLI reference', html: `
       ${table(['Command', 'Does'], [
         ['<code>iann init [dir]</code>', 'Write a commented starter configuration (never overwrites)'],

@@ -6,6 +6,8 @@ import (
 	"strings"
 	"testing"
 	"time"
+
+	"gopkg.in/yaml.v3"
 )
 
 func TestSelfCheckConfig(t *testing.T) {
@@ -59,5 +61,18 @@ func TestDocsHeartbeatExample(t *testing.T) {
 	m := load(t, ex+"hosts:\n  - { name: h, address: 10.0.0.1 }\n")
 	if len(m.Problems) > 0 || m.Cfg.Server.Heartbeat.Every.D() != time.Minute {
 		t.Errorf("problems %v, heartbeat %+v", m.Problems, m.Cfg.Server.Heartbeat)
+	}
+}
+
+func TestDurationDays(t *testing.T) {
+	var d struct {
+		A Duration `yaml:"a"`
+		B Duration `yaml:"b"`
+	}
+	if err := yaml.Unmarshal([]byte("a: 7d\nb: 1h30m\n"), &d); err != nil || d.A.D() != 7*24*time.Hour || d.B.D() != 90*time.Minute {
+		t.Errorf("%v %v %v", d.A, d.B, err)
+	}
+	if err := yaml.Unmarshal([]byte("a: 1.5d\n"), &d); err == nil {
+		t.Error("1.5d accepted")
 	}
 }

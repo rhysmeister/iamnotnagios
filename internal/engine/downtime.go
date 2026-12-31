@@ -9,6 +9,7 @@ import (
 
 	"github.com/iann/iann/internal/config"
 	"github.com/iann/iann/internal/downtime"
+	"github.com/iann/iann/internal/history"
 )
 
 // DowntimeInfo is a downtime as the UI and API list it: from the
@@ -68,6 +69,15 @@ func (e *Engine) adhocDowntimes() []downtime.Entry {
 	return entries
 }
 
+// DowntimeMark records an object entering (In) or leaving a downtime, in
+// the history, for timelines and availability reports.
+type DowntimeMark struct {
+	Time time.Time `json:"time"`
+	Key  string    `json:"key"`
+	In   bool      `json:"in"`
+	Name string    `json:"name,omitempty"`
+}
+
 // RefreshDowntimes marks the objects in downtime, records downtimes starting
 // and ending, and notifies problems that are no longer held back (the end of
 // a downtime, a parent or dependency back up). It runs every few seconds.
@@ -100,6 +110,9 @@ func (e *Engine) RefreshDowntimes(now time.Time) {
 		}
 		if st.Downtime == label && st.DowntimeComment == comment && st.DowntimeEnd.Equal(end) {
 			continue
+		}
+		if (st.Downtime == "") != (label == "") || st.Downtime != label {
+			e.appendHistory(history.Downtime, now, DowntimeMark{Time: now, Key: k, In: label != "", Name: label})
 		}
 		st.Downtime, st.DowntimeComment, st.DowntimeEnd = label, comment, end
 		e.dirty[k] = true
