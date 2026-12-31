@@ -1156,7 +1156,7 @@ server:
         <div class="doc-card"><b>Defined at</b><p>Every check links to the YAML line that created it.</p></div>
       </div>
       <h3>An alert didn't arrive</h3>
-      <p>Open <b>Events</b> and filter on notifications: every delivery is logged as <i>emailed</i>, <i>sent to webhook</i>, <i>NOT SENT</i> or <i>FAILED</i> with the reason. Only HARD changes alert, acknowledged problems don't, and a roll-up sends when its window closes.</p>
+      <p>Open <b>Events</b> and filter on notifications: every delivery is logged as <i>emailed</i>, <i>sent to webhook</i>, <i>NOT SENT</i> or <i>FAILED</i> with the reason. Only HARD changes alert, and a roll-up sends when its window closes. A HARD change that was held back, because the problem was acknowledged or its host is down, is marked <i>not notified</i> with the reason: choose <b>Not notified</b> to list them (see <a href="#/docs/notifications">When IANN stays silent</a>).</p>
       ${table(['In the Events log', 'Meaning', 'Fix'], [
         ['<code>NOT SENT (no SMTP configured)</code>', 'The subscription has email recipients but no server', 'Add <code>notifications.smtp</code>, or use webhooks'],
         ['<code>environment variable … (url_env) is not set</code>', 'IANN was started without the webhook\'s variable', 'Export it where IANN runs (systemd <code>Environment=</code>, Docker <code>-e</code>)'],
