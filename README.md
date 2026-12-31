@@ -290,7 +290,8 @@ Config path: `-c`, `$IANN_CONFIG`, `./iann.yaml`, then `/etc/iann/iann.yaml`.
   ```
   To build it yourself: `docker build -t iann .`
 - **TLS**: set `server.tls_cert_file` / `server.tls_key_file`, or put IANN behind a reverse proxy
-  (SSE needs proxy buffering disabled; IANN sends `X-Accel-Buffering: no`).
+  (SSE needs proxy buffering disabled; IANN sends `X-Accel-Buffering: no`). List the proxy in
+  `server.trusted_proxies` so the audit log and the sign-in limit see the client's address.
 
 The data directory holds `users.json`, `sessions.json` (hashed tokens), `tokens.json` (API tokens,
 hashed), `state.json` (current states), `history/` (the event log and downtime history, one JSON-lines file a day, kept for `server.history_retention`, default 400d), `downtimes.json` (ad-hoc downtimes), `audit.log` (who changed what; rotated at 10 MiB), `pings.json` (ping URLs, hashed) and `ssh/` (IANN's key, trusted and pending host keys),

@@ -11,6 +11,7 @@ import (
 	"log"
 	"net"
 	"net/http"
+	"net/netip"
 	"net/url"
 	"os"
 	"path/filepath"
@@ -331,10 +332,52 @@ func readJSON(r *http.Request, v any) error {
 	return dec.Decode(v)
 }
 
-func clientIP(r *http.Request) string {
+// clientIP is the address of the client: the TCP peer, or, when the peer
+// is one of server.trusted_proxies, the address the proxies recorded in
+// X-Forwarded-For. That header is read right to left, skipping trusted
+// proxies, so a client cannot forge its address by sending one itself.
+func (s *Server) clientIP(r *http.Request) string {
 	host, _, err := net.SplitHostPort(r.RemoteAddr)
 	if err != nil {
-		return r.RemoteAddr
+		host = r.RemoteAddr
+	}
+	m := s.Engine.Model()
+	if m == nil || len(m.Cfg.Server.TrustedNets) == 0 {
+		return host
+	}
+	nets := m.Cfg.Server.TrustedNets
+	trusted := func(a string) bool {
+		ip, err := netip.ParseAddr(a)
+		if err != nil {
+			return false
+		}
+		ip = ip.Unmap()
+		for _, n := range nets {
+			if n.Contains(ip) {
+				return true
+			}
+		}
+		return false
+	}
+	if !trusted(host) {
+		return host
+	}
+	var hops []string
+	for _, h := range r.Header.Values("X-Forwarded-For") {
+		for _, a := range strings.Split(h, ",") {
+			if a = strings.TrimSpace(a); a != "" {
+				hops = append(hops, a)
+			}
+		}
+	}
+	for i := len(hops) - 1; i >= 0; i-- {
+		if _, err := netip.ParseAddr(hops[i]); err != nil {
+			return host // a garbled header: keep the last trusted address
+		}
+		if !trusted(hops[i]) {
+			return hops[i]
+		}
+		host = hops[i]
 	}
 	return host
 }
@@ -347,7 +390,7 @@ func (s *Server) login(w http.ResponseWriter, r *http.Request) {
 		httpErr(w, http.StatusBadRequest, "bad request")
 		return
 	}
-	ip := clientIP(r)
+	ip := s.clientIP(r)
 	if !s.limiter.Allow(ip) || !s.limiter.Allow("u:"+req.Username) {
 		s.audit(audit.Entry{User: req.Username, Auth: "password", IP: ip, Action: "login", Detail: "refused: too many failed attempts", Status: http.StatusTooManyRequests})
 		httpErr(w, http.StatusTooManyRequests, "too many failed attempts, try again in a few minutes")
@@ -376,7 +419,7 @@ func (s *Server) login(w http.ResponseWriter, r *http.Request) {
 func (s *Server) logout(w http.ResponseWriter, r *http.Request) {
 	if c, err := r.Cookie(cookieName); err == nil {
 		if u, ok := s.Users.Lookup(c.Value); ok {
-			s.audit(audit.Entry{User: u.Username, Auth: "session", IP: clientIP(r), Action: "logout", Status: http.StatusOK, OK: true})
+			s.audit(audit.Entry{User: u.Username, Auth: "session", IP: s.clientIP(r), Action: "logout", Status: http.StatusOK, OK: true})
 		}
 		s.Users.EndSession(c.Value)
 	}
@@ -415,7 +458,7 @@ func (s *Server) changePassword(w http.ResponseWriter, r *http.Request, u *auth.
 		return
 	}
 	// SetPassword ends all sessions; issue a fresh one for this browser.
-	tok := s.Users.NewSession(u.Username, clientIP(r))
+	tok := s.Users.NewSession(u.Username, s.clientIP(r))
 	http.SetCookie(w, &http.Cookie{Name: cookieName, Value: tok, Path: "/", HttpOnly: true, Secure: s.Secure, SameSite: http.SameSiteStrictMode, MaxAge: int(s.Users.TTL.Seconds())})
 	writeJSON(w, map[string]bool{"ok": true})
 }
