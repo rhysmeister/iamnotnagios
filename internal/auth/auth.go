@@ -18,6 +18,7 @@ import (
 	"time"
 
 	"github.com/iann/iann/internal/config"
+	"github.com/iann/iann/internal/datadir"
 	"golang.org/x/crypto/bcrypt"
 )
 
@@ -124,23 +125,27 @@ func Open(dataDir string) (*Store, error) {
 	if err := os.MkdirAll(dataDir, 0o700); err != nil {
 		return nil, err
 	}
-	if b, err := os.ReadFile(s.usersPath()); err == nil {
+	if err := datadir.Migrate(dataDir); err != nil {
+		return nil, err
+	}
+	b, err := datadir.Read(dataDir, datadir.Users)
+	switch {
+	case err == nil:
 		var list []*User
 		if err := json.Unmarshal(b, &list); err != nil {
-			return nil, fmt.Errorf("parse %s: %w", s.usersPath(), err)
+			return nil, fmt.Errorf("parse %s: %w", filepath.Join(dataDir, datadir.Users.Name), err)
 		}
 		for _, u := range list {
 			s.users[u.Username] = u
 		}
+	case !errors.Is(err, os.ErrNotExist):
+		return nil, err
 	}
-	if b, err := os.ReadFile(s.sessionsPath()); err == nil {
+	if b, err := datadir.Read(dataDir, datadir.Sessions); err == nil {
 		_ = json.Unmarshal(b, &s.sessions)
 	}
 	return s, nil
 }
-
-func (s *Store) usersPath() string    { return filepath.Join(s.dir, "users.json") }
-func (s *Store) sessionsPath() string { return filepath.Join(s.dir, "sessions.json") }
 
 func (s *Store) saveUsersLocked() error {
 	list := make([]*User, 0, len(s.users))
@@ -148,12 +153,7 @@ func (s *Store) saveUsersLocked() error {
 		list = append(list, u)
 	}
 	sort.Slice(list, func(i, j int) bool { return list[i].Username < list[j].Username })
-	b, _ := json.MarshalIndent(list, "", "  ")
-	tmp := s.usersPath() + ".tmp"
-	if err := os.WriteFile(tmp, b, 0o600); err != nil {
-		return err
-	}
-	return os.Rename(tmp, s.usersPath())
+	return datadir.Write(s.dir, datadir.Users, list)
 }
 
 func (s *Store) saveSessionsLocked() {
@@ -163,8 +163,7 @@ func (s *Store) saveSessionsLocked() {
 			delete(s.sessions, k)
 		}
 	}
-	b, _ := json.Marshal(s.sessions)
-	_ = os.WriteFile(s.sessionsPath(), b, 0o600)
+	_ = datadir.Write(s.dir, datadir.Sessions, s.sessions)
 }
 
 // Count returns the number of users.

@@ -5,8 +5,8 @@ package engine
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
-	"github.com/iann/iann/internal/conn"
 	"hash/fnv"
 	"log"
 	"math/rand"
@@ -16,6 +16,9 @@ import (
 	"strings"
 	"sync"
 	"time"
+
+	"github.com/iann/iann/internal/conn"
+	"github.com/iann/iann/internal/datadir"
 
 	"github.com/iann/iann/internal/checks"
 	"github.com/iann/iann/internal/config"
@@ -1000,11 +1003,14 @@ type persisted struct {
 	NextID int64             `json:"next_id"`
 }
 
-func (e *Engine) statePath() string { return filepath.Join(e.DataDir, "state.json") }
+func (e *Engine) statePath() string { return filepath.Join(e.DataDir, datadir.State.Name) }
 
 func (e *Engine) loadState() {
-	b, err := os.ReadFile(e.statePath())
+	b, err := datadir.Read(e.DataDir, datadir.State)
 	if err != nil {
+		if !errors.Is(err, os.ErrNotExist) {
+			log.Printf("state: %v (starting fresh)", err)
+		}
 		return
 	}
 	var p persisted
@@ -1052,12 +1058,9 @@ func (e *Engine) Save() {
 		log.Printf("state: %v", err)
 		return
 	}
-	tmp := e.statePath() + ".tmp"
-	if err := os.WriteFile(tmp, b, 0o600); err != nil {
+	if err := datadir.Write(e.DataDir, datadir.State, json.RawMessage(b)); err != nil {
 		log.Printf("state: write: %v", err)
-		return
 	}
-	_ = os.Rename(tmp, e.statePath())
 }
 
 func (e *Engine) saver(ctx context.Context) {

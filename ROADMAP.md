@@ -61,12 +61,13 @@ Give them **one** place to live.
 
 ### 1.2 Versioned data directory · P0
 
-- [ ] Add a `"version": N` field to `state.json`, `users.json`, `sessions.json` and `tokens.json`.
-- [ ] Add a migration step on start (`internal/datadir`): older versions are upgraded in
+- [x] Add a `"version": N` field to `state.json`, `users.json`, `sessions.json` and `tokens.json`
+      (stored as `{"version": N, "data": …}`).
+- [x] Add a migration step on start (`internal/datadir`): older versions are upgraded in
       place, after a `.bak` copy. Refuse to start on a *newer* version with a clear message.
 - [ ] Add `version:` to `iann.yaml`, optional for now and defaulting to `1`. `iann validate`
-      warns about unknown versions.
-- [ ] Add a `CHANGELOG.md` (Keep a Changelog format) at the root. The release workflow puts the
+      warns about unknown versions. **Deferred to M7.3**: see open question 5.
+- [x] Add a `CHANGELOG.md` (Keep a Changelog format) at the root. The release workflow puts the
       relevant section into the GitHub release.
 
 ---
@@ -346,3 +347,8 @@ Decide these before the milestone that needs them starts.
    them to be issued again?
 4. **Is UNREACHABLE a new status value** (that changes `/metrics`, templates and the UI colours),
    or a flag on DOWN? Nagios makes it a state; a flag is less disruptive.
+5. **Config `version:` (M1.2, deferred to M7.3):** should it go only in the main `iann.yaml`,
+   or in every included file and in the files IANN writes (`data/objects.yaml`, `hosts.yaml`)?
+   Is it exposed through `/api/v1/config` and Ansible, or is it file-only? A schema version is
+   only useful once there is a first incompatible change to the YAML, which the 1.0 field review
+   (M7.3) will tell us.

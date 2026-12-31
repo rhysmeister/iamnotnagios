@@ -1,0 +1,24 @@
+# Changelog
+
+All notable changes to IANN are listed here. The format follows
+[Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and IANN uses
+[semantic versioning](https://semver.org/). Add an entry under **Unreleased** with every
+user-visible change. Before tagging a release, move them under a heading
+`## [X.Y.Z] - YYYY-MM-DD`: the release workflow uses that section as the GitHub release notes.
+
+## [Unreleased]
+
+### Added
+
+- The event log marks a HARD state change that was not notified, with the reason
+  (acknowledged, host down), and the Events page has a **Not notified** filter. The
+  reason is in the `suppressed` field of `/api/events`.
+- The data directory's JSON files (`users.json`, `sessions.json`, `tokens.json`,
+  `state.json`) carry a format version. IANN upgrades older files when it starts, after
+  copying each to `NAME.vN.bak`, and refuses to start on a file written by a newer IANN.
+- This changelog. Releases fail without a section for their version.
+
+### Changed
+
+- **Upgrading from an earlier build changes the format of the files above.** An older
+  IANN can't read them afterwards: to downgrade, stop IANN and restore the `.v0.bak` files.
