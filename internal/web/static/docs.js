@@ -1422,7 +1422,7 @@ server:
       <p><code>GET /metrics</code> serves every check's state and performance data, plus IANN's own internals, in the Prometheus text format. Prometheus keeps the history and Grafana draws the graphs. Any plugin that prints perfdata becomes a graph, with no time-series database in IANN.</p>
       ${dMetrics}
       <h3>Scraping</h3>
-      <p>The endpoint needs an API token for a user with the <b>view</b> permission. A viewer restricted to some environments sees only those. Create a user such as <code>prometheus</code> with the viewer role, give it a token (<b>Users</b> → <b>API tokens</b>), and save the token in a file Prometheus can read:</p>
+      <p>The endpoint needs an API token for a user with the <b>view</b> permission. A viewer restricted to some environments sees only those. Create a user such as <code>prometheus</code> with the viewer role, give it a token with <code>iann token create prometheus -name scrape</code> (or sign in as it: <b>Profile</b> → <b>API tokens</b>), and save the token in a file Prometheus can read:</p>
       ${code(`
 scrape_configs:
   - job_name: iann
