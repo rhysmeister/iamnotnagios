@@ -125,7 +125,7 @@ YAML. See **Documentation → Groups & services in the UI**.
 same `data/objects.yaml`, after the same check. Authenticate with an API token:
 
 ```bash
-iann token create admin -name ansible -expires 90d     # or Profile → API tokens
+iann token create admin -name ansible -expires 90d     # or Profile → API tokens; -scopes config:write to limit it
 export IANN_URL=https://iann.example.com IANN_TOKEN=iann_…
 ansible-galaxy collection install ansible/ansible_collections/iann/iann
 ```

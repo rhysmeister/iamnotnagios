@@ -44,7 +44,9 @@ and are idempotent: IANN itself says whether a change changed anything.
 ## Setup
 
 1. Create an API token for an admin user: on the IANN profile page (**API tokens**), or
-   `iann token create alice -name ansible -expires 90d`.
+   `iann token create alice -name ansible -expires 90d`. To limit it, add
+   `-scopes config:write` (every module but `user`), plus `actions:write` for `downtime`, or
+   `admin` for `user`.
 2. Install the collection: `ansible-galaxy collection install /path/to/iann/ansible/ansible_collections/iann/iann`
    (or build it with `ansible-galaxy collection build` there).
 3. Set `IANN_URL` and `IANN_TOKEN`, or the `iann_url` and `iann_token` options, for example

@@ -251,3 +251,20 @@ func dryRunNote(r *http.Request) string {
 	}
 	return ""
 }
+
+// routeScope is the token scope a route needs.
+func routeScope(pattern string) string {
+	method, path, _ := strings.Cut(pattern, " ")
+	switch {
+	case method == "GET":
+		return auth.ScopeRead
+	case path == "/api/v1/results":
+		return auth.ScopeResults
+	case strings.HasPrefix(path, "/api/v1/config/"), strings.HasPrefix(path, "/api/objects"), path == "/api/config/reload",
+		strings.HasPrefix(path, "/api/hosts/"), strings.HasPrefix(path, "/api/k8s/"):
+		return auth.ScopeConfig
+	case path == "/api/action", strings.HasPrefix(path, "/api/downtimes"), path == "/api/test":
+		return auth.ScopeActions
+	}
+	return auth.ScopeAdmin
+}

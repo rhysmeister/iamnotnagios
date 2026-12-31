@@ -1230,25 +1230,30 @@ function userForm(u) {
     } });
 }
 
+// TOKEN_SCOPES are the scopes a token can be limited to (auth.Scopes).
+const TOKEN_SCOPES = [['read', 'Read states, events and configuration, and /metrics'], ['results:write', 'Submit passive check results, nothing else'], ['actions:write', 'Acknowledge, comment, recheck, downtimes (and read)'], ['config:write', 'Change and reload the configuration (and read)'], ['admin', 'Everything you may do']];
 // API tokens on the profile page.
 async function loadTokens() {
   const box = $('#tokens'); if (!box) return;
   let list;
   try { list = await api('GET', '/api/me/tokens'); } catch (e) { box.innerHTML = `<div class="err-box">${esc(e.message)}</div>`; return; }
   const day = (t) => (t ? new Date(t).toLocaleDateString() : '');
-  box.innerHTML = `${list.length ? `<table class="tbl"><thead><tr><th>Name</th><th>Created</th><th>Expires</th><th>Last used</th><th></th></tr></thead><tbody>${list.map((t) => `<tr>
-      <td><b>${esc(t.name)}</b> <span class="dim mono small">${esc(t.id)}</span></td><td>${day(t.created)}</td>
+  const scopes = (t) => (t.scopes && t.scopes.length ? t.scopes.map((s) => `<span class="tag kind">${esc(s)}</span>`).join(' ') : '<span class="dim small">all</span>');
+  box.innerHTML = `${list.length ? `<table class="tbl"><thead><tr><th>Name</th><th>Scopes</th><th>Created</th><th>Expires</th><th>Last used</th><th></th></tr></thead><tbody>${list.map((t) => `<tr>
+      <td><b>${esc(t.name)}</b> <span class="dim mono small">${esc(t.id)}</span></td><td>${scopes(t)}</td><td>${day(t.created)}</td>
       <td>${t.expires ? (new Date(t.expires) < new Date() ? '<span class="tag err">expired</span>' : day(t.expires)) : 'never'}</td><td>${t.last_used ? day(t.last_used) : '<span class="dim">never</span>'}</td>
       <td style="text-align:right"><button class="btn sm danger" data-revoke-token="${esc(t.id)}" data-n="${esc(t.name)}">Revoke</button></td></tr>`).join('')}</tbody></table>` : '<div class="dim small">No tokens yet.</div>'}
     <form id="tokform" class="row mt" style="gap:8px;flex-wrap:wrap;align-items:flex-end">
       <label class="field" style="margin:0;flex:1;min-width:160px"><span>Name</span><input name="name" placeholder="ansible" required maxlength="64"></label>
       <label class="field" style="margin:0"><span>Expires</span><select name="expires"><option value="30d">in 30 days</option><option value="90d" selected>in 90 days</option><option value="1y">in a year</option><option value="never">never</option></select></label>
-      <button class="btn primary">Create token</button></form>`;
+      <button class="btn primary">Create token</button>
+      <div class="chk-list" style="flex-basis:100%;align-items:center"><span class="dim small">Limit it to</span>${TOKEN_SCOPES.map(([v, l]) => `<label title="${esc(l)}"><input type="checkbox" name="scopes" value="${v}"><span class="mono">${v}</span></label>`).join('')}
+        <span class="dim small">None ticked: everything you may do. See <a href="#/docs/api">scopes</a>.</span></div></form>`;
   $('#tokform').onsubmit = async (e) => {
     e.preventDefault();
     const f = new FormData(e.target);
     try {
-      const r = await api('POST', '/api/me/tokens', { name: f.get('name'), expires: f.get('expires') });
+      const r = await api('POST', '/api/me/tokens', { name: f.get('name'), expires: f.get('expires'), scopes: f.getAll('scopes') });
       modal({ title: 'API token created', body: `<p>Copy it now: it is shown only once.</p><div class="keybox"><code id="newtok">${esc(r.token)}</code><button class="btn" data-act="copy" data-target="newtok">Copy</button></div><p class="dim small">Use it as <span class="mono">Authorization: Bearer …</span>, or as <span class="mono">IANN_TOKEN</span> for the iann.iann Ansible collection.</p>`, foot: '<button class="btn primary" data-close>Done</button>' });
       loadTokens();
     } catch (x) { toast(esc(x.message), 'err'); }
