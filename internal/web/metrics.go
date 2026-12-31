@@ -146,6 +146,8 @@ func (s *Server) writeMetrics(w http.ResponseWriter, u *auth.User) {
 		}
 	}
 	ok, failed := s.Engine.Reloads()
+	mw.family("iann_checks_run_total", "counter", "Check results processed since IANN started (active and passive).")
+	mw.sample("iann_checks_run_total", float64(s.Engine.ChecksRun()))
 	mw.family("iann_config_reloads_total", "counter", "Configuration loads by result (ok, failed).")
 	mw.sample("iann_config_reloads_total", float64(ok), "result", "ok")
 	mw.sample("iann_config_reloads_total", float64(failed), "result", "failed")

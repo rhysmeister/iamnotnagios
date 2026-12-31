@@ -68,7 +68,7 @@ const STATE_ICON = { OK: I.check, WARNING: I.alert, CRITICAL: I.x, UNKNOWN: I.q,
 // ───────────────────────────────────────────────────────────── state
 const S = {
   me: null, perms: new Set(), title: 'IANN',
-  data: null, states: new Map(), events: [],
+  data: null, states: new Map(), events: [], hist: new Map(), // hist: recent results of the objects opened
   env: localStorage.getItem('iann.env') || '',
   f: {}, sel: new Set(), test: {}, cache: {},
   connected: false, sse: null, view: null, route: '',
@@ -820,6 +820,10 @@ function pingRow(key) {
   const p = list[0];
   return `<span class="small">made ${dateTime(p.created)} by ${esc(p.created_by)} · last used ${p.last_used ? dateTime(p.last_used) : 'never'}</span> ${mk}${can('recheck') ? ` <button class="btn sm danger" data-act="ping-remove" data-key="${esc(key)}" data-id="${esc(p.id)}">Remove</button>` : ''}`;
 }
+// STATIC_STATE_FIELDS come from the configuration: live updates leave them
+// out and carry every other field (a missing one is empty). Same list as
+// staticStateFields in internal/web/live.go.
+const STATIC_STATE_FIELDS = ['kind', 'name', 'host', 'environment', 'groups', 'description', 'notes', 'notes_url', 'check', 'command', 'run_on', 'interval', 'src', 'profile', 'max_attempts', 'history', 'cluster', 'namespace', 'k8s_kind', 'passive', 'freshness', 'depends_on'];
 // timelineCard shows an object's HARD states over 24h, 7 or 30 days, from
 // the history (GET /api/timeline).
 const TL_RANGES = [['24h', '24h'], ['7d', '7 days'], ['30d', '30 days']];
@@ -854,6 +858,7 @@ function viewObject(key) {
     head: '',
     mount() {
       api('GET', '/api/events?limit=100&key=' + enc(key)).then((evs) => { S.cache.objEvents = { key, evs }; refresh(); }).catch(() => {});
+      api('GET', '/api/state?key=' + enc(key)).then((st) => { S.hist.set(key, st.history || []); refresh(); }).catch(() => {});
       const s = S.states.get(key);
       if (s && s.passive && !s.cluster) loadPings(key);
     },
@@ -861,7 +866,7 @@ function viewObject(key) {
       const s = S.states.get(key);
       if (!s) return emptyBox('?', `Unknown check ${esc(key)}`);
       const t = S.test[key];
-      const hist = s.history || [];
+      const hist = S.hist.get(key) || [];
       const evs = (S.cache.objEvents && S.cache.objEvents.key === key ? S.cache.objEvents.evs : []).concat(S.events.filter((e) => e.key === key && !(S.cache.objEvents && S.cache.objEvents.evs.some((x) => x.id === e.id)))).slice(-40).reverse();
       const crumbs = s.cluster ? `<a href="#/k8s">Kubernetes</a> / <a href="#/k8s/${enc(s.cluster)}">${esc(s.cluster)}</a> / ${s.kind === 'host' ? 'cluster check' : esc(s.name)}` : s.kind === 'host' ? `<a href="#/hosts">Hosts</a> / <a href="#/host/${enc(s.host)}">${esc(s.host)}</a> / host check` : s.host ? `<a href="#/hosts">Hosts</a> / <a href="#/host/${enc(s.host)}">${esc(s.host)}</a> / ${esc(s.name)}` : `<a href="#/services">Services</a> / ${esc(s.name)}`;
       const passive = s.passive && !s.cluster;
@@ -1750,7 +1755,24 @@ function connect() {
   es.onerror = () => { S.connected = false; renderChrome(); };
   es.addEventListener('states', (ev) => {
     const list = JSON.parse(ev.data);
-    for (const s of list) S.states.set(s.key, s);
+    for (let s of list) {
+      if (s.live) {
+        // Only the fields that change: merge. A key we don't know means new
+        // objects (a reload or a cluster's discovery): load a new snapshot.
+        const old = S.states.get(s.key);
+        if (!old) { clearTimeout(S.snapTimer); S.snapTimer = setTimeout(() => reloadSnapshot().then(refresh).catch(() => {}), 1000); continue; }
+        const base = {};
+        for (const f of STATIC_STATE_FIELDS) if (f in old) base[f] = old[f];
+        s = Object.assign(base, s);
+      }
+      S.states.set(s.key, s);
+      // Recent results are loaded per object (GET /api/state); add new ones here.
+      const h = S.hist.get(s.key), t = Math.floor(new Date(s.last_check).getTime() / 1000);
+      if (h && t > 0 && (!h.length || h[h.length - 1].t < t)) {
+        h.push({ t, s: s.status, d: s.duration_ms || 0 });
+        if (h.length > 120) h.splice(0, h.length - 120);
+      }
+    }
     refresh();
   });
   es.addEventListener('events', (ev) => {

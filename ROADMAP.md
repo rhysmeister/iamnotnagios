@@ -307,12 +307,16 @@ in full every 30 seconds, and per-object history is short.
 
 ### 7.1 Scale testing and limits · P1
 
-- [ ] Add a benchmark harness (`test/scale`, building on `labctl`/sim) that runs the target of
+- [x] Add a benchmark harness (`test/scale`, building on `labctl`/sim) that runs the target of
       **2,000 hosts / 20,000 services** at a 1m interval, plus 500 clusters' worth of Kubernetes objects.
-- [ ] Measure scheduler lag, CPU, memory, SSH pool behaviour, UI and SSE update rate, and save
+      *In-process, with the `dummy` builtin's new `delay` and `problem_pct` simulating check time.*
+- [x] Measure scheduler lag, CPU, memory, SSH pool behaviour, UI and SSE update rate, and save
       time. Fix whatever breaks first (likely candidates: the whole-snapshot SSE broadcast and
-      linear scans in `process` over `e.states`).
-- [ ] Publish the tested limits and tuning (`server.workers`, intervals) in the docs.
+      linear scans in `process` over `e.states`). *Found and fixed: checks stayed in step after a
+      start (bursty load); every update and page load carried each check's 120 recent results;
+      live updates repeated static fields. SSE was already incremental. SSH pool behaviour needs
+      real hosts: not measured here (the e2e lab covers correctness, not scale).*
+- [x] Publish the tested limits and tuning (`server.workers`, intervals) in the docs.
 
 ### 7.2 Backup and restore · P1
 

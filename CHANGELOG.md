@@ -10,6 +10,12 @@ user-visible change. Before tagging a release, move them under a heading
 
 ### Added
 
+- **Scale test and tuning**: `test/scale` runs IANN against a simulated estate and reports
+  lag, throughput, CPU, memory, live-update bandwidth, save time and API latency; the docs
+  have a **Scale and tuning** section with the tested limits (2,000 hosts × 10 services, and
+  with 500 Kubernetes clusters) and how to size `server.workers`. The `dummy` builtin takes
+  `delay` (simulated check time) and `problem_pct`. `/metrics` has `iann_checks_run_total`.
+
 - **Compatibility**: a docs section on what is stable within 1.x (the YAML configuration,
   `/api/v1/*`, `/api/health`, `/metrics`, the Ansible collection, CLI commands and flags,
   webhooks, theme variables, reading older data) and what is not (the UI, `/api/*` without
@@ -120,6 +126,11 @@ user-visible change. Before tagging a release, move them under a heading
 
 ### Changed
 
+- After a start, checks run once within 10 seconds as before, then spread over their
+  interval instead of staying in step, so the load is even. The page load and live updates
+  no longer carry each check's recent results (the object page loads them), live updates send
+  only the fields that change, and `state.json` keeps the last 30 results per check. At
+  22,000 checks this cut live updates per browser tab by about 60%.
 - `GET /api/health` reports real health: `503` with `reasons` when the scheduler has stopped,
   checks are overdue, the queue is full, notifications keep failing, the state can't be saved
   or the configuration has errors. `?live=1` fails only when the scheduler has stopped;

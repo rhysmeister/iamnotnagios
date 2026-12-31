@@ -79,19 +79,22 @@ type State struct {
 	Acked           bool          `json:"acked"`
 	AckBy           string        `json:"ack_by,omitempty"`
 	AckComment      string        `json:"ack_comment,omitempty"`
-	AckTime         time.Time     `json:"ack_time,omitempty"`
-	AckExpires      time.Time     `json:"ack_expires,omitempty"`    // zero: until the problem recovers
+	AckTime         time.Time     `json:"ack_time,omitzero"`
+	AckExpires      time.Time     `json:"ack_expires,omitzero"`     // zero: until the problem recovers
 	AckNotSticky    bool          `json:"ack_not_sticky,omitempty"` // a change of severity removes the ack
 	Comments        []Comment     `json:"comments,omitempty"`
 	History         []Point       `json:"history,omitempty"`
-	Running         bool          `json:"running"`
-	HostDown        bool          `json:"host_down"`
-	Cluster         string        `json:"cluster,omitempty"`
-	Namespace       string        `json:"namespace,omitempty"`
-	K8sKind         string        `json:"k8s_kind,omitempty"`
-	Passive         bool          `json:"passive,omitempty"`
-	Freshness       float64       `json:"freshness,omitempty"` // passive: seconds without a result before it is stale
-	DependsOn       []string      `json:"depends_on,omitempty"`
+	// spreadNext: the next check goes at a random point of its interval,
+	// so checks started together (IANN starting) don't stay in step.
+	spreadNext bool
+	Running    bool     `json:"running"`
+	HostDown   bool     `json:"host_down"`
+	Cluster    string   `json:"cluster,omitempty"`
+	Namespace  string   `json:"namespace,omitempty"`
+	K8sKind    string   `json:"k8s_kind,omitempty"`
+	Passive    bool     `json:"passive,omitempty"`
+	Freshness  float64  `json:"freshness,omitempty"` // passive: seconds without a result before it is stale
+	DependsOn  []string `json:"depends_on,omitempty"`
 	// Downtime names the downtime covering the object now ("ad hoc" for one
 	// scheduled at runtime); empty when none.
 	Downtime        string    `json:"downtime,omitempty"`
@@ -103,7 +106,7 @@ type State struct {
 	Notified bool `json:"notified,omitempty"`
 	// NotifiedAt: when the current problem was notified; repeats
 	// (renotify) count from here.
-	NotifiedAt time.Time `json:"notified_at,omitempty"`
+	NotifiedAt time.Time `json:"notified_at,omitzero"`
 	// Held is why the current problem was not notified (a Suppress*
 	// reason, not acked). When that stops, it is notified (releaseHeldLocked).
 	Held string `json:"held,omitempty"`
@@ -154,6 +157,10 @@ type Notifier interface {
 }
 
 const maxHistory = 120
+
+// savedHistory is how many of those state.json keeps: enough for flap
+// detection (flapWindow), small enough that saving 20,000 checks stays fast.
+const savedHistory = 30
 const maxEvents = 5000
 
 // Engine is the IANN core.
@@ -188,7 +195,8 @@ type Engine struct {
 	work chan string
 	// Health: when the scheduler last ran, workers started and busy, and
 	// the last state-save error.
-	lastTick counter
+	lastTick  counter
+	checksRun counter // results processed, for /metrics and scale tests
 	// History is the append-only event and downtime log (data/history).
 	History    *history.Store
 	historyErr bool
@@ -357,6 +365,7 @@ func (e *Engine) syncStatesLocked(first bool) {
 				spread = 10 * time.Second
 			}
 			st.NextCheck = now.Add(time.Duration(rand.Int63n(int64(spread) + 1)))
+			st.spreadNext = true
 		}
 		st.Kind, st.Name, st.Host, st.Environment = o.Kind, o.Name, o.Host, o.Environment
 		st.Groups, st.Description, st.Notes, st.NotesURL = o.Groups, o.Description, o.Notes, o.NotesURL
@@ -729,6 +738,7 @@ func (e *Engine) worker(ctx context.Context) {
 
 // process applies a check result to the state machine.
 func (e *Engine) process(o *config.Object, r status.Result) {
+	e.checksRun.Add(1)
 	e.mu.Lock()
 	st, ok := e.states[o.Key]
 	if !ok {
@@ -810,6 +820,12 @@ func (e *Engine) process(o *config.Object, r status.Result) {
 	}
 	// small jitter keeps checks from synchronising
 	st.NextCheck = now.Add(interval + time.Duration(rand.Int63n(int64(interval)/20+1)))
+	if st.spreadNext {
+		// After the quick first round: anywhere in the interval, so the
+		// load is even from the second round on.
+		st.NextCheck = now.Add(interval/10 + time.Duration(rand.Int63n(int64(interval)*9/10+1)))
+		st.spreadNext = false
+	}
 	st.History = append(st.History, Point{T: now.Unix(), S: st.Status, D: st.DurationMs})
 	if len(st.History) > maxHistory {
 		st.History = st.History[len(st.History)-maxHistory:]
@@ -990,6 +1006,9 @@ func (e *Engine) addEventLocked(ev Event) {
 	e.newEvents = append(e.newEvents, ev)
 	e.saveDirty = true
 }
+
+// ChecksRun is how many check results IANN has processed since it started.
+func (e *Engine) ChecksRun() int64 { return e.checksRun.Load() }
 
 // AddEvent records an event (used by notifier and web actions).
 func (e *Engine) AddEvent(ev Event) {
@@ -1356,7 +1375,7 @@ func (e *Engine) loadState() {
 			st.Freshness = cur.Freshness
 			st.DependsOn = cur.DependsOn
 			if st.NextCheck.Before(time.Now()) || st.NextCheck.Sub(time.Now()) > time.Duration(st.Interval*float64(time.Second)) {
-				st.NextCheck = cur.NextCheck
+				st.NextCheck, st.spreadNext = cur.NextCheck, true // overdue after a stop: the quick first round, then spread out
 			}
 			e.states[k] = st
 		} else if st.Passive && st.Cluster != "" {
@@ -1455,6 +1474,9 @@ func (e *Engine) Save() {
 	p := persisted{Version: 2, States: map[string]*State{}, NextID: e.nextEventID}
 	for k, st := range e.states {
 		c := *st
+		if len(c.History) > savedHistory {
+			c.History = c.History[len(c.History)-savedHistory:]
+		}
 		p.States[k] = &c
 	}
 	e.saveDirty = false

@@ -335,6 +335,11 @@ a real IANN configured by playbooks, which checks idempotency (a second run chan
 refusals and cleanup. The per-kind modules are generated from IANN's config types and the configuration
 reference in the docs; `make ansible-modules` regenerates them (`go test` fails when they are stale).
 
+`IANN_SCALE=1 go test ./test/scale -run Scale -v -timeout 30m` runs IANN against a simulated estate
+(by default 2,000 hosts × 10 services every minute; `IANN_SCALE_K8S=500` adds simulated clusters) and
+reports scheduler lag, throughput, CPU, memory, live-update bandwidth, save time and API latency. The
+tested limits and tuning advice are in **Documentation → Scale and tuning**.
+
 ## Layout
 
 ```

@@ -118,3 +118,24 @@ func TestTimelineAPI(t *testing.T) {
 		t.Errorf("until before since: %d", c)
 	}
 }
+
+// The snapshot leaves out each check's recent results; GET /api/state has them.
+func TestSnapshotWithoutHistory(t *testing.T) {
+	a := newAPIEnvWith(t, reportConfig)
+	for i := 0; i < 5; i++ {
+		a.s.Engine.Submit("web01/http", status.Result{Status: status.OK, Output: "fine"})
+	}
+	_, snap := a.call(a.admin, "GET", "/api/snapshot", nil)
+	for _, x := range snap["states"].([]any) {
+		if h, ok := x.(map[string]any)["history"]; ok {
+			t.Fatalf("snapshot has history: %v", h)
+		}
+	}
+	c, st := a.call(a.admin, "GET", "/api/state?key=web01/http", nil)
+	if c != 200 || len(st["history"].([]any)) != 5 {
+		t.Errorf("state: %d %v", c, st["history"])
+	}
+	if c, _ := a.call(a.admin, "GET", "/api/state?key=nope", nil); c != 404 {
+		t.Errorf("unknown: %d", c)
+	}
+}
