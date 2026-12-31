@@ -32,6 +32,11 @@ user-visible change. Before tagging a release, move them under a heading
   problem nobody was told about is notified. Subscriptions with `ACK` in `states` are told who
   acknowledged what (`ACKNOWLEDGED`, with `by` and `comment` in webhook alerts); the PagerDuty
   example acknowledges the incident.
+- **Bulk actions** on the Hosts and Services pages as well as Problems: tick rows (or select all
+  that the filters show) to acknowledge, remove acks, comment, schedule downtime or recheck.
+  Rechecking hosts rechecks their services too. `POST /api/action` accepts a `filter` (hosts,
+  services, groups, environments, states, unhandled) instead of keys and reports how many matched.
+- "Select all" on the Problems page selects only the problems the filters show.
 - **Comments** on hosts and services, independent of acks: kept with the check (the 50
   newest), logged, and added or deleted by operators (`comment` and `delete_comment` actions).
 - **Time periods**: the `time_periods` kind (weekly `schedule`, whole `dates`, `exclude` other
@@ -70,3 +75,7 @@ user-visible change. Before tagging a release, move them under a heading
 
 - **Upgrading from an earlier build changes the format of the files above.** An older
   IANN can't read them afterwards: to downgrade, stop IANN and restore the `.v0.bak` files.
+
+### Fixed
+
+- The Hosts page and a host's page failed to show when a host belonged to no group.

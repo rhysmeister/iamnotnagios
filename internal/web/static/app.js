@@ -609,9 +609,23 @@ function timeline(evs) {
 function seg(name, options, cur) {
   return `<div class="seg">${options.map(([v, l, n]) => `<button data-f="${name}" data-v="${esc(v)}" class="${cur === v ? 'on' : ''}">${l}${n !== undefined ? ` <span class="n">${n}</span>` : ''}</button>`).join('')}</div>`;
 }
+// bulkActions are the buttons that act on the ticked rows (S.sel), for
+// the roles that may use them.
+function bulkActions() {
+  return (can('ack') ? '<button class="btn sm" data-bulk="ack">Acknowledge selected</button><button class="btn sm" data-bulk="unack">Remove ack</button><button class="btn sm" data-bulk="comment">Comment</button>' : '')
+    + (can('downtime') ? '<button class="btn sm" data-bulk="downtime">Schedule downtime</button>' : '')
+    + (can('recheck') ? `<button class="btn sm" data-bulk="recheck">${I.refresh.replace('<svg', '<svg width="13" height="13"')} Recheck</button>` : '');
+}
+const canBulk = () => can('ack') || can('recheck') || can('downtime');
+// selectAll is the "select all" box for the rows a page shows (S.cache.selKeys).
+function selectAll(keys) {
+  S.cache.selKeys = keys;
+  return keys.length && canBulk() ? `<label class="small muted row" style="gap:6px"><input type="checkbox" data-selall ${keys.every((k) => S.sel.has(k)) ? 'checked' : ''}> select all ${keys.length}</label>` : '';
+}
+const selBox = (key) => (canBulk() ? `<td style="width:26px" class="sel-cell"><input type="checkbox" data-selkey="${esc(key)}" ${S.sel.has(key) ? 'checked' : ''}></td>` : '');
 function viewProblems() {
   S.f.pstate = S.f.pstate || ''; S.f.phandled = S.f.phandled || 'unhandled';
-  const actions = (can('ack') ? `<button class="btn sm" data-bulk="ack">Acknowledge selected</button><button class="btn sm" data-bulk="unack">Remove ack</button>` : '') + (can('downtime') ? '<button class="btn sm" data-bulk="downtime">Schedule downtime</button>' : '') + (can('recheck') ? `<button class="btn sm" data-bulk="recheck">${I.refresh.replace('<svg', '<svg width="14" height="14"')} Recheck selected</button>` : '');
+  const actions = bulkActions();
   return {
     head: pageHead('Problems', 'Everything that is not OK, worst first. Click a row for details, output and hints.', actions),
     body() {
@@ -626,10 +640,9 @@ function viewProblems() {
         ${seg('pstate', [['', 'All', all], ['CRITICAL', 'Critical', c.CRITICAL], ['WARNING', 'Warning', c.WARNING], ['UNKNOWN', 'Unknown', c.UNKNOWN]], S.f.pstate)}
         ${seg('phandled', [['unhandled', 'Unhandled', unh], ['all', 'Include acknowledged']], S.f.phandled)}
         <input type="search" placeholder="Filter…" data-f="pq" value="${esc(S.f.pq || '')}">
-        ${probs.length ? `<label class="small muted row" style="gap:6px"><input type="checkbox" data-selall ${probs.every((p) => S.sel.has(p.key)) ? 'checked' : ''}> select all</label>` : ''}
-      </div><div class="card">${problemList(probs, 0, can('ack') || can('recheck'))}</div>`;
+        ${selectAll(probs.map((p) => p.key))}
+      </div><div class="card">${problemList(probs, 0, canBulk())}</div>`;
     },
-    mount() { S.cache.problemKeys = () => { let p = visStates().filter(isProblem); if (S.f.pstate) p = p.filter((s) => s.status === S.f.pstate); return p.map((s) => s.key); }; },
   };
 }
 
@@ -649,7 +662,7 @@ function applySort(list, view, getters, def) {
 function viewHosts() {
   S.f.hstate = S.f.hstate || '';
   return {
-    head: pageHead('Hosts', 'Every machine IANN knows about, with the health of everything running on it.', can('manage_hosts') ? `<a class="btn primary" href="#/hosts/add">${I.host.replace('<svg', '<svg width="15" height="15"')} Add hosts</a>` : ''),
+    head: pageHead('Hosts', 'Every machine IANN knows about, with the health of everything running on it. Tick hosts to act on them and their services.', bulkActions() + (can('manage_hosts') ? `<a class="btn primary" href="#/hosts/add">${I.host.replace('<svg', '<svg width="15" height="15"')} Add hosts</a>` : '')),
     body() {
       let hosts = visHosts();
       const rows = hosts.map((h) => ({ h, st: hostRollup(h.name), hs: S.states.get(h.name), svcs: D.svcByHost.get(h.name) || [] }));
@@ -664,16 +677,16 @@ function viewHosts() {
       const hiddenNote = nHidden ? `<div class="hint" style="margin:0 0 10px">${nHidden} more host${nHidden === 1 ? ' is' : 's are'} in other environments, hidden by the environment filter <b>${esc(S.env)}</b>. <span class="chip" data-env="">Show all environments</span></div>` : '';
       return `<div class="filters">${seg('hstate', [['', 'All', rows.length], ['problems', 'With problems', nProb]], S.f.hstate)}
         <select data-f="hgroup"><option value="">All groups</option>${groups.map((g) => `<option ${S.f.hgroup === g ? 'selected' : ''}>${esc(g)}</option>`).join('')}</select>
-        <input type="search" placeholder="Filter hosts…" data-f="hq" value="${esc(S.f.hq || '')}"></div>${hiddenNote}
-        <div class="card table-wrap"><table class="tbl"><thead><tr>${sortTh('h', 'state', '')}${sortTh('h', 'name', 'Host')}${sortTh('h', 'address', 'Address')}${sortTh('h', 'env', 'Env')}<th>Groups</th><th>Services</th><th>Host check</th><th>Checked</th></tr></thead><tbody>
+        <input type="search" placeholder="Filter hosts…" data-f="hq" value="${esc(S.f.hq || '')}">${selectAll(list.map((r) => r.h.name))}</div>${hiddenNote}
+        <div class="card table-wrap"><table class="tbl"><thead><tr>${canBulk() ? '<th></th>' : ''}${sortTh('h', 'state', '')}${sortTh('h', 'name', 'Host')}${sortTh('h', 'address', 'Address')}${sortTh('h', 'env', 'Env')}<th>Groups</th><th>Services</th><th>Host check</th><th>Checked</th></tr></thead><tbody>
         ${list.map(({ h, st, hs, svcs }) => { const sc = counts(svcs); return `<tr class="click st-row s-${st}" data-go="#/host/${enc(h.name)}">
-          <td style="width:30px">${dot(st)}</td>
+          ${selBox(h.name)}<td style="width:30px">${dot(st)}</td>
           <td><div class="name">${esc(h.name)}</div><div class="dim small ellipsis" style="max-width:260px">${esc(h.description || '')}</div></td>
           <td class="mono dim">${esc(h.address)}</td><td>${envTag(h.environment)}</td>
           <td><div class="inline-list">${h.groups.map((g) => `<span class="tag">${esc(g)}</span>`).join('')}</div></td>
           <td style="min-width:150px">${svcs.length ? `${sbar(sc)}<div class="dim small" style="margin-top:3px">${svcs.length} services${sc.CRITICAL ? ` · <span style="color:var(--crit)">${sc.CRITICAL} crit</span>` : ''}${sc.WARNING ? ` · <span style="color:var(--warn)">${sc.WARNING} warn</span>` : ''}${sc.UNKNOWN ? ` · <span style="color:var(--unk)">${sc.UNKNOWN} unk</span>` : ''}</div>` : '<span class="dim small">none</span>'}</td>
           <td class="out">${hs ? `${pill(hs.status)} ${esc(hs.output)}` : '<span class="dim">no host check</span>'}</td>
-          <td class="dim small nowrap">${hs ? ago(hs.last_check) : ''}</td></tr>`; }).join('') || `<tr><td colspan="8">${emptyBox('∅', 'No hosts match')}</td></tr>`}
+          <td class="dim small nowrap">${hs ? ago(hs.last_check) : ''}</td></tr>`; }).join('') || `<tr><td colspan="9">${emptyBox('∅', 'No hosts match')}</td></tr>`}
         </tbody></table></div>`;
     },
   };
@@ -732,7 +745,7 @@ function srcLink(src) {
 function viewServices() {
   S.f.sstate = S.f.sstate || '';
   return {
-    head: pageHead('Services', 'Every service check – attached to hosts or standalone (like public websites).', can('edit_config') ? '<a class="btn primary" href="#/new/service">+ New service</a>' : ''),
+    head: pageHead('Services', 'Every service check – attached to hosts or standalone (like public websites).', bulkActions() + (can('edit_config') ? '<a class="btn primary" href="#/new/service">+ New service</a>' : '')),
     mount() {
       // Services added in the UI, including any that match no host yet.
       if (can('edit_config')) api('GET', '/api/objects').then((r) => { S.cache.uiServices = (r.objects.services || []).map((x) => x.name); refresh(); }).catch(() => {});
@@ -753,13 +766,13 @@ function viewServices() {
       const groups = [...new Set(all.flatMap((s) => s.groups || []))].sort();
       return `${uiCard}<div class="filters">${seg('sstate', [['', 'All', all.length], ['CRITICAL', 'Critical', c.CRITICAL], ['WARNING', 'Warning', c.WARNING], ['UNKNOWN', 'Unknown', c.UNKNOWN], ['OK', 'OK', c.OK], ['PENDING', 'Pending', c.PENDING]], S.f.sstate)}
         <select data-f="sgroup"><option value="">All service groups</option>${groups.map((g) => `<option ${S.f.sgroup === g ? 'selected' : ''}>${esc(g)}</option>`).join('')}</select>
-        <input type="search" placeholder="Filter services…" data-f="sq" value="${esc(S.f.sq || '')}"></div>
-        <div class="card table-wrap"><table class="tbl"><thead><tr>${sortTh('s', 'state', 'State')}${sortTh('s', 'name', 'Service')}${sortTh('s', 'host', 'Host')}${sortTh('s', 'env', 'Env')}<th>Output</th>${sortTh('s', 'changed', 'For')}${sortTh('s', 'ms', 'Took')}<th>Checked</th></tr></thead><tbody>
-        ${list.slice(0, 1000).map((s) => `<tr class="click st-row s-${s.status}" data-go="${objLink(s.key)}"><td style="width:100px">${pill(s.status)}</td>
+        <input type="search" placeholder="Filter services…" data-f="sq" value="${esc(S.f.sq || '')}">${selectAll(list.slice(0, 1000).map((s) => s.key))}</div>
+        <div class="card table-wrap"><table class="tbl"><thead><tr>${canBulk() ? '<th></th>' : ''}${sortTh('s', 'state', 'State')}${sortTh('s', 'name', 'Service')}${sortTh('s', 'host', 'Host')}${sortTh('s', 'env', 'Env')}<th>Output</th>${sortTh('s', 'changed', 'For')}${sortTh('s', 'ms', 'Took')}<th>Checked</th></tr></thead><tbody>
+        ${list.slice(0, 1000).map((s) => `<tr class="click st-row s-${s.status}" data-go="${objLink(s.key)}">${selBox(s.key)}<td style="width:100px">${pill(s.status)}</td>
           <td><div class="name">${esc(s.name)}</div><div>${stateTags(s)}</div></td>
           <td>${s.host ? `<a href="#/host/${enc(s.host)}">${esc(s.host)}</a>` : '<span class="dim small">standalone</span>'}</td><td>${envTag(s.environment)}</td>
           <td class="out" title="${esc(s.output)}">${esc(s.output)}</td><td class="dim small nowrap">${since(s.last_state_change)}</td>
-          <td class="dim small nowrap">${s.duration_ms ? s.duration_ms.toFixed(0) + 'ms' : ''}</td><td class="dim small nowrap">${ago(s.last_check)}</td></tr>`).join('') || `<tr><td colspan="8">${emptyBox('∅', 'No services match')}</td></tr>`}
+          <td class="dim small nowrap">${s.duration_ms ? s.duration_ms.toFixed(0) + 'ms' : ''}</td><td class="dim small nowrap">${ago(s.last_check)}</td></tr>`).join('') || `<tr><td colspan="9">${emptyBox('∅', 'No services match')}</td></tr>`}
         </tbody></table>${list.length > 1000 ? `<div class="empty">Showing 1000 of ${list.length}; refine the filter.</div>` : ''}</div>`;
     },
   };
@@ -1352,7 +1365,24 @@ function commentsCard(s) {
     ${cs.map((c) => `<div class="comment"><div class="small"><b>${esc(c.user)}</b> <span class="dim" title="${esc(dateTime(c.time))}">${ago(c.time)}</span>${mine ? ` <button class="btn sm ghost" data-act="delete-comment" data-key="${esc(s.key)}" data-id="${esc(c.id)}" title="Delete">✕</button>` : ''}</div><div>${esc(c.text)}</div></div>`).join('') || '<div class="dim small">No comments yet.</div>'}
     ${mine ? `<div class="row mt" style="gap:6px"><input id="cmt" placeholder="Add a comment for the team…" style="flex:1"><button class="btn sm" data-act="add-comment" data-key="${esc(s.key)}">Add</button></div>` : ''}</div></div>`;
 }
+function commentDialog(keys) {
+  if (!keys.length) { toast('None of the ticked rows has a check to comment on', 'info'); return; }
+  modal({ title: `Comment on ${keys.length > 1 ? keys.length + ' checks' : esc(keys[0])}`,
+    body: '<label class="field"><span>Comment</span><input id="cmtc" placeholder="e.g. Moved to the new rack"></label><div class="hint">Comments stay with each check and appear in the event log.</div>',
+    foot: '<button class="btn" data-close>Cancel</button><button class="btn primary" id="cmto">Add comment</button>',
+    onMount: (m) => {
+      const go = async () => {
+        const text = $('#cmtc', m).value;
+        if (!text.trim()) return;
+        const r = await api('POST', '/api/action', { action: 'comment', keys, comment: text }).catch((e) => ({ errors: [e.message] }));
+        closeModal(); S.sel.clear();
+        if (r.errors && r.errors.length) toast(esc(r.errors.join('; ')), 'err'); else toast(`Comment added to ${keys.length}`, 'ok');
+      };
+      $('#cmto', m).onclick = go; $('#cmtc', m).onkeydown = (e) => { if (e.key === 'Enter') go(); };
+    } });
+}
 function ackDialog(keys) {
+  if (!keys.length) { toast('None of the ticked rows is a problem to acknowledge', 'info'); return; }
   modal({ title: `Acknowledge ${keys.length > 1 ? keys.length + ' problems' : esc(keys[0])}`,
     body: `<label class="field"><span>Comment</span><input id="ackc" placeholder="e.g. Investigating – disk cleanup in progress"></label>
       <label class="field"><span>For</span><select id="acke">${[['', 'Until it recovers'], ['1h', '1 hour'], ['4h', '4 hours'], ['8h', '8 hours'], ['1d', '1 day']].map(([v, l]) => `<option value="${v}">${l}</option>`).join('')}</select></label>
@@ -1439,7 +1469,7 @@ document.addEventListener('click', (e) => {
   if (t.closest('input[type=checkbox]')) {
     const cb = t.closest('input[type=checkbox]');
     if (cb.dataset.selkey) { e.stopPropagation(); cb.checked ? S.sel.add(cb.dataset.selkey) : S.sel.delete(cb.dataset.selkey); return; }
-    if (cb.hasAttribute('data-selall')) { const keys = S.cache.problemKeys ? S.cache.problemKeys() : []; keys.forEach((k) => (cb.checked ? S.sel.add(k) : S.sel.delete(k))); refresh(); return; }
+    if (cb.hasAttribute('data-selall')) { (S.cache.selKeys || []).forEach((k) => (cb.checked ? S.sel.add(k) : S.sel.delete(k))); refresh(); return; }
     return;
   }
   const act = t.closest('[data-act]');
@@ -1447,8 +1477,11 @@ document.addEventListener('click', (e) => {
   const bulk = t.closest('[data-bulk]');
   if (bulk) {
     const keys = [...S.sel];
-    if (!keys.length) { toast('Select problems first (tick the boxes)', 'info'); return; }
-    if (bulk.dataset.bulk === 'ack') ackDialog(keys);
+    if (!keys.length) { toast('Tick the rows to act on first', 'info'); return; }
+    const withServices = () => [...new Set(keys.flatMap((k) => [k, ...(D.svcByHost.get(k) || []).map((s) => s.key)]))].filter((k) => S.states.has(k));
+    if (bulk.dataset.bulk === 'ack') ackDialog(keys.filter((k) => S.states.has(k) && isProblem(S.states.get(k))));
+    else if (bulk.dataset.bulk === 'comment') commentDialog(keys.filter((k) => S.states.has(k)));
+    else if (bulk.dataset.bulk === 'recheck') api('POST', '/api/action', { action: 'recheck', keys: withServices() }).then((r) => { toast(`Recheck scheduled for ${r.scheduled}`, 'ok'); S.sel.clear(); refresh(); }).catch((x) => toast(esc(x.message), 'err'));
     else if (bulk.dataset.bulk === 'downtime') downtimeDialog(keys);
     else api('POST', '/api/action', { action: bulk.dataset.bulk, keys }).then(() => { toast(`${bulk.dataset.bulk === 'recheck' ? 'Recheck scheduled' : 'Done'} for ${keys.length}`, 'ok'); S.sel.clear(); refresh(); }).catch((x) => toast(esc(x.message), 'err'));
     return;

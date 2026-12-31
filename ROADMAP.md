@@ -201,9 +201,9 @@ subscriptions:
 
 ### 3.5 Bulk actions · P1
 
-- [ ] Problems, Hosts and Services get multi-select, with acknowledge, recheck, schedule downtime
+- [x] Problems, Hosts and Services get multi-select, with acknowledge, recheck, schedule downtime
       and comment.
-- [ ] The API accepts several keys or a filter in `/api/action`.
+- [x] The API accepts several keys or a filter in `/api/action`.
 
 ---
 
