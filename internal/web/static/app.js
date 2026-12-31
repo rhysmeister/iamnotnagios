@@ -561,12 +561,22 @@ function serviceGroupBars() {
     return `<div class="hm-group" data-go="#/servicegroup/${enc(g.name)}" style="cursor:pointer"><div class="hm-head">${dot(w)}<b>${esc(g.name)}</b><span class="dim small">${bad ? `${bad} of ${g.sts.length} failing` : `${g.sts.length} OK`}</span></div>${sbar(c)}</div>`;
   }).join('');
 }
+// Why a HARD state change was not notified (engine.Suppress* reasons).
+const SUPPRESSED = {
+  acked: ['acknowledged', 'Not notified: the problem was acknowledged'],
+  host_down: ['host down', 'Not notified: the host is down and its own alert covers this service'],
+};
+function suppressedTag(r) {
+  if (!r) return '';
+  const [l, t] = SUPPRESSED[r] || [r.replace(/_/g, ' '), 'Not notified: ' + r];
+  return ` <span class="tag" title="${esc(t)}">not notified · ${esc(l)}</span>`;
+}
 function timeline(evs) {
   if (!evs.length) return emptyBox('·', 'No events yet');
   return `<div class="tl">${evs.map((e) => {
     const st = e.type === 'state' || e.type === 'ack' ? e.to : '';
     let txt;
-    if (e.type === 'state') txt = `<b>${esc(e.key)}</b> ${e.from !== e.to ? `<span class="dim">${e.from} →</span> ` : ''}${pill(e.to)} ${e.state_type === 'SOFT' ? '<span class="tag soft">soft</span>' : ''}`;
+    if (e.type === 'state') txt = `<b>${esc(e.key)}</b> ${e.from !== e.to ? `<span class="dim">${e.from} →</span> ` : ''}${pill(e.to)} ${e.state_type === 'SOFT' ? '<span class="tag soft">soft</span>' : ''}${suppressedTag(e.suppressed)}`;
     else if (e.type === 'ack') txt = `<b>${esc(e.key)}</b> ${esc(e.message)} <span class="dim">by ${esc(e.user)}</span>`;
     else txt = `<span class="tag">${esc(e.type)}</span> ${esc(e.message)}${e.user ? ` <span class="dim">· ${esc(e.user)}</span>` : ''}`;
     return `<div class="tl-item ${st ? 's-' + st : ''}" ${e.key ? `data-go="${objLink(e.key)}" style="cursor:pointer"` : ''}><div class="t" title="${esc(dateTime(e.time))}">${clock(e.time)}</div><div class="d"></div><div class="x">${txt}${e.output ? `<div class="o">${esc(e.output)}</div>` : ''}</div></div>`;
@@ -885,9 +895,10 @@ function viewEvents() {
       let evs = base.concat(S.events.filter((e) => !seen.has(e.id)));
       evs = evs.filter((e) => !e.environment || inEnv(e.environment));
       if (S.f.etype === 'problems') evs = evs.filter((e) => e.type === 'state' && e.to !== 'OK');
+      else if (S.f.etype === 'suppressed') evs = evs.filter((e) => e.suppressed);
       else if (S.f.etype) evs = evs.filter((e) => e.type === S.f.etype);
       if (S.f.eq) { const t = S.f.eq.toLowerCase(); evs = evs.filter((e) => JSON.stringify(e).toLowerCase().includes(t)); }
-      return `<div class="filters">${seg('etype', [['', 'All'], ['state', 'State changes'], ['problems', 'Problems only'], ['notification', 'Notifications'], ['ack', 'Acks'], ['config', 'Config'], ['ssh', 'SSH'], ['system', 'System']], S.f.etype)}
+      return `<div class="filters">${seg('etype', [['', 'All'], ['state', 'State changes'], ['problems', 'Problems only'], ['notification', 'Notifications'], ['suppressed', 'Not notified'], ['ack', 'Acks'], ['config', 'Config'], ['ssh', 'SSH'], ['system', 'System']], S.f.etype)}
         <input type="search" placeholder="Filter events…" data-f="eq" value="${esc(S.f.eq || '')}"></div>
         <div class="card">${timeline(evs.slice(-500).reverse())}</div>`;
     },

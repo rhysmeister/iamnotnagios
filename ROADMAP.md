@@ -52,12 +52,12 @@ Pending→OK), and `HostDown` is worked out separately. Downtime, dependencies, 
 time periods, re-notification and escalation all add reasons to stay silent or to send again.
 Give them **one** place to live.
 
-- [ ] Extract `func (e *Engine) shouldNotify(ev, st) (bool, reason string)`, which returns *why*
+- [x] Extract `notifyDecision(ev, st) (notify bool, reason string)` (`internal/engine/decide.go`), which returns *why*
       a notification was suppressed (`acked`, `host_down`, later `downtime`, `unreachable`,
       `flapping`, `outside_period`).
-- [ ] Record suppressed notifications in the event log with their reason, so "why didn't I get
+- [x] Record suppressed notifications in the event log with their reason, so "why didn't I get
       paged?" can be answered in the UI.
-- [ ] Add table-driven tests that cover every reason, so later milestones only add rows.
+- [x] Add table-driven tests that cover every reason, so later milestones only add rows.
 
 ### 1.2 Versioned data directory · P0
 
