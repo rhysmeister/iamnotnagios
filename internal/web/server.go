@@ -82,7 +82,7 @@ func (s *Server) Handler() http.Handler {
 
 	h := func(pattern string, act auth.Action, fn func(http.ResponseWriter, *http.Request, *auth.User)) {
 		s.routes = append(s.routes, pattern)
-		var hd http.Handler = s.authed(act, fn)
+		var hd http.Handler = s.authedScope(act, routeScope(pattern), fn)
 		if !strings.HasPrefix(pattern, "GET ") {
 			hd = s.audited(pattern, hd) // everything that changes something
 		}
@@ -207,6 +207,11 @@ func (s *Server) secure(next http.Handler) http.Handler {
 }
 
 func (s *Server) authed(act auth.Action, fn func(http.ResponseWriter, *http.Request, *auth.User)) http.Handler {
+	return s.authedScope(act, auth.ScopeRead, fn)
+}
+
+// authedScope is authed for a route that needs an API token to have scope.
+func (s *Server) authedScope(act auth.Action, scope string, fn func(http.ResponseWriter, *http.Request, *auth.User)) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		var u auth.User
 		if b := bearer(r); b != "" {
@@ -219,6 +224,10 @@ func (s *Server) authed(act auth.Action, fn func(http.ResponseWriter, *http.Requ
 			r = r.WithContext(context.WithValue(r.Context(), tokenKey{}, tok))
 			if n := noteOf(r); n != nil {
 				n.user, n.auth = u.Username, "token:"+tok.Name
+			}
+			if !tok.Allows(scope) {
+				httpErr(w, http.StatusForbidden, fmt.Sprintf("token %q has scopes %s; this needs %s", tok.Name, strings.Join(tok.Scopes, ", "), scope))
+				return
 			}
 		} else {
 			c, err := r.Cookie(cookieName)

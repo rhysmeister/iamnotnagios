@@ -27,6 +27,10 @@ user-visible change. Before tagging a release, move them under a heading
   still there when the downtime ends is notified then. Operators and admins can schedule
   downtimes (new `downtime` permission).
 - The binary embeds the time zone database, so time zones work in minimal images.
+- **Token scopes**: an API token can be limited to `read`, `results:write`, `actions:write`,
+  `config:write` or `admin` (profile page, `iann token create -scopes`, `scopes` in
+  `POST /api/me/tokens`). Tokens without scopes, including existing ones, keep their user's full
+  rights.
 - **Audit log**: every request that changes something (configuration through the UI, API or
   Ansible, acks, comments, downtimes, rechecks, users, roles, tokens, SSH host keys, host
   registration) and every sign-in (password or OIDC, successful or not) and sign-out is recorded

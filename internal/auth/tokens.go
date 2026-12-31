@@ -32,6 +32,8 @@ type Token struct {
 	Created  time.Time `json:"created"`
 	Expires  time.Time `json:"expires,omitzero"` // zero: never
 	LastUsed time.Time `json:"last_used,omitzero"`
+	// Scopes limit the token (see Allows); empty: all its user may do.
+	Scopes []string `json:"scopes,omitempty"`
 }
 
 // Public is the token without its hash.
@@ -100,6 +102,16 @@ func ParseTTL(v string) (time.Duration, error) {
 // CreateToken makes a token for username; ttl 0 never expires. The secret
 // is returned once and never stored.
 func (s *Store) CreateToken(username, name string, ttl time.Duration) (string, Token, error) {
+	return s.CreateScopedToken(username, name, ttl, nil)
+}
+
+// CreateScopedToken makes a token limited to scopes (see ParseScopes);
+// none means unscoped.
+func (s *Store) CreateScopedToken(username, name string, ttl time.Duration, scopes []string) (string, Token, error) {
+	scopes, err := ParseScopes(scopes)
+	if err != nil {
+		return "", Token{}, err
+	}
 	name = strings.TrimSpace(name)
 	if name == "" || len(name) > 64 {
 		return "", Token{}, errors.New("give the token a name of up to 64 characters (what uses it, e.g. ansible)")
@@ -127,7 +139,7 @@ func (s *Store) CreateToken(username, name string, ttl time.Duration) (string, T
 	secret := TokenPrefix + base64.RawURLEncoding.EncodeToString(b)
 	id := make([]byte, 6)
 	_, _ = rand.Read(id)
-	t := &Token{ID: hex.EncodeToString(id), Name: name, Username: username, Hash: hashToken(secret), Created: time.Now()}
+	t := &Token{ID: hex.EncodeToString(id), Name: name, Username: username, Hash: hashToken(secret), Created: time.Now(), Scopes: scopes}
 	if ttl > 0 {
 		t.Expires = t.Created.Add(ttl)
 	}

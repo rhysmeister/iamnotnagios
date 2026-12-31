@@ -44,7 +44,7 @@ Usage:
   iann user add NAME [-role admin|operator|viewer] [-email E] [-env prod,dev]
   iann user passwd NAME           set a user's password
   iann user list
-  iann token create USER -name N [-expires 90d]
+  iann token create USER -name N [-expires 90d] [-scopes read,results:write,...]
                                   create an API token (for scripts and Ansible); printed once
   iann token list [USER]          list API tokens
   iann token revoke ID            revoke an API token
@@ -327,6 +327,7 @@ func cmdToken(args []string) error {
 	cfg := configFlag(fs)
 	name := fs.String("name", "", "what the token is for, e.g. ansible")
 	expires := fs.String("expires", "90d", "lifetime: 30d, 90d, 1y, 12h, or never")
+	scopes := fs.String("scopes", "", "limit the token: read, results:write, actions:write, config:write, admin (comma-separated; default: everything the user may do)")
 	pos := parseFlags(fs, args)
 	store, err := openUsers(*cfg)
 	if err != nil {
@@ -335,13 +336,13 @@ func cmdToken(args []string) error {
 	switch sub {
 	case "create":
 		if len(pos) != 1 || *name == "" {
-			return errors.New("usage: iann token create USER -name N [-expires 90d]")
+			return errors.New("usage: iann token create USER -name N [-expires 90d] [-scopes read,results:write]")
 		}
 		ttl, err := auth.ParseTTL(*expires)
 		if err != nil {
 			return err
 		}
-		secret, t, err := store.CreateToken(pos[0], *name, ttl)
+		secret, t, err := store.CreateScopedToken(pos[0], *name, ttl, []string{*scopes})
 		if err != nil {
 			return err
 		}
@@ -349,7 +350,11 @@ func cmdToken(args []string) error {
 		if !t.Expires.IsZero() {
 			exp = "expires " + t.Expires.Format("2006-01-02")
 		}
-		fmt.Fprintf(os.Stderr, "Token %s (%s) for %s, %s. It is shown only now:\n", t.Name, t.ID, t.Username, exp)
+		sc := "all of the user's rights"
+		if len(t.Scopes) > 0 {
+			sc = "scopes " + strings.Join(t.Scopes, ", ")
+		}
+		fmt.Fprintf(os.Stderr, "Token %s (%s) for %s, %s, %s. It is shown only now:\n", t.Name, t.ID, t.Username, sc, exp)
 		fmt.Println(secret)
 		return nil
 	case "list":
@@ -365,7 +370,11 @@ func cmdToken(args []string) error {
 			if !t.LastUsed.IsZero() {
 				used = t.LastUsed.Format("2006-01-02 15:04")
 			}
-			fmt.Printf("%-12s %-16s %-20s expires=%-10s used=%s\n", t.ID, t.Name, t.Username, exp, used)
+			sc := "all"
+			if len(t.Scopes) > 0 {
+				sc = strings.Join(t.Scopes, ",")
+			}
+			fmt.Printf("%-12s %-16s %-20s expires=%-10s used=%-16s scopes=%s\n", t.ID, t.Name, t.Username, exp, used, sc)
 		}
 		return nil
 	case "revoke":

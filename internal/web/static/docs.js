@@ -1269,6 +1269,20 @@ auth:
       ${dAPI}
       <h3>API tokens</h3>
       <p>Scripts and Ansible sign in with an <b>API token</b>. Create one on <a href="#/profile">your profile page</a> (<b>API tokens</b>) or with <code>iann token create USER -name ansible -expires 90d</code>; it is shown once. Send it as <code>Authorization: Bearer iann_…</code>. A token acts as its user, with that user's role and environments at the time it is used, so changing configuration needs an <b>admin</b>'s token. Tokens are stored hashed (<code>data/tokens.json</code>), can expire, are listed with when they were last used, and can be revoked on the profile page, with <code>iann token revoke ID</code>, or by an admin (<code>DELETE /api/tokens/ID</code>). Deleting or disabling the user stops their tokens. A token can't create tokens.</p>
+      <h3>Token scopes</h3>
+      <p>A token can be limited to less than its user may do, so a leaked cron-job token can't change the configuration. Tick scopes when you create it on the profile page, or pass <code>-scopes</code> to <code>iann token create</code>. A token with no scopes may do everything its user may; tokens made before scopes existed work as before. The user's role still applies: a <code>config:write</code> token of a viewer can't change anything.</p>
+      ${table(['Scope', 'Allows'], [
+        ['<code>read</code>', 'Every GET: states, events, configuration, downtimes, <code>/metrics</code>'],
+        ['<code>results:write</code>', 'Submitting passive check results, and nothing else. Not even reading, so the token reveals nothing'],
+        ['<code>actions:write</code>', 'Acknowledge, comment, recheck, run a check, schedule and end downtimes (<code>/api/action</code>, <code>/api/downtimes</code>), and read'],
+        ['<code>config:write</code>', 'Change and reload the configuration (<code>/api/v1/config</code>, the UI\'s objects, host registration, Kubernetes clusters), and read. Enough for the Ansible collection, except its <code>user</code> module'],
+        ['<code>admin</code>', 'Everything the user may do, as no scopes: users, tokens, SSH host keys, notification tests'],
+      ])}
+      ${code(`
+iann token create prometheus -name scrape -scopes read -expires 1y
+iann token create backup -name cron -scopes results:write -expires never
+`)}
+      <p>A request outside the token's scopes gets <code>403</code> with the scopes it has and the one it needed.</p>
       <h3>Endpoints</h3>
       ${table(['Request', 'Does'], [
         ['<code>GET /api/v1/config</code>', 'Every kind and section: how many objects, how many the API manages, where sections are set'],
@@ -1434,7 +1448,7 @@ server:
       <p><code>GET /metrics</code> serves every check's state and performance data, plus IANN's own internals, in the Prometheus text format. Prometheus keeps the history and Grafana draws the graphs. Any plugin that prints perfdata becomes a graph, with no time-series database in IANN.</p>
       ${dMetrics}
       <h3>Scraping</h3>
-      <p>The endpoint needs an API token for a user with the <b>view</b> permission. A viewer restricted to some environments sees only those. Create a user such as <code>prometheus</code> with the viewer role, give it a token with <code>iann token create prometheus -name scrape</code> (or sign in as it: <b>Profile</b> → <b>API tokens</b>), and save the token in a file Prometheus can read:</p>
+      <p>The endpoint needs an API token for a user with the <b>view</b> permission. A viewer restricted to some environments sees only those. Create a user such as <code>prometheus</code> with the viewer role, give it a token with <code>iann token create prometheus -name scrape -scopes read</code> (or sign in as it: <b>Profile</b> → <b>API tokens</b>), and save the token in a file Prometheus can read:</p>
       ${code(`
 scrape_configs:
   - job_name: iann
@@ -1575,7 +1589,7 @@ curl -s -H "Authorization: Bearer $IANN_TOKEN" \\
         ['<code>iann test KEY</code>', 'Run one check now and explain the result'],
         ['<code>iann list</code>', 'List every check, its environment and where it runs'],
         ['<code>iann user add|passwd|list</code>', 'Manage users offline'],
-        ['<code>iann token create USER -name N [-expires 90d]</code>', 'Create an API token (printed once); <code>-expires never</code> for none'],
+        ['<code>iann token create USER -name N [-expires 90d] [-scopes S]</code>', 'Create an API token (printed once); <code>-expires never</code> for none; <code>-scopes</code> limits it (see Token scopes)'],
         ['<code>iann token list [USER]</code> / <code>iann token revoke ID</code>', 'List or revoke API tokens; a running server picks the change up at once'],
         ['<code>iann downtime add KEY... -for 2h | -until T [-comment C] [-no-services]</code>', 'Silence hosts or services; a running server applies it within seconds'],
         ['<code>iann downtime list</code> / <code>iann downtime remove ID</code>', 'List downtimes in effect and to come; end an ad-hoc one now'],

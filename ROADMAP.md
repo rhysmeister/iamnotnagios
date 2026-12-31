@@ -271,8 +271,10 @@ curl -H "Authorization: Bearer $IANN_TOKEN" -X POST $IANN_URL/api/v1/results \
       cron job's token can't change config.
 - [ ] Add `iann submit HOST/SERVICE STATUS "output"` for scripts, and a ping URL for the simplest
       cron jobs (`/api/v1/ping/{token}`: success on hit, `/fail` for failure).
-- [ ] Add the token scopes themselves (`read`, `results:write`, `config:write`, `admin`), which is
-      also needed for M4.2 and M6.
+- [x] Add the token scopes themselves (`read`, `results:write`, `config:write`, `admin`), which is
+      also needed for M4.2 and M6. Added `actions:write` too (ack, comment, recheck, downtimes)
+      for ChatOps bots. Existing tokens stay unscoped, with their user's full rights (open
+      question 3, decided).
 
 ---
 
@@ -359,8 +361,8 @@ Decide these before the milestone that needs them starts.
    JSON lines are easy to inspect and back up. A database makes range queries simpler.
 2. **Downtime storage (M2.1):** should ad-hoc downtimes live in `data/downtimes.yaml` (config-like,
    visible in diffs) or in state (runtime-only, like acks)?
-3. **Token scopes (M5.1):** add scopes to existing tokens as `admin` (backward compatible), or require
-   them to be issued again?
+3. ~~**Token scopes (M5.1):** add scopes to existing tokens as `admin` (backward compatible), or require
+   them to be issued again?~~ Decided: existing tokens stay unscoped, which means `admin`.
 4. **Is UNREACHABLE a new status value** (that changes `/metrics`, templates and the UI colours),
    or a flag on DOWN? Nagios makes it a state; a flag is less disruptive.
 5. **Config `version:` (M1.2, deferred to M7.3):** should it go only in the main `iann.yaml`,
