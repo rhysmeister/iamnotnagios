@@ -190,6 +190,11 @@ notifications keep failing or the state can't be saved. `GET /api/health` return
 reasons (`?live=1` for liveness probes, `?verbose=1` for numbers), and `server.heartbeat` pings
 a dead man's switch while IANN is healthy.
 
+**Audit log**: every change, from the UI, the API, Ansible or a sign-in, is recorded with the
+user, how they authenticated (session, `token:NAME`, password or OIDC), their IP, a summary
+and the result, in `data/audit.log`. Admins read it on the Audit log page or with
+`GET /api/v1/audit`.
+
 **Prometheus metrics**: `GET /metrics` exports every check's state, its perfdata (with
 thresholds) and IANN's internals, for an API token (or anyone, with `server.metrics.public`).
 Import `contrib/grafana/iann-dashboard.json` into Grafana for graphs.
@@ -273,7 +278,7 @@ Config path: `-c`, `$IANN_CONFIG`, `./iann.yaml`, then `/etc/iann/iann.yaml`.
   (SSE needs proxy buffering disabled; IANN sends `X-Accel-Buffering: no`).
 
 The data directory holds `users.json`, `sessions.json` (hashed tokens), `tokens.json` (API tokens,
-hashed), `state.json` (states + event log), `downtimes.json` (ad-hoc downtimes) and `ssh/` (IANN's key, trusted and pending host keys),
+hashed), `state.json` (states + event log), `downtimes.json` (ad-hoc downtimes), `audit.log` (who changed what; rotated at 10 MiB) and `ssh/` (IANN's key, trusted and pending host keys),
 plus the configuration IANN writes itself: `objects.yaml` (the UI's forms, the API and Ansible),
 `hosts.yaml` (host wizard) and `kubernetes.yaml` (Add cluster).
 

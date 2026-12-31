@@ -56,6 +56,7 @@ const I = {
   x: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round"><path d="M18 6 6 18M6 6l12 12"/></svg>',
   q: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round"><path d="M9.1 9a3 3 0 0 1 5.8 1c0 2-3 3-3 3M12 17h.01"/></svg>',
   play: '<svg viewBox="0 0 24 24" fill="currentColor"><path d="M7 4v16l13-8z"/></svg>',
+  shield: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z"/><path d="M9 12l2 2 4-4"/></svg>',
   clock: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round"><circle cx="12" cy="12" r="9"/><path d="M12 7v5l3 2"/></svg>',
   book: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M2 4h6a4 4 0 0 1 4 4v13a3 3 0 0 0-3-3H2z"/><path d="M22 4h-6a4 4 0 0 0-4 4v13a3 3 0 0 1 3-3h7z"/></svg>',
   wrench: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M14.7 6.3a1 1 0 0 0 0 1.4l1.6 1.6a1 1 0 0 0 1.4 0l3.8-3.8a6 6 0 0 1-7.9 7.9l-6.9 6.9a2.1 2.1 0 0 1-3-3l6.9-6.9a6 6 0 0 1 7.9-7.9z"/></svg>',
@@ -342,6 +343,7 @@ function renderChrome() {
     can('view_config') ? navItem('#/config', I.config, 'Configuration', cfgB) : '',
     navItem('#/notifications', I.mail, 'Notifications'),
     can('manage_users') ? navItem('#/users', I.users, 'Users') : '',
+    can('manage_users') ? navItem('#/audit', I.shield, 'Audit log') : '',
     '<div class="sep"></div>',
     navItem('#/docs', I.book, 'Documentation'),
   ].join('');
@@ -415,6 +417,7 @@ const routes = [
   [/^#\/config$/, () => viewConfig()],
   [/^#\/notifications$/, () => viewNotifications()],
   [/^#\/users$/, () => viewUsers()],
+  [/^#\/audit$/, () => viewAudit()],
   [/^#\/profile$/, () => viewProfile()],
   [/^#\/docs(?:\/([\w-]+))?$/, (m) => viewDocs(m[1])],
   [/^#\/k8s\/?$/, () => viewK8s()],
@@ -946,6 +949,44 @@ function viewDowntimes() {
         return `<tr><td>${d.active ? '<span class="tag warn">in effect</span>' : '<span class="tag">upcoming</span>'}</td><td><b>${esc(d.name)}</b>${d.comment ? `<div class="dim small">${esc(d.comment)}</div>` : ''}</td><td>${what}</td><td class="small">${when}</td><td>${src}</td><td style="text-align:right">${act}</td></tr>`;
       };
       return intro + `<div class="card"><div class="table-wrap"><table class="tbl"><thead><tr><th></th><th>Downtime</th><th>Covers</th><th>Window</th><th>Source</th><th></th></tr></thead><tbody>${list.map(row).join('')}</tbody></table></div></div>`;
+    },
+  };
+}
+
+// ───────────────────────────────────────────────────────────── audit
+const AUDIT_GROUPS = [['', 'All'], ['login', 'Sign-ins'], ['config.', 'Configuration'], ['ack', 'Acks'], ['downtime.', 'Downtimes'], ['recheck', 'Rechecks'], ['user.', 'Users'], ['token.', 'Tokens'], ['ssh.', 'SSH keys']];
+function viewAudit() {
+  S.f.asince = S.f.asince || '7d';
+  S.f.aact = S.f.aact || '';
+  const load = () => {
+    const since = S.f.asince;
+    S.cache.auditSince = since;
+    api('GET', '/api/v1/audit?limit=5000' + (since !== 'all' ? '&since=' + enc(since) : ''))
+      .then((d) => { if (S.f.asince === since) { S.cache.audit = d; refresh(); } }).catch((e) => toast(esc(e.message), 'err'));
+  };
+  return {
+    head: pageHead('Audit log', 'Who did what, from where: sign-ins, configuration changes, acks, downtimes, rechecks, users, tokens and SSH host keys.'),
+    mount() { S.cache.audit = null; load(); },
+    body() {
+      if (S.cache.auditSince !== S.f.asince) { S.cache.audit = null; load(); }
+      let list = S.cache.audit;
+      const filters = `<div class="filters">${seg('aact', AUDIT_GROUPS, S.f.aact)}
+        ${seg('asince', [['24h', '24h'], ['7d', '7 days'], ['30d', '30 days'], ['all', 'All']], S.f.asince)}
+        ${seg('afail', [['', 'Any result'], ['1', 'Failed only']], S.f.afail || '')}
+        <input type="search" placeholder="User, IP, target…" data-f="aq" value="${esc(S.f.aq || '')}"></div>`;
+      const intro = `<p class="muted small">Kept in <code>data/audit.log</code> (JSON lines, rotated at 10 MiB, 5 files kept) and served by <code>GET /api/v1/audit</code>. See <a href="#/docs/audit">Documentation → Audit log</a>.</p>`;
+      if (!list) return intro + filters + `<div class="card"><div class="card-b">${spinner}</div></div>`;
+      const a = S.f.aact;
+      if (a) list = list.filter((e) => e.action === a || (a.endsWith('.') && e.action.startsWith(a)));
+      if (S.f.afail) list = list.filter((e) => !e.ok);
+      if (S.f.aq) { const t = S.f.aq.toLowerCase(); list = list.filter((e) => JSON.stringify(e).toLowerCase().includes(t)); }
+      if (!list.length) return intro + filters + `<div class="card">${emptyBox('🛡', 'Nothing recorded that matches')}</div>`;
+      const row = (e) => `<tr><td class="small nowrap">${dateTime(e.time)}</td><td>${e.user ? `<b>${esc(e.user)}</b>` : '<span class="dim">–</span>'}<div class="dim small mono">${esc(e.auth || '')}</div></td>
+        <td class="mono small">${esc(e.ip || '')}</td><td><span class="tag">${esc(e.action)}</span></td><td class="mono small">${esc(e.target || '')}</td>
+        <td class="small">${esc(e.detail || '')}</td><td>${e.ok ? '<span class="tag ok">ok</span>' : `<span class="tag crit">${e.status || 'failed'}</span>`}</td></tr>`;
+      const shown = list.slice(0, 1000);
+      return intro + filters + `<div class="card"><div class="table-wrap"><table class="tbl"><thead><tr><th>Time</th><th>User</th><th>From</th><th>Action</th><th>Target</th><th>Detail</th><th>Result</th></tr></thead><tbody>${shown.map(row).join('')}</tbody></table></div>
+        ${list.length > shown.length ? `<div class="card-b dim small">Showing the newest ${shown.length} of ${list.length}. Narrow the filters, or use <code>GET /api/v1/audit</code>.</div>` : ''}</div>`;
     },
   };
 }

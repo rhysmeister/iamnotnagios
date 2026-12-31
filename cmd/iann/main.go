@@ -19,6 +19,7 @@ import (
 	"syscall"
 	"time"
 
+	"github.com/iann/iann/internal/audit"
 	"github.com/iann/iann/internal/auth"
 	"github.com/iann/iann/internal/config"
 	"github.com/iann/iann/internal/engine"
@@ -561,7 +562,12 @@ func cmdServe(args []string) error {
 		addr = *listen
 	}
 	tlsOn := m.Cfg.Server.TLSCert != "" && m.Cfg.Server.TLSKey != ""
-	srv := &web.Server{Engine: eng, Users: users, SSH: ssh, Notifier: notifier, Secure: tlsOn, Version: version}
+	auditLog, err := audit.Open(dd)
+	if err != nil {
+		return fmt.Errorf("audit log: %w", err)
+	}
+	defer auditLog.Close()
+	srv := &web.Server{Engine: eng, Users: users, SSH: ssh, Notifier: notifier, Secure: tlsOn, Version: version, Audit: auditLog}
 	hs := &http.Server{Addr: addr, Handler: srv.Handler(), ReadHeaderTimeout: 10 * time.Second, IdleTimeout: 120 * time.Second}
 	go func() {
 		<-ctx.Done()

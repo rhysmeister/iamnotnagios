@@ -238,11 +238,11 @@ subscriptions:
 
 ### 4.3 Audit log · P1
 
-- [ ] Add an append-only `data/audit.log` (JSON lines) that records: config changes (UI, API or
+- [x] Add an append-only `data/audit.log` (JSON lines) that records: config changes (UI, API or
       Ansible, with a diff summary), acks, downtimes, rechecks, user, role and token changes,
       logins (successful and failed, local and OIDC) and SSH host-key approvals.
-- [ ] Each entry records the user, the auth method (session, token name or OIDC) and the source IP.
-- [ ] Add an Audit page for admins with filters, plus `GET /api/v1/audit`. Rotate by size.
+- [x] Each entry records the user, the auth method (session, token name or OIDC) and the source IP.
+- [x] Add an Audit page for admins with filters, plus `GET /api/v1/audit`. Rotate by size.
 
 ---
 

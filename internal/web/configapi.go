@@ -419,6 +419,11 @@ func (s *Server) apiObjectPut(w http.ResponseWriter, r *http.Request, u *auth.Us
 		return
 	}
 	after, _ := doc.Get(k.Name, name)
+	summary := changedFields(asMap(before), asMap(after))
+	if created {
+		summary = "created"
+	}
+	auditAs(r, "", k.Name+"/"+name, summary+dryRunNote(r))
 	resp := map[string]any{"changed": changed, "created": created, "kind": k.Name, "name": name, "object": redactObj(k.Name, after),
 		"diff": map[string]string{"before": objects.YAML(redactObj(k.Name, before), k.Type), "after": objects.YAML(redactObj(k.Name, after), k.Type)}}
 	if !changed {
@@ -613,6 +618,11 @@ func (s *Server) sectionWrite(w http.ResponseWriter, r *http.Request, u *auth.Us
 		return
 	}
 	after := doc.Section(sec.Name)
+	if bo == nil && len(obj) == 0 {
+		auditAs(r, "", "settings/"+sec.Name, "unchanged"+dryRunNote(r))
+	} else {
+		auditAs(r, "", "settings/"+sec.Name, changedFields(orEmpty(bo), asMap(after))+dryRunNote(r))
+	}
 	resp := map[string]any{"changed": changed, "section": sec.Name, "object": redactObj(sec.Name, after),
 		"diff": map[string]string{"before": objects.YAML(redactObj(sec.Name, bo), sec.Type), "after": objects.YAML(redactObj(sec.Name, after), sec.Type)}}
 	if !changed {

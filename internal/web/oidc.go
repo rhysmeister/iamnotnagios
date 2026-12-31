@@ -29,6 +29,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/iann/iann/internal/audit"
 	"github.com/iann/iann/internal/auth"
 	"github.com/iann/iann/internal/config"
 	"github.com/iann/iann/internal/engine"
@@ -116,14 +117,14 @@ func (s *Server) authMethods(w http.ResponseWriter, r *http.Request) {
 func (s *Server) oidcLogin(w http.ResponseWriter, r *http.Request) {
 	o := s.oidcConfig()
 	if o == nil {
-		s.oidcFail(w, "single sign-on is not configured")
+		s.oidcFail(w, r, "single sign-on is not configured")
 		return
 	}
 	a := s.oidc()
 	meta, err := a.provider(o.Issuer).discover(r.Context(), a.client)
 	if err != nil {
 		log.Printf("oidc: %v", err)
-		s.oidcFail(w, "the identity provider can't be reached: "+err.Error())
+		s.oidcFail(w, r, "the identity provider can't be reached: "+err.Error())
 		return
 	}
 	st := oidcState{nonce: randToken(), verifier: randToken(), redirect: s.oidcRedirect(o, r), expires: time.Now().Add(oidcFlowTTL)}
@@ -181,7 +182,7 @@ func (s *Server) oidcRedirect(o *config.OIDC, r *http.Request) string {
 func (s *Server) oidcCallback(w http.ResponseWriter, r *http.Request) {
 	o := s.oidcConfig()
 	if o == nil {
-		s.oidcFail(w, "single sign-on is not configured")
+		s.oidcFail(w, r, "single sign-on is not configured")
 		return
 	}
 	a := s.oidc()
@@ -194,7 +195,7 @@ func (s *Server) oidcCallback(w http.ResponseWriter, r *http.Request) {
 	delete(a.pending, state)
 	a.mu.Unlock()
 	if err != nil || state == "" || c.Value != state || !ok || time.Now().After(st.expires) {
-		s.oidcFail(w, "the sign-in expired or was started in another browser: try again")
+		s.oidcFail(w, r, "the sign-in expired or was started in another browser: try again")
 		return
 	}
 	if e := q.Get("error"); e != "" {
@@ -202,14 +203,14 @@ func (s *Server) oidcCallback(w http.ResponseWriter, r *http.Request) {
 		if d := q.Get("error_description"); d != "" {
 			msg += ": " + d
 		}
-		s.oidcFail(w, "the identity provider refused the sign-in ("+msg+")")
+		s.oidcFail(w, r, "the identity provider refused the sign-in ("+msg+")")
 		return
 	}
 	ip := clientIP(r)
 	ext, groups, err := s.oidcExchange(r.Context(), o, st, q.Get("code"))
 	if err != nil {
 		log.Printf("oidc: sign-in from %s failed: %v", ip, err)
-		s.oidcFail(w, "single sign-on failed: "+err.Error())
+		s.oidcFail(w, r, "single sign-on failed: "+err.Error())
 		return
 	}
 	role := auth.Role(o.RoleFor(groups))
@@ -217,7 +218,7 @@ func (s *Server) oidcCallback(w http.ResponseWriter, r *http.Request) {
 	if err != nil {
 		log.Printf("oidc: refused %q (groups %v) from %s: %v", ext.Username, groups, ip, err)
 		s.Engine.AddEvent(engine.Event{Type: "system", User: ext.Username, Message: "SSO sign-in refused: " + err.Error()})
-		s.oidcFail(w, err.Error())
+		s.oidcFail(w, r, err.Error(), ext.Username)
 		return
 	}
 	if created {
@@ -227,6 +228,11 @@ func (s *Server) oidcCallback(w http.ResponseWriter, r *http.Request) {
 	http.SetCookie(w, &http.Cookie{Name: cookieName, Value: tok, Path: "/", HttpOnly: true, Secure: s.Secure,
 		SameSite: http.SameSiteStrictMode, MaxAge: int(s.Users.TTL.Seconds())})
 	s.Engine.AddEvent(engine.Event{Type: "system", User: u.Username, Message: "logged in with SSO from " + ip})
+	detail := ""
+	if created {
+		detail = "account created (" + string(u.Role) + ")"
+	}
+	s.audit(audit.Entry{User: u.Username, Auth: "oidc", IP: ip, Action: "login", Detail: detail, Status: http.StatusOK, OK: true})
 	s.oidcFinish(w, "/")
 }
 
@@ -240,8 +246,14 @@ func (s *Server) oidcFinish(w http.ResponseWriter, to string) {
 	fmt.Fprintf(w, `<!DOCTYPE html><html><head><meta charset="utf-8"><meta http-equiv="refresh" content="0;url=%s"><title>Signing in…</title></head><body><p>Signing in… <a href="%s">Continue</a></p></body></html>`, t, t)
 }
 
-// oidcFail returns to the sign-in page, which shows msg.
-func (s *Server) oidcFail(w http.ResponseWriter, msg string) {
+// oidcFail records a failed single sign-on and returns to the sign-in page,
+// which shows msg.
+func (s *Server) oidcFail(w http.ResponseWriter, r *http.Request, msg string, user ...string) {
+	e := audit.Entry{Auth: "oidc", IP: clientIP(r), Action: "login", Detail: msg, Status: http.StatusUnauthorized}
+	if len(user) > 0 {
+		e.User = user[0]
+	}
+	s.audit(e)
 	s.oidcFinish(w, "/?sso_error="+url.QueryEscape(msg))
 }
 
