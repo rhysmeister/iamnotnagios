@@ -316,9 +316,10 @@ in full every 30 seconds, and per-object history is short.
 
 ### 7.2 Backup and restore · P1
 
-- [ ] `iann backup -o iann-backup.tar.gz` and `iann restore`, which cover the config, the data
+- [x] `iann backup -o iann-backup.tar.gz` and `iann restore`, which cover the config, the data
       directory, SSH trust and the (encrypted) secrets references, and check the version with M1.2.
-- [ ] Docs: what to back up, how to move IANN to a new server, and a warm-standby recipe.
+      *Secrets in environment variables are references only: the docs say to set them again.*
+- [x] Docs: what to back up, how to move IANN to a new server, and a warm-standby recipe.
 
 ### 7.3 The 1.0 stability promise · P0
 

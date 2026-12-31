@@ -255,6 +255,9 @@ iann user add NAME -role operator -email a@b.c -env prod,staging
 iann user passwd NAME | iann user list
 iann downtime add web01 -for 2h -comment "reboot"
 iann downtime list | iann downtime remove ID
+iann submit db01/backup OK "done"   send a passive result ($IANN_URL, $IANN_TOKEN)
+iann backup -o iann.tar.gz          configuration + data directory in one file (mode 0600)
+iann restore -to /etc/iann FILE     restore it (IANN stopped; -list shows what it holds)
 iann ssh-key               print IANN's public key
 iann ssh-install HOST      install the key using a one-time password
 iann k8s contexts          list kubeconfig contexts and whether they are monitored
