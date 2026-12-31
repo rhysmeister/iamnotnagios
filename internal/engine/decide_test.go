@@ -57,12 +57,17 @@ func TestNotifyDecision(t *testing.T) {
 
 type fakeNotifier struct {
 	mu   sync.Mutex
-	sent []Event
+	sent []Event // state changes
+	acks []Event // acknowledgements (for states: [ACK])
 }
 
 func (f *fakeNotifier) Notify(ev Event, _ State, _ *config.Model) {
 	f.mu.Lock()
-	f.sent = append(f.sent, ev)
+	if ev.Type == "ack" {
+		f.acks = append(f.acks, ev)
+	} else {
+		f.sent = append(f.sent, ev)
+	}
 	f.mu.Unlock()
 }
 func (f *fakeNotifier) Reload(*config.Model) {}

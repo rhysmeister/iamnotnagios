@@ -35,6 +35,8 @@ type Alert struct {
 	Changes      int       `json:"changes"`              // state changes in the roll-up window (1 when immediate)
 	Notification int       `json:"notification"`         // 1 for the first notification of this problem, 2, 3… for repeats (renotify)
 	Escalation   int       `json:"escalation,omitempty"` // the escalation tier (1 for the first) this was sent to
+	By           string    `json:"by,omitempty"`         // ACKNOWLEDGED: who acknowledged it
+	Comment      string    `json:"comment,omitempty"`    // ACKNOWLEDGED: their comment
 	Time         time.Time `json:"time"`
 }
 
@@ -68,6 +70,9 @@ func buildMessage(m *config.Model, s *config.Subscription, list []item, changes 
 		}
 		a.Notification = max(it.N, 1)
 		a.Escalation = it.Tier
+		if it.Ev.Type == "ack" {
+			a.By, a.Comment = it.Ev.User, it.St.AckComment
+		}
 		if it.St.Kind == "service" {
 			a.Service = it.St.Name
 		}

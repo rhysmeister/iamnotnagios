@@ -4,6 +4,8 @@ package engine
 
 import (
 	"context"
+	crand "crypto/rand"
+	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -12,6 +14,7 @@ import (
 	"math/rand"
 	"os"
 	"path/filepath"
+	"slices"
 	"sort"
 	"strings"
 	"sync"
@@ -75,6 +78,9 @@ type State struct {
 	AckBy           string        `json:"ack_by,omitempty"`
 	AckComment      string        `json:"ack_comment,omitempty"`
 	AckTime         time.Time     `json:"ack_time,omitempty"`
+	AckExpires      time.Time     `json:"ack_expires,omitempty"`    // zero: until the problem recovers
+	AckNotSticky    bool          `json:"ack_not_sticky,omitempty"` // a change of severity removes the ack
+	Comments        []Comment     `json:"comments,omitempty"`
 	History         []Point       `json:"history,omitempty"`
 	Running         bool          `json:"running"`
 	HostDown        bool          `json:"host_down"`
@@ -691,6 +697,7 @@ func (e *Engine) process(o *config.Object, r status.Result) {
 	now := time.Now()
 	st.Running = false
 	prev, prevType := st.Status, st.StateType
+	before := prev
 	st.LastCheck = now
 	st.Output, st.LongOutput, st.Perfdata, st.Stderr = r.Output, r.LongOutput, r.Perfdata, r.Stderr
 	st.Perf = status.ParsePerfdata(r.Perfdata)
@@ -715,7 +722,7 @@ func (e *Engine) process(o *config.Object, r status.Result) {
 			}
 		}
 		st.Status, st.StateType, st.Attempt = status.OK, "HARD", 1
-		st.Acked, st.AckBy, st.AckComment = false, "", ""
+		st.Acked, st.AckBy, st.AckComment, st.AckExpires, st.AckNotSticky = false, "", "", time.Time{}, false
 	case prev == status.OK || prev == status.Pending:
 		st.LastStateChange = now
 		st.Status, st.Attempt = newSt, 1
@@ -750,6 +757,12 @@ func (e *Engine) process(o *config.Object, r status.Result) {
 		}
 	}
 
+	if st.Acked && st.AckNotSticky && isProblem(st.Status) && st.Status != before {
+		// A non-sticky ack covers one severity only.
+		st.Acked, st.AckBy, st.AckComment, st.AckExpires, st.AckNotSticky = false, "", "", time.Time{}, false
+		e.addEventLocked(Event{Type: "ack", Key: o.Key, Kind: o.Kind, Host: o.Host, Name: o.Name, Env: o.Environment, From: before, To: st.Status, Time: now,
+			Message: fmt.Sprintf("acknowledgement removed: now %s (it was not sticky)", st.Status)})
+	}
 	interval := o.Interval
 	if st.StateType == "SOFT" && st.Status != status.OK {
 		interval = o.RetryInterval
@@ -980,31 +993,149 @@ func (e *Engine) RecheckHostPort(hostPort string) {
 	e.Recheck(keys...)
 }
 
-// Ack acknowledges a problem; notifications are suppressed until recovery.
+// AckOptions are the choices made when acknowledging a problem.
+type AckOptions struct {
+	Comment string
+	Expires time.Time // zero: until the problem recovers
+	Sticky  bool      // keep the ack when the severity changes (WARNING ↔ CRITICAL)
+}
+
+// Ack acknowledges a problem (sticky, until it recovers) or removes the
+// acknowledgement.
 func (e *Engine) Ack(key, user, comment string, ack bool) error {
+	if !ack {
+		return e.Unack(key, user)
+	}
+	return e.AckWith(key, user, AckOptions{Comment: comment, Sticky: true})
+}
+
+// AckWith acknowledges a problem: its notifications stop until it recovers,
+// the ack expires or (not sticky) its severity changes. Subscriptions with
+// states: [ACK] are told.
+func (e *Engine) AckWith(key, user string, opt AckOptions) error {
+	e.mu.Lock()
+	st, ok := e.states[key]
+	if !ok {
+		e.mu.Unlock()
+		return fmt.Errorf("unknown object %q", key)
+	}
+	if st.Status == status.OK || st.Status == status.Pending {
+		e.mu.Unlock()
+		return fmt.Errorf("%s is not in a problem state", key)
+	}
+	if !opt.Expires.IsZero() && !opt.Expires.After(time.Now()) {
+		e.mu.Unlock()
+		return fmt.Errorf("the acknowledgement would already have expired")
+	}
+	now := time.Now()
+	st.Acked, st.AckBy, st.AckComment, st.AckTime = true, user, opt.Comment, now
+	st.AckExpires, st.AckNotSticky = opt.Expires, !opt.Sticky
+	msg := "acknowledged"
+	if opt.Comment != "" {
+		msg += ": " + opt.Comment
+	}
+	if !opt.Expires.IsZero() {
+		msg += fmt.Sprintf(" (until %s)", opt.Expires.Local().Format("Mon 15:04"))
+	}
+	e.dirty[key] = true
+	ev := Event{Type: "ack", Key: key, Kind: st.Kind, Host: st.Host, Name: st.Name, Env: st.Environment, From: st.Status, To: st.Status, User: user, Message: msg, Time: now, Output: st.Output}
+	e.addEventLocked(ev)
+	snap := *st
+	if e.model != nil {
+		if o := e.model.ObjByKey[key]; o != nil {
+			e.flagsLocked(o, &snap)
+		}
+	}
+	m, n := e.model, e.Notifier
+	e.mu.Unlock()
+	if n != nil {
+		n.Notify(ev, snap, m)
+	}
+	return nil
+}
+
+// Unack removes an acknowledgement.
+func (e *Engine) Unack(key, user string) error {
 	e.mu.Lock()
 	defer e.mu.Unlock()
 	st, ok := e.states[key]
 	if !ok {
 		return fmt.Errorf("unknown object %q", key)
 	}
-	if ack && (st.Status == status.OK || st.Status == status.Pending) {
-		return fmt.Errorf("%s is not in a problem state", key)
-	}
-	st.Acked = ack
-	msg := "removed acknowledgement"
-	if ack {
-		st.AckBy, st.AckComment, st.AckTime = user, comment, time.Now()
-		msg = "acknowledged"
-		if comment != "" {
-			msg += ": " + comment
+	st.Acked, st.AckBy, st.AckComment, st.AckExpires, st.AckNotSticky = false, "", "", time.Time{}, false
+	e.dirty[key] = true
+	e.addEventLocked(Event{Type: "ack", Key: key, Kind: st.Kind, Host: st.Host, Name: st.Name, Env: st.Environment, From: st.Status, To: st.Status, User: user, Message: "removed acknowledgement"})
+	return nil
+}
+
+// expireAcksLocked removes acknowledgements whose time is up. A problem
+// nobody was told about is then held as "acked", so releaseHeldLocked
+// notifies it.
+func (e *Engine) expireAcksLocked(now time.Time) {
+	for k, st := range e.states {
+		if !st.Acked || st.AckExpires.IsZero() || now.Before(st.AckExpires) {
+			continue
 		}
-	} else {
-		st.AckBy, st.AckComment = "", ""
+		st.Acked, st.AckBy, st.AckComment, st.AckExpires, st.AckNotSticky = false, "", "", time.Time{}, false
+		if hardProblem(st) && !st.Notified {
+			st.Held = SuppressAcked
+		}
+		e.dirty[k] = true
+		e.addEventLocked(Event{Type: "ack", Key: k, Kind: st.Kind, Host: st.Host, Name: st.Name, Env: st.Environment, From: st.Status, To: st.Status, Time: now, Message: "acknowledgement expired"})
+	}
+}
+
+// Comment is a note on a host or service, kept with its state and logged.
+type Comment struct {
+	ID   string    `json:"id"`
+	Time time.Time `json:"time"`
+	User string    `json:"user"`
+	Text string    `json:"text"`
+}
+
+const maxComments = 50
+
+// AddComment adds a comment to an object.
+func (e *Engine) AddComment(key, user, text string) (Comment, error) {
+	text = strings.TrimSpace(text)
+	if text == "" {
+		return Comment{}, fmt.Errorf("the comment is empty")
+	}
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	st, ok := e.states[key]
+	if !ok {
+		return Comment{}, fmt.Errorf("unknown object %q", key)
+	}
+	b := make([]byte, 6)
+	_, _ = crand.Read(b)
+	c := Comment{ID: hex.EncodeToString(b), Time: time.Now(), User: user, Text: text}
+	st.Comments = append(st.Comments, c)
+	if len(st.Comments) > maxComments {
+		st.Comments = st.Comments[len(st.Comments)-maxComments:]
 	}
 	e.dirty[key] = true
-	e.addEventLocked(Event{Type: "ack", Key: key, Kind: st.Kind, Host: st.Host, Name: st.Name, Env: st.Environment, From: st.Status, To: st.Status, User: user, Message: msg})
-	return nil
+	e.addEventLocked(Event{Type: "comment", Key: key, Kind: st.Kind, Host: st.Host, Name: st.Name, Env: st.Environment, From: st.Status, To: st.Status, User: user, Message: text})
+	return c, nil
+}
+
+// DeleteComment removes a comment from an object.
+func (e *Engine) DeleteComment(key, id, user string) error {
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	st, ok := e.states[key]
+	if !ok {
+		return fmt.Errorf("unknown object %q", key)
+	}
+	for i, c := range st.Comments {
+		if c.ID == id {
+			st.Comments = slices.Delete(st.Comments, i, i+1)
+			e.dirty[key] = true
+			e.addEventLocked(Event{Type: "comment", Key: key, Kind: st.Kind, Host: st.Host, Name: st.Name, Env: st.Environment, From: st.Status, To: st.Status, User: user, Message: "deleted comment: " + c.Text})
+			return nil
+		}
+	}
+	return fmt.Errorf("no comment %q on %s", id, key)
 }
 
 // Snapshot is a consistent copy of the model and states.

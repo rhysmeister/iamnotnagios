@@ -291,6 +291,18 @@
     ${arrow('M249 146 C300 130 320 96 352 86', { col: 'crit', dashed: true })}${dot(360, 82, C.crit, 9)}${label(350, 205, 'Wed 08:00: sent (catch_up)', 'd-note', 'start')}`,
   'A subscription with period: business-hours sends only inside it. With catch_up: true, problems still open when the period begins are sent then.');
 
+  const dAck = svg(960, 220, `
+    ${box(20, 80, 160, 66, 'HARD problem', ['notified'], C.crit)}
+    ${box(250, 80, 190, 66, 'Acknowledged', ['by alice · “on it”', 'no repeats or escalation'], C.acc)}
+    ${line(180, 113, 248, 113, { flow: true })}
+    ${box(560, 10, 380, 50, 'Recovers', ['the ack ends; the recovery is sent'], C.ok)}
+    ${box(560, 70, 380, 50, 'The time is up (for: 4h)', ['ack expired; repeats resume, or it is notified now'], C.warn)}
+    ${box(560, 130, 380, 50, 'Severity changes, not sticky', ['the ack ends; the new severity is notified'], C.warn)}
+    ${box(560, 190, 380, 26, 'Removed by an operator', [], C.mute)}
+    ${arrow('M440 100 C500 100 500 35 558 35', { col: 'ok' })}${line(440, 108, 558, 95, { col: 'warn' })}
+    ${arrow('M440 120 C500 120 500 155 558 155', { col: 'warn' })}${arrow('M440 130 C480 140 500 203 558 203', {})}`,
+  'An acknowledgement lasts until the problem recovers, unless it expires, the severity changes on a non-sticky ack, or someone removes it.');
+
   const dFlap = svg(960, 250, `
     <rect x="330" y="22" width="320" height="168" rx="12" class="d-window"/>${label(490, 44, 'flapping: state changes are not notified')}
     <path class="d-arrow" d="M60 190 L900 190" style="stroke:var(--text3)"/>
@@ -469,7 +481,24 @@ docker logs iann           # first start prints the admin password
       ${dStateMachine}
       ${dTimeline}
       <p>Severity order for “worst of” roll-ups: <b>CRITICAL &gt; UNKNOWN &gt; WARNING &gt; PENDING &gt; OK</b>. Timeouts count as CRITICAL. Exit codes other than 0–3 count as UNKNOWN and come with a hint.</p>
-      ${callout('info', '<b>Acknowledge</b> a problem to show who is handling it. It stops alerting until it recovers. If a <b>host is down</b>, its services are grouped under it and don\'t alert separately; the same goes for hosts behind a failed switch and services whose <a href="#/docs/dependencies">dependencies</a> fail. They are marked <b>not notified</b> in the event log (see <a href="#/docs/notifications">Notifications</a>).')}` },
+      ${callout('info', '<b>Acknowledge</b> a problem to show who is handling it. It stops alerting until it recovers, or for a time you choose (see <a href="#/docs/acknowledging">Acknowledgements</a>). If a <b>host is down</b>, its services are grouped under it and don\'t alert separately; the same goes for hosts behind a failed switch and services whose <a href="#/docs/dependencies">dependencies</a> fail. They are marked <b>not notified</b> in the event log (see <a href="#/docs/notifications">Notifications</a>).')}` },
+    { id: 'acknowledging', title: 'Acknowledgements & comments', html: `
+      <p><b>Acknowledge</b> a problem to tell everyone you are on it: its alerts, repeats and escalation stop, and the problem shows <span class="tag">✓ ack'd by alice</span>. Operators and admins can acknowledge from a check's page or several at once on the Problems page.</p>
+      ${dAck}
+      ${table(['Option', 'Means'], [
+        ['Comment', 'Shown with the ack, in the event log and in ACK notifications'],
+        ['For', '<i>Until it recovers</i> (the default), or 1h, 4h, 8h, 1d. When the time is up the ack ends (<i>acknowledgement expired</i>): repeats and escalation resume, and a problem nobody was told about is notified then (<i>still CRITICAL after its acknowledgement expired</i>)'],
+        ['Keep it if the severity changes', 'On (sticky, the default): the ack covers WARNING and CRITICAL alike. Off: a change from WARNING to CRITICAL (or back) ends the ack, and the new severity is notified'],
+      ])}
+      <p><b>Tell the team who took it.</b> Subscriptions that list <code>ACK</code> in <code>states</code> are sent <i>ACKNOWLEDGED: db01 by alice</i> with the comment. Webhook alerts have <code>state: ACKNOWLEDGED</code>, <code>by</code> and <code>comment</code>, and the PagerDuty example in <a href="#/docs/notifications">Notifications</a> acknowledges the incident. Escalation tiers already told about the problem hear it too. Subscriptions without <code>states</code> don't get acks: list <code>ACK</code> to opt in.</p>
+      ${code(`
+notifications:
+  subscriptions:
+    - name: oncall-channel
+      webhooks: [ops-slack]
+      states: [CRITICAL, RECOVERY, ACK]   # who took it, as well as the problem
+`)}
+      <p><b>Comments</b> are notes on a host or service that don't depend on a problem, such as <i>replaced the PSU</i> or <i>owned by the payments team</i>. Operators and admins add them in the <b>Comments</b> card of a check's page. They are kept with the check across recoveries (the 50 newest), shown to everyone who can see it, and logged (<b>Comments</b> on the Events page). Through the API: <code>POST /api/action</code> with <code>{"action": "comment", "keys": ["web01"], "comment": "…"}</code>, or <code>"ack"</code> with <code>"expires": "4h"</code> and <code>"sticky": false</code>.</p>` },
     { id: 'config', title: 'Configuration model', html: `
       <p>Configuration is YAML. Put it all in <code>iann.yaml</code>, or split it across files with <code>include: [conf.d/*.yaml]</code>. A directory works too. Lists and maps from all files are merged. The <code>server</code>, <code>defaults</code> and <code>ssh</code> sections may appear in only one file.</p>
       ${dModel}
@@ -914,7 +943,7 @@ notifications:
       services: ["postgres*", "*/disk"]
       rollup: 15m
 `)}
-      <p>Match criteria: <code>environments</code>, <code>hosts</code>, <code>host_groups</code>, <code>services</code>, <code>service_groups</code>, <code>namespaces</code> (Kubernetes), <code>states</code> (WARNING, CRITICAL, UNKNOWN, RECOVERY). Every user can also manage their own subscriptions under <b>Notifications</b>. These go to their profile email and are limited to the environments they can see.</p>
+      <p>Match criteria: <code>environments</code>, <code>hosts</code>, <code>host_groups</code>, <code>services</code>, <code>service_groups</code>, <code>namespaces</code> (Kubernetes), <code>states</code> (WARNING, CRITICAL, UNKNOWN, RECOVERY, and ACK for <a href="#/docs/acknowledging">acknowledgements</a>, which only go to subscriptions that list it). Every user can also manage their own subscriptions under <b>Notifications</b>. These go to their profile email and are limited to the environments they can see.</p>
       <p><b>Roll-up:</b> <code>rollup: 5m</code> collects a subscription's alerts and sends one digest when the window closes. <code>rollup: 0s</code> sends every alert as soon as it happens. Leave <code>rollup</code> out to use <code>notifications.default_rollup</code>. Digests still waiting are sent when IANN shuts down.</p>
       <h3>Escalation</h3>
       <p>When nobody responds, tell more people. Each tier of <code>escalate</code> adds recipients once the problem has been notified for <code>after</code> and is still not acknowledged.</p>
@@ -963,7 +992,7 @@ notifications:
       body: |
         {
           "routing_key": {{env "IANN_PAGERDUTY_KEY" | json}},
-          "event_action": {{if eq .Worst "RECOVERY"}}"resolve"{{else}}"trigger"{{end}},
+          "event_action": {{if eq .Worst "RECOVERY"}}"resolve"{{else if eq .Worst "ACKNOWLEDGED"}}"acknowledge"{{else}}"trigger"{{end}},
           "dedup_key": {{json (index .Alerts 0).Key}},
           "payload": {
             "summary": {{json .Title}},
@@ -1127,7 +1156,7 @@ services:
       ${table(['Permission', 'viewer', 'operator', 'admin'], [
         ['View dashboards, hosts, services, events', '✓', '✓', '✓'],
         ['Manage own profile & subscriptions', '✓', '✓', '✓'],
-        ['Acknowledge, recheck, run checks now', '', '✓', '✓'],
+        ['Acknowledge, comment, recheck, run checks now', '', '✓', '✓'],
         ['Schedule and end downtimes (not the ones in the configuration)', '', '✓', '✓'],
         ['Test SSH connections, view configuration', '', '✓', '✓'],
         ['Approve host keys, install SSH keys', '', '', '✓'],
@@ -1407,7 +1436,7 @@ server:
       <h3>notifications.smtp</h3>${ref([['host', 'string', '', 'No host = alerts are logged, not emailed'], ['port', 'int', '587 / 465 / 25', 'By tls mode'], ['tls', 'enum', 'starttls if offered', 'starttls | tls | none'], ['username', 'string', '', ''], ['password / password_env', 'string', '', 'Prefer password_env'], ['from', 'string', 'iann@HOSTNAME', ''], ['insecure_skip_verify', 'bool', 'false', 'Accept any certificate']])}
       <h3>notifications.webhooks[]</h3>${ref([['name', 'string', '', 'Subscriptions refer to it'], ['type', 'enum', 'generic', 'slack | teams | discord | google_chat | mattermost | generic'], ['url / url_env', 'string', '', 'One of the two; url_env names an environment variable'], ['headers', 'map', '', 'Values may use ${NAME}'], ['timeout', 'duration', '10s', 'Per attempt'], ['method, body, content_type', '', 'POST, JSON, application/json', 'generic only']])}
       <p>See <a href="#/docs/notifications">Notifications</a> for the formats and the body template.</p>
-      <h3>notifications.subscriptions[]</h3>${ref([['name', 'string', 'subscription-N', 'Shown in the UI and in Events'], ['to', 'list', '', 'Email addresses'], ['webhooks', 'list', '', 'Webhook names. A subscription needs to, webhooks or both'], ['environments, hosts, host_groups, services, service_groups, namespaces', 'list', 'all', 'Match criteria (globs). All given must match'], ['states', 'list', 'all', 'WARNING, CRITICAL, UNKNOWN, RECOVERY'], ['rollup', 'duration', 'default_rollup', '0s = send immediately'], ['renotify', 'duration', 'default_renotify', 'Repeat a HARD problem this often until it is acknowledged or recovers; 0s = never. At least 1m'], ['escalate', 'list', '', 'Escalation tiers, each with after, to and webhooks (table below): more recipients while the problem stays unacknowledged'], ['period', 'string', '', 'A time period: send only inside it (see Time periods)'], ['catch_up', 'bool', 'false', 'With period: when it begins, send the problems still open']])}
+      <h3>notifications.subscriptions[]</h3>${ref([['name', 'string', 'subscription-N', 'Shown in the UI and in Events'], ['to', 'list', '', 'Email addresses'], ['webhooks', 'list', '', 'Webhook names. A subscription needs to, webhooks or both'], ['environments, hosts, host_groups, services, service_groups, namespaces', 'list', 'all', 'Match criteria (globs). All given must match'], ['states', 'list', 'all but ACK', 'WARNING, CRITICAL, UNKNOWN, RECOVERY, ACK'], ['rollup', 'duration', 'default_rollup', '0s = send immediately'], ['renotify', 'duration', 'default_renotify', 'Repeat a HARD problem this often until it is acknowledged or recovers; 0s = never. At least 1m'], ['escalate', 'list', '', 'Escalation tiers, each with after, to and webhooks (table below): more recipients while the problem stays unacknowledged'], ['period', 'string', '', 'A time period: send only inside it (see Time periods)'], ['catch_up', 'bool', 'false', 'With period: when it begins, send the problems still open']])}
       <h3>notifications.subscriptions[].escalate[]</h3>${ref([['after', 'duration', '', 'How long after the first notification, still unacknowledged, the tier is told. Later than the tier before'], ['to', 'list', '', 'Email addresses'], ['webhooks', 'list', '', 'Webhook names. A tier needs to, webhooks or both']])}
       <p>Durations accept <code>30s</code>, <code>5m</code>, <code>1h30m</code> or a bare number of seconds. Unknown fields are errors, with a suggestion for what you probably meant.</p>` },
     { id: 'cli', title: 'CLI reference', html: `

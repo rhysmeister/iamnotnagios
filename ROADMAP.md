@@ -192,11 +192,12 @@ subscriptions:
 
 ### 3.4 Acknowledgement options · P1
 
-- [ ] Add ack expiry ("acknowledge for 4h") and **sticky** acks (kept across WARNING↔CRITICAL changes;
+- [x] Add ack expiry ("acknowledge for 4h") and **sticky** acks (kept across WARNING↔CRITICAL changes;
       today any recovery clears the ack, which is right, but a change of severity should be configurable).
-- [ ] Add comments on hosts and services that don't depend on an ack, and appear in the event log.
-- [ ] Send notifications when a problem is acknowledged (`states: [ACK]` on subscriptions), so the team
-      sees who has taken it.
+      Sticky stays the default, as before.
+- [x] Add comments on hosts and services that don't depend on an ack, and appear in the event log.
+- [x] Send notifications when a problem is acknowledged (`states: [ACK]` on subscriptions), so the team
+      sees who has taken it. Only subscriptions that list ACK get them.
 
 ### 3.5 Bulk actions · P1
 

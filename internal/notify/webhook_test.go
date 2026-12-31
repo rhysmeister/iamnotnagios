@@ -8,6 +8,7 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"sync"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -176,6 +177,45 @@ func TestPayloadGenericTemplate(t *testing.T) {
 	if ct != "application/json" || v["routing_key"] != "R0UTING" || v["event_action"] != "trigger" || v["dedup_key"] != "web01/disk" ||
 		v["payload"].(map[string]any)["severity"] != "critical" {
 		t.Errorf("got %s", b)
+	}
+	// An acknowledgement acknowledges the PagerDuty incident.
+	ack := sampleMessage()
+	ack.Worst = "ACKNOWLEDGED"
+	b, _, err = Payload(w, ack)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := json.Unmarshal(b, &v); err != nil || v["event_action"] != "acknowledge" {
+		t.Errorf("ack: %v %s", err, b)
+	}
+}
+
+func TestAckNotification(t *testing.T) {
+	var mu sync.Mutex
+	var msgs []string
+	n := New()
+	m := &config.Model{Cfg: &config.Config{Server: config.Server{Title: "IANN"}}}
+	n.Reload(m)
+	n.OnEvent = func(ev engine.Event) { mu.Lock(); msgs = append(msgs, ev.Message); mu.Unlock() }
+	n.UserSubs = func() []*config.Subscription {
+		return []*config.Subscription{
+			{Name: "all", To: config.StringList{"all@example.com"}},                                        // no states: not acks
+			{Name: "acks", To: config.StringList{"acks@example.com"}, States: []string{"CRITICAL", "ACK"}}, // asked for them
+		}
+	}
+	st := engine.State{Key: "db01", Kind: "host", Name: "db01", Host: "db01", Status: status.Critical, AckComment: "rebooting"}
+	ev := engine.Event{Type: "ack", Key: "db01", From: status.Critical, To: status.Critical, User: "alice", Message: "acknowledged: rebooting"}
+	n.Notify(ev, st, m)
+	time.Sleep(100 * time.Millisecond)
+	mu.Lock()
+	got := strings.Join(msgs, "\n")
+	mu.Unlock()
+	if strings.Contains(got, "all@example.com") || !strings.Contains(got, "to acks@example.com: [IANN] ACKNOWLEDGED: db01 () by alice") {
+		t.Errorf("got:\n%s", got)
+	}
+	msg := buildMessage(m, &config.Subscription{Name: "acks"}, []item{{Ev: ev, St: st}}, nil)
+	if a := msg.Alerts[0]; a.State != "ACKNOWLEDGED" || a.By != "alice" || a.Comment != "rebooting" || msg.Worst != "ACKNOWLEDGED" {
+		t.Errorf("webhook alert = %+v, worst %s", a, msg.Worst)
 	}
 }
 

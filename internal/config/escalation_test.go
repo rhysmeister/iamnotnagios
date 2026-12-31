@@ -38,7 +38,7 @@ func TestDocsEscalationExample(t *testing.T) {
 		t.Fatal(err)
 	}
 	src := string(b)
-	i := strings.Index(src, "${code(`\nnotifications:\n  subscriptions:\n    - name: oncall")
+	i := strings.Index(src, "${code(`\nnotifications:\n  subscriptions:\n    - name: oncall\n      webhooks: [pagerduty]")
 	if i < 0 {
 		t.Fatal("escalation example not found in docs.js")
 	}

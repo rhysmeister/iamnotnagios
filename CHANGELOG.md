@@ -27,6 +27,13 @@ user-visible change. Before tagging a release, move them under a heading
   still there when the downtime ends is notified then. Operators and admins can schedule
   downtimes (new `downtime` permission).
 - The binary embeds the time zone database, so time zones work in minimal images.
+- **Acknowledgement options**: an ack can expire (1h, 4h, 8h, 1d, or `expires` in the API) and
+  can be non-sticky (a change of severity ends it). When an ack expires, repeats resume and a
+  problem nobody was told about is notified. Subscriptions with `ACK` in `states` are told who
+  acknowledged what (`ACKNOWLEDGED`, with `by` and `comment` in webhook alerts); the PagerDuty
+  example acknowledges the incident.
+- **Comments** on hosts and services, independent of acks: kept with the check (the 50
+  newest), logged, and added or deleted by operators (`comment` and `delete_comment` actions).
 - **Time periods**: the `time_periods` kind (weekly `schedule`, whole `dates`, `exclude` other
   periods, `timezone`) and `period:` on subscriptions, which then send only inside it; alerts
   held back are logged. `catch_up: true` sends the problems still open when the period begins.

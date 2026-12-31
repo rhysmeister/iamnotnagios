@@ -127,6 +127,7 @@ func (e *Engine) RefreshDowntimes(now time.Time) {
 	e.activeDT = now2
 	// Out of downtime (or out of any other hold): HARD problems nobody was
 	// told about are notified now.
+	e.expireAcksLocked(now)
 	send := e.releaseHeldLocked(now)
 	e.mu.Unlock()
 	for _, p := range send {
