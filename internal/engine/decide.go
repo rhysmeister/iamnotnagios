@@ -8,6 +8,7 @@ import "github.com/iann/iann/internal/status"
 const (
 	SuppressAcked       = "acked"       // someone is handling the problem
 	SuppressDowntime    = "downtime"    // planned maintenance
+	SuppressFlapping    = "flapping"    // its results keep changing state
 	SuppressUnreachable = "unreachable" // every parent is down: their alert covers it
 	SuppressDependency  = "dependency"  // something it depends on is down
 	SuppressHostDown    = "host_down"   // the host's own alert covers its services
@@ -36,6 +37,9 @@ func notifyDecision(ev Event, st State) (notify bool, reason string) {
 			}
 			return false, SuppressNotNotified
 		}
+		if st.Flapping {
+			return false, SuppressFlapping // sent when it stops flapping
+		}
 		return true, "" // recoveries of notified problems are sent, so incidents opened by the alert close
 	}
 	if st.Acked {
@@ -43,6 +47,9 @@ func notifyDecision(ev Event, st State) (notify bool, reason string) {
 	}
 	if st.Downtime != "" {
 		return false, SuppressDowntime
+	}
+	if st.Flapping {
+		return false, SuppressFlapping
 	}
 	if st.Unreachable {
 		return false, SuppressUnreachable

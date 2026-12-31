@@ -38,6 +38,8 @@ func TestNotifyDecision(t *testing.T) {
 		{"in downtime", hard(status.OK, status.Critical), State{Downtime: "patch"}, false, SuppressDowntime},
 		{"unreachable", hard(status.OK, status.Critical), State{Unreachable: true, HostDown: true}, false, SuppressUnreachable},
 		{"dependency down", hard(status.OK, status.Critical), State{DependencyDown: true}, false, SuppressDependency},
+		{"flapping", hard(status.OK, status.Critical), State{Flapping: true}, false, SuppressFlapping},
+		{"recovery while flapping, notified", hard(status.Critical, status.OK), State{Flapping: true, Notified: true}, false, SuppressFlapping},
 		{"downtime before unreachable", hard(status.OK, status.Critical), State{Downtime: "x", Unreachable: true}, false, SuppressDowntime},
 		{"recovery while unreachable, notified before", hard(status.Critical, status.OK), State{Unreachable: true, Notified: true}, true, ""},
 		{"recovery in downtime, never notified", hard(status.Critical, status.OK), State{Downtime: "patch", Held: SuppressDowntime}, false, SuppressDowntime},

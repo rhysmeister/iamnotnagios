@@ -168,6 +168,9 @@ type Object struct {
 	Namespace     string        `json:"namespace,omitempty"`
 	Profile       string        `json:"profile,omitempty"`    // created by this host profile
 	DependsOn     []string      `json:"depends_on,omitempty"` // keys of the objects this one depends on (resolved)
+	FlapDetection bool          `json:"flap_detection"`
+	FlapHigh      float64       `json:"flap_high"` // % of state changes that starts flapping
+	FlapLow       float64       `json:"flap_low"`  // % below which flapping stops
 	dependsRaw    []string
 	Macros        map[string]string `json:"-"`
 	Src           Source            `json:"src"`
@@ -241,6 +244,16 @@ func (r *resolver) applyDefaults() {
 	}
 	if d.HostCheck == "" {
 		d.HostCheck = DefaultHostCheck
+	}
+	if d.FlapThresholdHigh == 0 {
+		d.FlapThresholdHigh = 20
+	}
+	if d.FlapThresholdLow == 0 {
+		d.FlapThresholdLow = 5
+	}
+	if d.FlapThresholdLow < 0 || d.FlapThresholdHigh > 100 || d.FlapThresholdLow >= d.FlapThresholdHigh {
+		r.errf(Source{}, "defaults", "use 0 < flap_threshold_low < flap_threshold_high <= 100 (e.g. 5 and 20)", "invalid flap thresholds: low %g, high %g", d.FlapThresholdLow, d.FlapThresholdHigh)
+		d.FlapThresholdHigh, d.FlapThresholdLow = 20, 5
 	}
 	s := &r.cfg.Server
 	if s.Listen == "" {
@@ -504,6 +517,7 @@ func (r *resolver) hosts() {
 func (r *resolver) bindCheck(o *Object, ref string, args Args, svc *Service, src Source, obj string) bool {
 	d := r.cfg.Defaults
 	o.Interval, o.RetryInterval, o.Timeout, o.MaxAttempts = d.Interval.D(), d.RetryInterval.D(), d.Timeout.D(), d.MaxAttempts
+	o.FlapDetection, o.FlapHigh, o.FlapLow = d.FlapDetection == nil || *d.FlapDetection, d.FlapThresholdHigh, d.FlapThresholdLow
 	runOn := ""
 	var cmdName string
 	baseArgs := Args{}
@@ -525,6 +539,9 @@ func (r *resolver) bindCheck(o *Object, ref string, args Args, svc *Service, src
 		}
 		if o.Description == "" {
 			o.Description = c.Description
+		}
+		if c.FlapDetection != nil {
+			o.FlapDetection = *c.FlapDetection
 		}
 		runOn = c.RunOn
 	} else if _, ok := r.cfg.Commands[ref]; ok {
@@ -561,6 +578,9 @@ func (r *resolver) bindCheck(o *Object, ref string, args Args, svc *Service, src
 		}
 		if svc.RunOn != "" {
 			runOn = svc.RunOn
+		}
+		if svc.FlapDetection != nil {
+			o.FlapDetection = *svc.FlapDetection
 		}
 	}
 	o.RunOn = runOn

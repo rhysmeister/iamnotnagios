@@ -80,6 +80,7 @@ var releaseMessages = map[string]string{
 	SuppressUnreachable: "still %s now that it can be reached",
 	SuppressDependency:  "still %s now that what it depends on has recovered",
 	SuppressHostDown:    "still %s now that its host is up",
+	SuppressFlapping:    "still %s now that it has stopped flapping",
 }
 
 type pendingNotification struct {

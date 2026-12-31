@@ -136,13 +136,13 @@ services:
 
 ### 2.3 Flap detection · P0
 
-- [ ] Count state changes over each object's last 21 results (Nagios-style, with weighting) and
-      compare against `flap_threshold_high` and `flap_threshold_low` (defaults in `defaults:`,
-      per check overrides).
-- [ ] While an object is flapping: send one "started flapping" notification, then suppress
+- [x] Count state changes over each object's last 21 results (Nagios-style, with weighting) and
+      compare against `flap_threshold_high` and `flap_threshold_low` (in `defaults:`). Per-check
+      thresholds were left out: `flap_detection: false` covers the usual need.
+- [x] While an object is flapping: send one "started flapping" notification, then suppress
       (reason `flapping`), then send "stopped flapping" with the current state.
-- [ ] Show a flapping badge in the UI and a flap percentage on the object page.
-- [ ] Add `flap_detection: false` to turn it off for a check.
+- [x] Show a flapping badge in the UI and a flap percentage on the object page.
+- [x] Add `flap_detection: false` to turn it off for a check (or a service).
 
 ---
 

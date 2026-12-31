@@ -68,6 +68,11 @@ type Defaults struct {
 	Environment   string   `yaml:"environment"`
 	HostCheck     string   `yaml:"host_check"`
 	Connection    string   `yaml:"connection"` // for hosts that name none: ssh, docker, kubectl, winrm or local (default)
+	// Flap detection: a check whose recent results keep changing state is
+	// "flapping" and its alerts pause until it settles.
+	FlapDetection     *bool   `yaml:"flap_detection"`      // default true
+	FlapThresholdHigh float64 `yaml:"flap_threshold_high"` // % of state changes that starts flapping; default 20
+	FlapThresholdLow  float64 `yaml:"flap_threshold_low"`  // % below which it stops; default 5
 }
 
 type SSHGlobal struct {
@@ -196,6 +201,7 @@ type Check struct {
 	Timeout       Duration `yaml:"timeout"`
 	RunOn         string   `yaml:"run_on"`
 	Description   string   `yaml:"description"`
+	FlapDetection *bool    `yaml:"flap_detection"` // default: defaults.flap_detection
 	Name          string   `yaml:"-"`
 	Src           Source   `yaml:"-"`
 }
@@ -282,6 +288,7 @@ type Service struct {
 	RunOn         string            `yaml:"run_on"`
 	Groups        []string          `yaml:"groups"`
 	DependsOn     []string          `yaml:"depends_on"` // "service" (same host), "host/service" or a host
+	FlapDetection *bool             `yaml:"flap_detection"`
 	Vars          map[string]string `yaml:"vars"`
 	Notes         string            `yaml:"notes"`
 	NotesURL      string            `yaml:"notes_url"`

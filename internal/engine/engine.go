@@ -98,9 +98,13 @@ type State struct {
 	// Unreachable: every parent of the host (or of the service's host) is
 	// down. DependencyDown: something in depends_on is a HARD problem.
 	// BlockedBy is the root cause: the down parent or dependency.
-	Unreachable    bool   `json:"unreachable,omitempty"`
-	DependencyDown bool   `json:"dependency_down,omitempty"`
-	BlockedBy      string `json:"blocked_by,omitempty"`
+	// Flapping: its recent results keep changing state; alerts pause.
+	Flapping       bool    `json:"flapping,omitempty"`
+	FlapPercent    float64 `json:"flap_percent"`
+	FlapNotified   bool    `json:"flap_notified,omitempty"` // "started flapping" was sent, so "stopped flapping" is too
+	Unreachable    bool    `json:"unreachable,omitempty"`
+	DependencyDown bool    `json:"dependency_down,omitempty"`
+	BlockedBy      string  `json:"blocked_by,omitempty"`
 }
 
 // Event is an entry in the event log.
@@ -755,34 +759,48 @@ func (e *Engine) process(o *config.Object, r status.Result) {
 	}
 	e.dirty[o.Key] = true
 	e.saveDirty = true
+	startFlap, stopFlap := updateFlapping(st, o.FlapDetection, o.FlapHigh, o.FlapLow)
+	if startFlap || stopFlap {
+		msg := fmt.Sprintf("started flapping: %.0f%% of its recent results changed state; alerts pause until it settles", st.FlapPercent)
+		if stopFlap {
+			msg = fmt.Sprintf("stopped flapping (%.0f%% state changes)", st.FlapPercent)
+		}
+		e.addEventLocked(Event{Type: "flapping", Key: o.Key, Kind: o.Kind, Host: o.Host, Name: o.Name, Env: o.Environment, From: st.Status, To: st.Status, Time: now, Message: msg})
+	}
 
-	var notifyEv *Event
-	var snapshot State
-	var m *config.Model
+	var send []pendingNotification
 	if ev != nil {
 		ev.Key, ev.Kind, ev.Host, ev.Name, ev.Env = o.Key, o.Kind, o.Host, o.Name, o.Environment
 		ev.From, ev.To, ev.Output = prev, st.Status, st.Output
 		ev.Time = now
-		snapshot = *st
+		snapshot := *st
 		e.flagsLocked(o, &snapshot)
+		if startFlap {
+			// The change that starts flapping is sent, saying alerts now pause.
+			snapshot.Flapping = false
+			ev.Message = "started flapping: alerts pause until it settles"
+		}
 		notify, reason := notifyDecision(*ev, snapshot)
 		ev.Suppressed = reason
 		e.addEventLocked(*ev)
 		switch {
+		case notify:
+			st.Notified, st.Held = st.Status != status.OK, ""
+		case st.Status == status.OK && reason == SuppressFlapping:
+			st.Held = "" // a recovery held while flapping: still Notified, so the end of flapping sends it
 		case st.Status == status.OK:
 			st.Notified, st.Held = false, ""
-			if ev.StateType == "HARD" {
-				e.recheckAfterRecoveryLocked(o.Key, now)
-			}
-		case notify:
-			st.Notified, st.Held = true, ""
 		case reason != "" && reason != SuppressAcked:
 			st.Held = reason
 		}
+		if st.Status == status.OK && ev.StateType == "HARD" {
+			e.recheckAfterRecoveryLocked(o.Key, now)
+		}
+		if notify && startFlap {
+			st.FlapNotified = true
+		}
 		if notify && e.Notifier != nil {
-			cp := e.events[len(e.events)-1]
-			notifyEv = &cp
-			m = e.model
+			send = append(send, pendingNotification{e.events[len(e.events)-1], snapshot})
 		}
 		// A host state change affects how its services are displayed.
 		if o.Kind == "host" {
@@ -793,10 +811,53 @@ func (e *Engine) process(o *config.Object, r status.Result) {
 			}
 		}
 	}
-	e.mu.Unlock()
-	if notifyEv != nil {
-		e.Notifier.Notify(*notifyEv, snapshot, m)
+	if stopFlap {
+		send = append(send, e.flapStoppedLocked(o, st, now)...)
 	}
+	m := e.model
+	e.mu.Unlock()
+	for _, p := range send {
+		e.Notifier.Notify(p.ev, p.st, m)
+	}
+}
+
+// flapStoppedLocked settles an object that stopped flapping. If "started
+// flapping" was sent, "stopped flapping" is sent with the current state;
+// otherwise a problem held back while it flapped is released.
+func (e *Engine) flapStoppedLocked(o *config.Object, st *State, now time.Time) []pendingNotification {
+	if !st.FlapNotified || st.StateType != "HARD" {
+		st.FlapNotified = false
+		return e.releaseHeldLocked(now)
+	}
+	st.FlapNotified = false
+	ev := Event{Type: "state", StateType: "HARD", Key: o.Key, Kind: o.Kind, Host: o.Host, Name: o.Name, Env: o.Environment,
+		From: e.lastNotifiedStatusLocked(o.Key), To: st.Status, Output: st.Output, Time: now, Message: "stopped flapping"}
+	snap := *st
+	e.flagsLocked(o, &snap)
+	snap.Notified = true // the "started flapping" notification is what this closes
+	notify, reason := notifyDecision(ev, snap)
+	ev.Suppressed = reason
+	e.addEventLocked(ev)
+	if notify {
+		st.Notified, st.Held = st.Status != status.OK, ""
+	} else if reason != "" && reason != SuppressAcked && st.Status != status.OK {
+		st.Held = reason
+	}
+	if notify && e.Notifier != nil {
+		return []pendingNotification{{e.events[len(e.events)-1], snap}}
+	}
+	return nil
+}
+
+// lastNotifiedStatusLocked is the state last notified for key.
+func (e *Engine) lastNotifiedStatusLocked(key string) status.Status {
+	for i := len(e.events) - 1; i >= 0; i-- {
+		ev := e.events[i]
+		if ev.Key == key && ev.Type == "state" && ev.StateType == "HARD" && ev.Suppressed == "" {
+			return ev.To
+		}
+	}
+	return status.OK
 }
 
 // lastHardStatusLocked finds the last hard state recorded for key.

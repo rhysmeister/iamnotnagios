@@ -99,6 +99,10 @@ options:
         alert. See Dependencies"
     type: list
     elements: str
+  flap_detection:
+    description:
+      - "Override the check/defaults"
+    type: bool
   vars:
     description:
       - "Custom macros, and text shown in the UI; notes_url becomes a Runbook button"
@@ -154,6 +158,7 @@ FIELDS = dict(
     run_on=dict(type="str"),
     groups=dict(type="list", elements="str"),
     depends_on=dict(type="list", elements="str"),
+    flap_detection=dict(type="bool"),
     vars=dict(type="dict"),
     notes=dict(type="str"),
     notes_url=dict(type="str"),

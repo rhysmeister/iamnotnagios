@@ -243,7 +243,7 @@
 
   const dNotify = svg(960, 300, `
     ${box(10, 115, 140, 70, 'HARD change', ['or recovery'], C.crit)}
-    ${box(180, 115, 150, 70, 'Suppress?', ['ack’d · downtime', 'host down'], C.mute)}
+    ${box(180, 105, 150, 90, 'Suppress?', ['ack’d · downtime', 'flapping · host down', 'unreachable · dependency'], C.mute)}
     ${box(360, 115, 170, 70, 'Match subscriptions', ['all criteria AND', 'values OR + globs'], C.vio)}
     ${line(150, 150, 178, 150, { flow: true })}${line(330, 150, 358, 150, { flow: true })}
     ${box(570, 35, 170, 70, 'Immediately', ['rollup: 0s'], C.ok)}
@@ -253,7 +253,7 @@
     ${box(790, 160, 160, 105, '⚡ Webhooks', ['webhooks: [names]', 'Slack · Teams · Discord', 'Google Chat · Mattermost', 'any JSON API'], C.pink)}
     ${line(740, 70, 788, 70, { col: 'acc' })}${arrow('M740 80 C765 80 765 200 788 200', { col: 'pink' })}
     ${arrow('M740 220 C765 220 765 85 788 85', { col: 'acc' })}${line(740, 230, 788, 230, { col: 'pink' })}
-    ${label(255, 215, 'not notified: the event', 'd-note')}${label(255, 231, 'shows the reason', 'd-note')}${arrow('M255 187 L255 201', { dashed: true })}`,
+    ${label(255, 215, 'not notified: the event', 'd-note')}${label(255, 231, 'shows the reason', 'd-note')}${arrow('M255 197 L255 203', { dashed: true })}`,
   'Every HARD change goes through suppression and subscription matching, then is sent at once or rolled up, by email and to webhooks.');
 
   const dRollup = svg(960, 170, `
@@ -273,6 +273,17 @@
     ${dot(540, 92, C.ok, 11)}${label(540, 146, 'web02 OK', 'd-note')}${label(540, 162, 'not notified', 'd-note')}
     ${box(700, 58, 220, 68, 'Downtime ends', ['web01 still CRITICAL → notified'], C.crit)}${line(650, 92, 698, 92, { col: 'crit' })}`,
   'Problems in a downtime are checked and shown, but not notified. A problem still there when it ends is notified then. db01 is not covered, so it alerts as usual.');
+
+  const dFlap = svg(960, 250, `
+    <rect x="330" y="22" width="320" height="168" rx="12" class="d-window"/>${label(490, 44, 'flapping: state changes are not notified')}
+    <path class="d-arrow" d="M60 190 L900 190" style="stroke:var(--text3)"/>
+    <path class="d-arrow dashed" d="M60 126 L900 126" style="stroke:${C.warn}"/>${label(66, 120, 'high 20% → starts', 'd-note', 'start')}
+    <path class="d-arrow dashed" d="M60 174 L900 174" style="stroke:${C.ok}"/>${label(66, 168, 'low 5% → stops', 'd-note', 'start')}
+    <path class="d-arrow" d="M60 188 C150 186 220 170 330 126 S430 50 480 62 S600 150 650 174 S800 188 900 188" style="stroke:${C.acc}"/>
+    ${dot(330, 126, C.warn, 9)}${label(330, 214, '"started flapping"', 'd-note')}${label(330, 230, 'notified once', 'd-note')}
+    ${dot(650, 174, C.ok, 9)}${label(650, 214, '"stopped flapping"', 'd-note')}${label(650, 230, 'notified with the current state', 'd-note')}
+    ${label(900, 210, 'time →', 'd-note', 'end')}${label(66, 40, '% of recent results that changed state', 'd-note', 'start')}`,
+  'Flapping starts when the share of state changes reaches the high threshold and stops only below the low one, so a check near the line doesn\'t switch on and off.');
 
   const dDeps = svg(960, 300, `
     ${box(20, 115, 150, 66, 'core-sw1', ['CRITICAL · alerts'], C.crit)}
@@ -892,6 +903,7 @@ notifications:
       ${table(['Reason', 'Shown as', 'When'], [
         ['<code>acked</code>', 'not notified · acknowledged', 'Someone acknowledged the problem. It stays silent until it recovers'],
         ['<code>downtime</code>', 'not notified · downtime', 'The host or service is in a <a href="#/docs/downtime">downtime</a>. A recovery is sent only if the problem had been notified before the downtime'],
+        ['<code>flapping</code>', 'not notified · flapping', 'The check keeps changing state. <a href="#/docs/flapping">Flapping</a> says when the alerts pause and resume'],
         ['<code>unreachable</code>', 'not notified · unreachable', 'Every parent of the host is down. The <a href="#/docs/dependencies">parent\'s</a> alert covers it'],
         ['<code>dependency</code>', 'not notified · dependency down', 'Something in the service\'s <code>depends_on</code> is failing, and its alert covers it'],
         ['<code>host_down</code>', 'not notified · host down', 'The service\'s host is down (HARD CRITICAL). The host\'s own alert covers it'],
@@ -991,6 +1003,31 @@ iann downtime list
 iann downtime remove 3f9a1c2b7d4e
 `)}
       <p>The same through the API, with an operator's or admin's <a href="#/docs/api">API token</a>: <code>POST /api/downtimes</code> with <code>{"keys": ["web01"], "duration": "2h", "comment": "reboot"}</code> (or <code>"end"</code> instead of <code>"duration"</code>; <code>"start"</code> defaults to now; <code>"include_services": false</code> for the host check only), <code>GET /api/downtimes</code> and <code>DELETE /api/downtimes/ID</code>. Keys are host names and <code>host/service</code> keys. Users limited to some environments can only schedule downtimes on, and see downtimes of, what they can see.</p>` },
+    { id: 'flapping', title: 'Flapping', html: `
+      <p>A check that keeps going between OK and a problem (a congested link, a full queue, a timeout set too tight) would send an alert on every change. IANN notices this and <b>pauses its alerts</b> until it settles.</p>
+      ${dFlap}
+      <p>After each result IANN looks at the check's last 21 results and works out how many changed state, giving recent changes more weight than old ones (0.8 for the oldest, 1.2 for the newest). With fewer than 10 results it doesn't decide.</p>
+      ${table(['When', 'What happens'], [
+        ['The share reaches <code>flap_threshold_high</code> (20%)', 'The check is <b>flapping</b>, tagged <span class="tag warn">⇅ flapping</span>. The state change that started it is notified, saying <i>started flapping: alerts pause until it settles</i>. A <code>flapping</code> event is logged'],
+        ['While flapping', 'Changes are shown and logged but not notified (reason <code>flapping</code>)'],
+        ['The share falls below <code>flap_threshold_low</code> (5%)', 'It stops flapping. If "started flapping" was sent, IANN sends <i>stopped flapping</i> with the current state: a recovery when it is OK, the problem when it is not. If not (it started in a downtime, say), a problem still there is notified as usual'],
+      ])}
+      ${code(`
+defaults:
+  flap_threshold_high: 25    # % of state changes that starts flapping (default 20)
+  flap_threshold_low: 10     # % below which it stops (default 5)
+checks:
+  ping-wan:
+    command: ping
+    flap_detection: false    # this one should alert on every change
+services:
+  - name: queue
+    hosts: [mq01]
+    command: tcp
+    args: { port: 5672 }
+    flap_detection: false    # or per service
+`)}
+      <p>The object page shows the share of state changes under <b>State changes</b>, and <b>Flapping</b> on the Events page lists when checks started and stopped. A flapping problem still counts as unhandled: it is a real problem, only a noisy one.</p>` },
     { id: 'dependencies', title: 'Dependencies', html: `
       <p>When a router, a switch or a hypervisor fails, everything behind it fails too. Tell IANN how things depend on each other and it alerts <b>once, for the cause</b>, and marks the rest as a consequence.</p>
       ${dDeps}
@@ -1283,7 +1320,7 @@ server:
     { id: 'reference', title: 'Configuration reference', html: `
       <h3>server</h3>${ref([['listen', 'string', ':8080', 'Address for the web UI'], ['data_dir', 'path', './data', 'State, users and keys (relative to the config file), and the configuration IANN writes itself: <code>kubernetes.yaml</code> (Add cluster), <code>hosts.yaml</code> (host wizard) and <code>objects.yaml</code> (groups and services added in the UI)'], ['title', 'string', 'IANN', 'UI and email title'], ['base_url', 'url', '', 'Used for links in emails'], ['tls_cert / tls_key', 'path', '', 'Serve HTTPS directly'], ['workers', 'int', '32', 'Checks run in parallel'], ['session_ttl', 'duration', '12h', 'Login session lifetime'], ['theme', 'string', 'system', 'Default UI theme: system, dark, light, fjord, sand, phosphor, contrast or a custom ID'], ['theme_css', 'path', '', 'CSS file with your own themes (relative to the config file)']])}
       <h3>auth.oidc</h3>${ref([['issuer', 'url', '', 'Identity provider (https; http only for localhost)'], ['client_id', 'string', '', 'IANN\'s client ID at the provider'], ['client_secret_env / client_secret', 'string', '', 'Environment variable holding the secret (preferred), or the secret. Neither: a public client (PKCE only)'], ['redirect_url', 'url', 'base_url + /api/oidc/callback', 'Callback registered at the provider; the path must be /api/oidc/callback'], ['scopes', 'list', 'openid profile email', 'openid is always added'], ['label', 'string', 'Sign in with SSO', 'Button text'], ['username_claim', 'string', 'preferred_username', 'Claim for the IANN username (email if missing)'], ['groups_claim', 'string', 'groups', 'Claim with the groups; a dotted path works (realm_access.roles)'], ['roles', 'map', '', 'admin / operator / viewer → groups ("*" = everyone). Set: the role follows the groups at each sign-in'], ['default_role', 'string', '', 'Role for people in no listed group; empty refuses them']])}
-      <h3>defaults</h3>${ref([['interval', 'duration', '60s', 'Normal check interval'], ['retry_interval', 'duration', '15s', 'Interval while SOFT'], ['max_attempts', 'int', '3', 'Failures before HARD'], ['timeout', 'duration', '30s', 'Per-check timeout'], ['environment', 'string', 'prod (starter) / default', 'For objects that don\'t name one'], ['host_check', 'string', 'host-alive', 'Check for hosts; "none" disables it'], ['connection', 'enum', 'local', 'Connection of hosts that name none and have no connection block: ssh | docker | kubectl | winrm | local (see Connections)']])}
+      <h3>defaults</h3>${ref([['interval', 'duration', '60s', 'Normal check interval'], ['retry_interval', 'duration', '15s', 'Interval while SOFT'], ['max_attempts', 'int', '3', 'Failures before HARD'], ['timeout', 'duration', '30s', 'Per-check timeout'], ['environment', 'string', 'prod (starter) / default', 'For objects that don\'t name one'], ['host_check', 'string', 'host-alive', 'Check for hosts; "none" disables it'], ['connection', 'enum', 'local', 'Connection of hosts that name none and have no connection block: ssh | docker | kubectl | winrm | local (see Connections)'], ['flap_detection', 'bool', 'true', 'Pause the alerts of checks whose results keep changing state (see Flapping)'], ['flap_threshold_high', '%', '20', 'Share of state changes in the last 21 results that starts flapping'], ['flap_threshold_low', '%', '5', 'Share below which flapping stops; lower than flap_threshold_high']])}
       <h3>ssh</h3>${ref([['user', 'string', 'iann', 'Default SSH user'], ['port', 'int', '22', ''], ['key_file', 'path', '', 'Extra private key'], ['password_env', 'string', '', 'Env var holding a password'], ['use_agent', 'bool', 'true', 'Use ssh-agent keys'], ['host_key_policy', 'enum', 'tofu', 'tofu | prompt | strict | insecure'], ['enable_for_all_hosts', 'bool', 'false', 'Deprecated: use defaults.connection: ssh'], ['connect_timeout', 'duration', '10s', '']])}
       <h3>hosts[]</h3>${ref([['name', 'string', '', 'Unique; letters, digits, . _ - (no /)'], ['address', 'string', 'name', 'IP or DNS name'], ['environment', 'string', 'defaults', 'Environment the host and its checks belong to'], ['groups', 'list', '', 'Host groups (created if undeclared)'], ['parents', 'list', '', 'Hosts this one is reached through (router, switch, hypervisor). When all are down it is unreachable and does not alert. See Dependencies'], ['check', 'string', 'host-alive', 'Check/command, or "none"'], ['connection', 'enum', 'its block\'s type, else defaults.connection, else local', 'How IANN reaches the host: ssh | docker | kubectl | winrm | local (see Connections)'], ['ssh', 'map', '', 'SSH settings (below); implies connection: ssh'], ['docker', 'map', '', 'Docker settings (below); implies connection: docker'], ['kubectl', 'map', '', 'kubectl settings (below); implies connection: kubectl'], ['winrm', 'map', '', 'WinRM settings (below); implies connection: winrm'], ['profiles', 'list', '', 'Service bundles to add, e.g. [linux]'], ['vars', 'map', '', 'Custom macros'], ['tags, description, notes, notes_url', '', '', 'Shown in the UI; notes_url becomes a Runbook button']])}
       <h3>hosts[].ssh</h3>${ref([['enabled', 'bool', 'true with an ssh block', 'false: run this host\'s checks locally even though defaults.connection is ssh'], ['user', 'string', 'ssh.user', 'SSH login user'], ['port', 'int', '22', 'SSH port'], ['key_file', 'path', 'IANN\'s key', 'Private key for this host'], ['password_env', 'string', '', 'Environment variable with a password (key login is preferred)']])}
@@ -1294,8 +1331,8 @@ server:
       <h3>kubectl</h3>${ref([['binary', 'path', 'kubectl', 'kubectl to run'], ['kubeconfig', 'path', 'kubectl\'s own', 'Default kubeconfig'], ['context', 'string', 'current context', 'Default context'], ['namespace', 'string', 'default', 'Default namespace']])}
       <h3>winrm</h3>${ref([['user', 'string', '', 'Default WinRM user'], ['password_env', 'string', '', 'Environment variable with the password'], ['port', 'int', '5985 / 5986 with https', ''], ['https', 'bool', 'false', 'HTTPS listener; over HTTP, NTLM encrypts every message'], ['insecure', 'bool', 'false', 'HTTPS: don\'t verify the certificate'], ['ca_file', 'path', 'system CAs', 'CA for the HTTPS certificate'], ['auth', 'enum', 'ntlm', 'ntlm | basic (basic needs https, or AllowUnencrypted on the host)'], ['connect_timeout', 'duration', '10s', '']])}
       <h3>environments[]</h3>${ref([['name', 'string', '', 'Referred to by hosts, services and clusters, and by users\' environment limits'], ['description', 'string', '', 'Shown in the UI'], ['color', 'string', 'a theme colour', 'CSS colour of the environment\'s tag, e.g. #d9534f']])}
-      <h3>services[]</h3>${ref([['name', 'string', '', 'Unique per host'], ['hosts / host_groups', 'list', '', 'Where it runs (globs allowed). Neither = standalone'], ['check | command', 'string', '', 'Reference a check, or a command directly'], ['args', 'list|map', '', 'Merged over the check\'s args'], ['environment', 'string', '', 'Standalone services only'], ['interval, retry_interval, max_attempts, timeout, run_on', '', '', 'Override the check/defaults'], ['groups', 'list', '', 'Service groups'], ['depends_on', 'list', '', '"service" on the same host, "host/service" or a host: while one fails, this service does not alert. See Dependencies'], ['vars, description, notes, notes_url', '', '', 'Custom macros, and text shown in the UI; notes_url becomes a Runbook button']])}
-      <h3>commands.NAME / checks.NAME</h3>${ref([['line', 'string', '', 'Command: shell line with macros'], ['builtin', 'string', '', 'Command: one of the built-ins'], ['run_on', 'enum', 'auto', 'auto | local | remote'], ['command', 'string', '', 'Check: command to use'], ['args, interval, retry_interval, max_attempts, timeout, description', '', '', 'Check: reusable settings']])}
+      <h3>services[]</h3>${ref([['name', 'string', '', 'Unique per host'], ['hosts / host_groups', 'list', '', 'Where it runs (globs allowed). Neither = standalone'], ['check | command', 'string', '', 'Reference a check, or a command directly'], ['args', 'list|map', '', 'Merged over the check\'s args'], ['environment', 'string', '', 'Standalone services only'], ['interval, retry_interval, max_attempts, timeout, run_on, flap_detection', '', '', 'Override the check/defaults'], ['groups', 'list', '', 'Service groups'], ['depends_on', 'list', '', '"service" on the same host, "host/service" or a host: while one fails, this service does not alert. See Dependencies'], ['vars, description, notes, notes_url', '', '', 'Custom macros, and text shown in the UI; notes_url becomes a Runbook button']])}
+      <h3>commands.NAME / checks.NAME</h3>${ref([['line', 'string', '', 'Command: shell line with macros'], ['builtin', 'string', '', 'Command: one of the built-ins'], ['run_on', 'enum', 'auto', 'auto | local | remote'], ['command', 'string', '', 'Check: command to use'], ['args, interval, retry_interval, max_attempts, timeout, description, flap_detection', '', '', 'Check: reusable settings']])}
       <h3>kubernetes[]</h3>${ref([['name', 'string', 'context name', 'Host name for the cluster'], ['context / kubeconfig', 'string', 'current context', 'Which kubeconfig context (KUBECONFIG or ~/.kube/config)'], ['all_contexts', 'bool', 'false', 'One cluster per context in the kubeconfig'], ['in_cluster', 'bool', 'false', 'Use the pod\'s service account'], ['server, token_env | token_file, ca_file, insecure', '', '', 'Direct API access without a kubeconfig'], ['environment', 'string', 'defaults', 'Environment of the cluster\'s checks'], ['namespace_environments', 'map', '', 'Namespace glob → environment'], ['namespaces / exclude_namespaces', 'list', 'all', 'Namespace globs'], ['workloads, node_checks, service_checks', 'bool', 'true', 'Create per-object checks'], ['interval, max_attempts', '', '1m, 2', 'How often to poll the cluster, and failures before HARD'], ['groups, description, notes_url', '', '', 'Service groups for its checks, and text shown in the UI'], ['thresholds', 'map', '', 'When workloads, nodes and capacity turn WARNING or CRITICAL (below)'], ['simulate', 'bool', 'false', 'A fake cluster for demos']])}
       <h3>kubernetes[].thresholds</h3>${ref([['restarts_warn / restart_window', 'int / duration', '3 / 1h', 'Restarts that make a workload WARNING'], ['pending_after', 'duration', '5m', 'How long a pod may stay Pending'], ['capacity_warn / capacity_crit', '%', '85 / 95', 'Cluster requests vs. allocatable'], ['node_usage_warn / node_usage_crit', '%', '90 / 97', 'Node CPU/memory usage (metrics-server)'], ['cert_warn_days', 'int', '14', 'API server / client certificate expiry']])}
       <h3>downtimes[]</h3>${ref([['name', 'string', '', 'Shown in the UI, the event log and the after-downtime alert'], ['hosts', 'list', '', 'Host globs. Covers the hosts and, by default, their services'], ['host_groups', 'list', '', 'Host group globs, like hosts'], ['services', 'list', '', '"service" or "host/service" globs'], ['service_groups', 'list', '', 'Service group globs'], ['environments', 'list', '', 'Environment globs. Narrows the others, or covers a whole environment on its own'], ['include_services', 'bool', 'true', 'With hosts or host_groups: also cover the hosts\' services'], ['schedule', 'string or list', '', 'Recurring: "DAYS HH:MM-HH:MM", e.g. "tue 22:00-02:00", "daily 01:00-02:00", "mon-fri 12:00-13:00"'], ['start', 'string', '', 'One-off: "2006-01-02 15:04" or RFC 3339'], ['end', 'string', '', 'One-off: when it ends'], ['timezone', 'string', 'the server\'s', 'IANA name, e.g. Europe/London, for schedule, start and end'], ['comment', 'string', '', 'Why: shown with the downtime']])}

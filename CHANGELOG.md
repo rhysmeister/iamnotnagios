@@ -27,6 +27,12 @@ user-visible change. Before tagging a release, move them under a heading
   still there when the downtime ends is notified then. Operators and admins can schedule
   downtimes (new `downtime` permission).
 - The binary embeds the time zone database, so time zones work in minimal images.
+- **Flap detection**: a check whose last 21 results change state too often (weighted,
+  `defaults.flap_threshold_high`, default 20%) is *flapping*. The change that starts it is
+  notified, then alerts pause (reason `flapping`) until the share falls below
+  `flap_threshold_low` (5%), when "stopped flapping" is sent with the current state.
+  `flap_detection: false` on a check or service turns it off. The object page shows the
+  share of state changes, and the Events page has a Flapping filter.
 - **Dependencies**: `parents:` on hosts and host groups, `depends_on:` on services. A host
   whose parents are all down is *unreachable* and doesn't alert, nor do its services; a
   service doesn't alert while something it depends on fails. The Problems page lists them

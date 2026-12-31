@@ -38,6 +38,8 @@ defaults:
   environment: prod           # for hosts/services that don't name one
   host_check: host-alive      # builtin ping; set `check: none` on a host to disable
   # connection: ssh           # for hosts with no connection of their own (default: local)
+  # flap_threshold_high: 20   # % of recent results changing state that pauses a check's alerts
+  # flap_threshold_low: 5     # ...until it falls below this (flap_detection: false turns it off)
 
 # SSH is used to run checks on remote hosts. IANN generates its own key on
 # first start (see the "SSH & Keys" page or `iann ssh-key`).

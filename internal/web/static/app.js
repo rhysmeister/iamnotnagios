@@ -139,6 +139,7 @@ function stateTags(s) {
   if (s.state_type === 'SOFT' && isProblem(s)) t += ` <span class="tag soft" title="Not yet confirmed: attempt ${s.attempt} of ${s.max_attempts}">soft ${s.attempt}/${s.max_attempts}</span>`;
   if (s.acked) t += ` <span class="tag" title="${esc(s.ack_comment || '')}">✓ ack'd by ${esc(s.ack_by)}</span>`;
   if (s.downtime) t += ` <span class="tag" title="${esc(`In downtime ${s.downtime}${s.downtime_end ? ' until ' + dateTime(s.downtime_end) : ''}${s.downtime_comment ? ': ' + s.downtime_comment : ''}. Problems are not notified.`)}">🔧 downtime</span>`;
+  if (s.flapping) t += ` <span class="tag warn" title="${esc(`Flapping: ${Math.round(s.flap_percent)}% of its recent results changed state. Alerts pause until it settles.`)}">⇅ flapping</span>`;
   if (s.unreachable) t += ` <span class="tag" title="${esc(`Unreachable: ${s.blocked_by} is down, so this can't be reached. Its alert covers this one.`)}">unreachable · ${esc(s.blocked_by)} down</span>`;
   else if (s.dependency_down) t += ` <span class="tag" title="${esc(`Depends on ${s.blocked_by}, which is failing. Its alert covers this one.`)}">depends on ${esc(s.blocked_by)}</span>`;
   else if (s.host_down) t += ' <span class="tag" title="The host itself is down; alerts for this service are suppressed">host down</span>';
@@ -581,6 +582,7 @@ function serviceGroupBars() {
 const SUPPRESSED = {
   acked: ['acknowledged', 'Not notified: the problem was acknowledged'],
   downtime: ['downtime', 'Not notified: the object is in a downtime'],
+  flapping: ['flapping', 'Not notified: its results keep changing state; alerts pause until it settles'],
   unreachable: ['unreachable', 'Not notified: every parent is down, and their alert covers it'],
   dependency: ['dependency down', 'Not notified: something it depends on is down, and that alert covers it'],
   not_notified: ['never notified', 'Not notified: a recovery of a problem nobody was told about'],
@@ -598,7 +600,7 @@ function timeline(evs) {
     let txt;
     if (e.type === 'state') txt = `<b>${esc(e.key)}</b> ${e.from !== e.to ? `<span class="dim">${e.from} →</span> ` : ''}${pill(e.to)} ${e.state_type === 'SOFT' ? '<span class="tag soft">soft</span>' : ''}${suppressedTag(e.suppressed)}${e.message ? ` <span class="dim">${esc(e.message)}</span>` : ''}`;
     else if (e.type === 'ack') txt = `<b>${esc(e.key)}</b> ${esc(e.message)} <span class="dim">by ${esc(e.user)}</span>`;
-    else txt = `<span class="tag">${esc(e.type)}</span> ${esc(e.message)}${e.user ? ` <span class="dim">· ${esc(e.user)}</span>` : ''}`;
+    else txt = `<span class="tag">${esc(e.type)}</span> ${e.key ? `<b>${esc(e.key)}</b> ` : ''}${esc(e.message)}${e.user ? ` <span class="dim">· ${esc(e.user)}</span>` : ''}`;
     return `<div class="tl-item ${st ? 's-' + st : ''}" ${e.key ? `data-go="${objLink(e.key)}" style="cursor:pointer"` : ''}><div class="t" title="${esc(dateTime(e.time))}">${clock(e.time)}</div><div class="d"></div><div class="x">${txt}${e.output ? `<div class="o">${esc(e.output)}</div>` : ''}</div></div>`;
   }).join('')}</div>`;
 }
@@ -831,6 +833,7 @@ function viewObject(key) {
           <dt>Duration</dt><dd>${s.duration_ms ? s.duration_ms.toFixed(1) + ' ms' : '—'}</dd>
           <dt>Interval</dt><dd>every ${dur(s.interval)} · ${s.max_attempts} attempt${s.max_attempts > 1 ? 's' : ''} before alerting</dd>
           <dt>State type</dt><dd>${s.state_type} ${s.state_type === 'SOFT' ? `(attempt ${s.attempt}/${s.max_attempts})` : ''}</dd>
+          <dt>State changes</dt><dd>${Math.round(s.flap_percent || 0)}% of recent results${s.flapping ? ' · <b>flapping</b>, alerts paused' : ''} <a class="small" href="#/docs/flapping">flap detection</a></dd>
           <dt>Last change</dt><dd>${dateTime(s.last_state_change)}</dd>
           ${s.host ? `<dt>Host</dt><dd><a href="#/host/${enc(s.host)}">${esc(s.host)}</a></dd>` : ''}
           ${s.depends_on && s.depends_on.length ? `<dt>Depends on</dt><dd>${s.depends_on.map((k) => { const d = S.states.get(k); return `<a href="${objLink(k)}" class="mono small">${esc(k)}</a> ${d ? pill(d.status, 'sm') : ''}`; }).join('<br>')}</dd>` : ''}
@@ -948,7 +951,7 @@ function viewEvents() {
       else if (S.f.etype === 'suppressed') evs = evs.filter((e) => e.suppressed);
       else if (S.f.etype) evs = evs.filter((e) => e.type === S.f.etype);
       if (S.f.eq) { const t = S.f.eq.toLowerCase(); evs = evs.filter((e) => JSON.stringify(e).toLowerCase().includes(t)); }
-      return `<div class="filters">${seg('etype', [['', 'All'], ['state', 'State changes'], ['problems', 'Problems only'], ['notification', 'Notifications'], ['suppressed', 'Not notified'], ['ack', 'Acks'], ['downtime', 'Downtimes'], ['config', 'Config'], ['ssh', 'SSH'], ['system', 'System']], S.f.etype)}
+      return `<div class="filters">${seg('etype', [['', 'All'], ['state', 'State changes'], ['problems', 'Problems only'], ['notification', 'Notifications'], ['suppressed', 'Not notified'], ['ack', 'Acks'], ['downtime', 'Downtimes'], ['flapping', 'Flapping'], ['config', 'Config'], ['ssh', 'SSH'], ['system', 'System']], S.f.etype)}
         <input type="search" placeholder="Filter events…" data-f="eq" value="${esc(S.f.eq || '')}"></div>
         <div class="card">${timeline(evs.slice(-500).reverse())}</div>`;
     },
