@@ -323,14 +323,15 @@ in full every 30 seconds, and per-object history is short.
 
 ### 7.3 The 1.0 stability promise · P0
 
-- [ ] Write a **Compatibility** section in the docs: what is stable within 1.x (YAML schema,
+- [x] Write a **Compatibility** section in the docs: what is stable within 1.x (YAML schema,
       `/api/v1/*`, the `/metrics` names, the Ansible collection, CLI commands and flags, the
       webhook template fields) and what isn't (UI internals, `/api/*` without `v1`).
-- [ ] Deprecation policy: deprecated fields warn in `iann validate` for at least one minor release
+- [x] Deprecation policy: deprecated fields warn in `iann validate` for at least one minor release
       before they are removed (in a major).
 - [ ] Review every config field name once before freezing it. Renames are cheap now and
-      expensive after 1.0.
+      expensive after 1.0. *Reviewed; the candidates need a decision: open question 7.*
 - [ ] Bump the collection's `galaxy.yml` to `1.0.0` alongside the release, and publish to Galaxy.
+      *At release time (M7.4); publishing needs the maintainer's Galaxy account.*
 
 ### 7.4 Release candidate
 
@@ -381,3 +382,16 @@ Decide these before the milestone that needs them starts.
    sign-in event record the TCP peer, which is the proxy when there is one. Add a
    `server.trusted_proxies` list (CIDRs) and honour `X-Forwarded-For` only from those?
    Trusting the header from anyone would let a client forge its address.
+7. **Field names to settle before 1.0 (M7.3):** the review of every YAML field found these
+   inconsistencies. Each rename would keep the old name as a deprecated alias (warned by
+   `iann validate`, removed in 2.0), so nobody's configuration breaks:
+   - `notifications.smtp.insecure_skip_verify`, where `winrm`, `kubernetes[]` and hosts' `winrm`
+     say `insecure`. *Suggest `insecure`.*
+   - `server.tls_cert` / `server.tls_key`, where every other file is `*_file` (`key_file`,
+     `ca_file`, `token_file`). *Suggest `tls_cert_file` / `tls_key_file`.*
+   - `notifications.smtp.username`, where `ssh` and `winrm` say `user`. *Suggest `user`.*
+   - `notifications.smtp.password`: the only secret that can be written inline; everything else
+     takes `*_env`. *Suggest deprecating it in favour of `password_env`.*
+   - `notifications.default_rollup` / `default_renotify`, while other defaults live under
+     `defaults:`. *Suggest leaving them: they are notification settings, and moving them gains
+     little.*

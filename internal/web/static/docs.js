@@ -1472,7 +1472,7 @@ server:
   history_retention: 400d   # at least 1d
 `)}
       <h3>The event log</h3>
-      <p>The <b>Events</b> page and <code>GET /api/events</code> filter on the server, over the whole history, newest first. <b>Load older</b> fetches the next page.</p>
+      <p>The <b>Events</b> page and <code>GET /api/v1/events</code> filter on the server, over the whole history, newest first. <b>Load older</b> fetches the next page.</p>
       ${table(['Parameter', 'What'], [
         ['<code>type</code>', '<code>state</code>, <code>notification</code>, <code>ack</code>, <code>comment</code>, <code>downtime</code>, <code>flapping</code>, <code>config</code>, <code>ssh</code> or <code>system</code>'],
         ['<code>problems=1</code>', 'Only state changes to a problem'],
@@ -1485,11 +1485,11 @@ server:
       ])}
       ${code(`
 curl -s -H "Authorization: Bearer $IANN_TOKEN" \\
-  "https://iann.example.com/api/events?problems=1&since=7d&limit=100"
+  "https://iann.example.com/api/v1/events?problems=1&since=7d&limit=100"
 `)}
       <p>Events come back oldest first, and you see only what your role and environments allow.</p>
       <h3>Timeline</h3>
-      <p>Each host and service page has a <b>Timeline</b> of its HARD states over the last 24 hours, 7 days or 30 days, with the share of time in each state. Time in downtime is striped and not counted. SOFT states count as the HARD state before them, so a problem that recovered before it was confirmed does not show. <code>GET /api/timeline?key=web01/disk&amp;since=7d</code> returns the same segments: <code>from</code>, <code>to</code>, <code>status</code> and <code>downtime</code>. PENDING means IANN has no result for that time, for example before its history starts.</p>` },
+      <p>Each host and service page has a <b>Timeline</b> of its HARD states over the last 24 hours, 7 days or 30 days, with the share of time in each state. Time in downtime is striped and not counted. SOFT states count as the HARD state before them, so a problem that recovered before it was confirmed does not show. <code>GET /api/v1/timeline?key=web01/disk&amp;since=7d</code> returns the same segments: <code>from</code>, <code>to</code>, <code>status</code> and <code>downtime</code>. PENDING means IANN has no result for that time, for example before its history starts.</p>` },
     { id: 'reports', title: 'Availability reports', html: `
       <p><b>Reports</b> in the sidebar shows how much of a period each check spent in each HARD state, built from the <a href="#/docs/history">history</a>. Pick the period (last 7, 30 or 90 days, this month or last month), whether to show hosts and services or roll them up by host group, service group or environment, and download the table as CSV.</p>
       ${dReport}
@@ -1747,6 +1747,31 @@ iann validate -c /etc/iann/iann.yaml
       ${code(`
 */5 * * * *  cd /var/backups/iann && rm -f new.tar.gz && iann backup -c /etc/iann/iann.yaml -o new.tar.gz && mv new.tar.gz latest.tar.gz
 `)}` },
+    { id: 'compatibility', title: 'Compatibility', html: `
+      <p>IANN follows <a href="https://semver.org/">semantic versioning</a>. Within 1.x, upgrading means replacing the binary: what is listed as stable below keeps working, so your configuration, scripts, dashboards and playbooks do too. New things are added in minor releases; something stable changes only in 2.0. Every release lists its changes in <code>CHANGELOG.md</code>.</p>
+      ${table(['Stable within 1.x', 'What that means'], [
+        ['The YAML configuration', 'Field names and what they do. New fields can appear. A default that would change what alerts is changed only in a major release'],
+        ['<code>/api/v1/*</code>', 'Paths, parameters and fields: configuration, results, ping URLs, events, timelines, reports, audit. New fields can appear in responses, so ignore fields you don\'t know'],
+        ['<code>/api/health</code>', 'Its status codes (200, 503) and the <code>ok</code> field'],
+        ['<code>/metrics</code>', 'Metric names, labels and their meaning'],
+        ['The <code>iann.iann</code> Ansible collection', 'Module names and options; it follows the configuration'],
+        ['CLI commands and flags', 'Names, flags and exit codes, and <code>iann token create</code> printing only the secret on standard output'],
+        ['Webhooks', 'The template variables and the payload of the built-in types'],
+        ['Themes', 'The theme variables, so a custom theme keeps working'],
+        ['The data directory', 'A newer 1.x reads every older file, upgrading it on start (keeping <code>NAME.vN.bak</code>), and restores backups from older 1.x'],
+      ])}
+      ${table(['Not covered', 'Why'], [
+        ['The web UI, its HTML, CSS and JavaScript', 'It changes freely. Script the API, not the pages'],
+        ['<code>/api/*</code> without <code>v1</code>', 'The UI\'s own endpoints. Use the <code>/api/v1</code> names'],
+        ['Log lines and human-readable CLI output', 'Wording improves. Use exit codes and the API'],
+        ['The files inside the data directory', 'Read them through the API, back them up with <code>iann backup</code>'],
+        ['Downgrades', 'An older IANN refuses files written by a newer one, rather than overwrite them. Restore a backup to go back'],
+      ])}
+      <h3>Deprecations</h3>
+      <p>Before something stable is removed, it is <b>deprecated</b> in a minor release: it keeps working, and <code>iann validate</code> (and the Configuration page) warns about it and says what to use instead. It is removed only in the next major release, and at least one minor release after it was deprecated. A release that deprecates something says so in the changelog.</p>
+      ${table(['Deprecated', 'Since', 'Removed in', 'Use instead'], [
+        ['<code>ssh.enable_for_all_hosts</code>', '1.0', '2.0', '<code>defaults: { connection: ssh }</code>'],
+      ])}` },
     { id: 'cli', title: 'CLI reference', html: `
       ${table(['Command', 'Does'], [
         ['<code>iann init [dir]</code>', 'Write a commented starter configuration (never overwrites)'],

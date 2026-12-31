@@ -10,6 +10,12 @@ user-visible change. Before tagging a release, move them under a heading
 
 ### Added
 
+- **Compatibility**: a docs section on what is stable within 1.x (the YAML configuration,
+  `/api/v1/*`, `/api/health`, `/metrics`, the Ansible collection, CLI commands and flags,
+  webhooks, theme variables, reading older data) and what is not (the UI, `/api/*` without
+  `v1`, log text, data-directory files, downgrades), and the deprecation policy: deprecated
+  fields warn in `iann validate` and are removed only in the next major release. The event
+  log and timelines are also at `/api/v1/events` and `/api/v1/timeline`.
 - **Backup and restore**: `iann backup` writes the configuration files and the data
   directory (users, tokens, state, history, downtimes, ping URLs, audit log, SSH key and
   trust; not sessions) to one `.tar.gz` (mode 0600), safely while IANN runs. `iann restore`
