@@ -1,0 +1,348 @@
+# IANN roadmap to 1.0
+
+IANN already does the hard parts that most monitoring tools get wrong: getting started fast,
+clear error messages, configuration as code and security. 1.0 adds the **operational core**
+that teams need before they trust a monitor with on-call. Without it, a patch night or a core
+switch failure buries people in alerts, and an outage of IANN itself goes unnoticed.
+
+The work is in milestones, in order. Each milestone builds on the one before it, and each
+can be released as a `v0.x` on its own. Tick the boxes as the work lands on `main`.
+
+| Milestone | Theme | Release |
+|---|---|---|
+| [M1](#m1--foundations) | Foundations: the notification pipeline, versioned data | v0.9 |
+| [M2](#m2--alert-noise-control) | Alert noise control: downtime, dependencies, flapping | v0.10 |
+| [M3](#m3--alert-delivery) | Alert delivery: re-notification, escalation, time periods, acks | v0.11 |
+| [M4](#m4--trust-the-monitor) | Trust the monitor: self-monitoring, `/metrics`, audit log | v0.12 |
+| [M5](#m5--passive-checks) | Passive checks and freshness | v0.13 |
+| [M6](#m6--history-and-reporting) | History and availability reporting | v0.14 |
+| [M7](#m7--release-hardening) | Release hardening: scale, backup, stability promise | v1.0.0-rc → v1.0.0 |
+| [Later](#after-10) | HA, pollers, SNMP, event handlers | 1.x |
+
+Priorities from the review: **P0** items block 1.0, and **P1** items are expected in 1.0
+but could slip to 1.1 if they have to. Every item below is tagged.
+
+---
+
+## Definition of done (every item)
+
+An item is ticked only when all of these are true (see `CLAUDE.md`):
+
+- [ ] Configured in YAML **and** via `/api/v1/config` (and so in Ansible). Anyone an action
+      applies to can do it from the UI, the API and the CLI.
+- [ ] `docs.js` has the section, the prose, the **diagram** and the reference rows. `DOCS_UPDATED` is bumped.
+- [ ] `README.md` and the starter config in `internal/scaffold/files/` are updated where relevant.
+- [ ] `make ansible-modules` has been run. New kinds go in `objects.Kinds`/`objects.Sections` and in the
+      `settings`/`config_object`/`config_info` choices.
+- [ ] There are tests for the logic, and doc-example tests for any new YAML or curl example.
+- [ ] `gofmt -l . && go vet ./... && go test ./...` passes, and `iann init` + `iann validate` pass.
+- [ ] `make e2e` adds a fault when the lab can reproduce the feature (dependencies, freshness, flapping).
+- [ ] There is a CHANGELOG entry (from M1 on).
+
+---
+
+## M1 · Foundations
+
+Two refactors that later milestones depend on. They make no visible changes, apart from the CHANGELOG.
+
+### 1.1 Notification decision pipeline · P0 (enabler)
+
+Today `engine.process` decides inline whether to notify (`HARD`, not acknowledged, not
+Pending→OK), and `HostDown` is worked out separately. Downtime, dependencies, flapping,
+time periods, re-notification and escalation all add reasons to stay silent or to send again.
+Give them **one** place to live.
+
+- [ ] Extract `func (e *Engine) shouldNotify(ev, st) (bool, reason string)`, which returns *why*
+      a notification was suppressed (`acked`, `host_down`, later `downtime`, `unreachable`,
+      `flapping`, `outside_period`).
+- [ ] Record suppressed notifications in the event log with their reason, so "why didn't I get
+      paged?" can be answered in the UI.
+- [ ] Add table-driven tests that cover every reason, so later milestones only add rows.
+
+### 1.2 Versioned data directory · P0
+
+- [ ] Add a `"version": N` field to `state.json`, `users.json`, `sessions.json` and `tokens.json`.
+- [ ] Add a migration step on start (`internal/datadir`): older versions are upgraded in
+      place, after a `.bak` copy. Refuse to start on a *newer* version with a clear message.
+- [ ] Add `version:` to `iann.yaml`, optional for now and defaulting to `1`. `iann validate`
+      warns about unknown versions.
+- [ ] Add a `CHANGELOG.md` (Keep a Changelog format) at the root. The release workflow puts the
+      relevant section into the GitHub release.
+
+---
+
+## M2 · Alert noise control
+
+The three features whose absence makes IANN noisy in real life.
+
+### 2.1 Scheduled downtime · P0
+
+Silence planned work: one-off and recurring windows.
+
+```yaml
+downtimes:
+  - name: patch-tuesday
+    hosts: ["web*"]                  # also host_groups, services, service_groups, environments (globs)
+    schedule: "Tue 22:00-02:00"      # recurring; or start:/end: for one-off
+    timezone: Europe/London
+    comment: Monthly patching
+    services: true                   # include the hosts' services (default true)
+```
+
+- [ ] Add the `downtimes:` kind to the config, plus ad-hoc downtimes created at runtime and stored
+      in `data/downtimes.yaml`, with an expiry.
+- [ ] Problems in downtime still change state and appear in the UI with a 🔧 badge,
+      but are not notified. A HARD problem still present **when the window ends** is notified then.
+- [ ] Send notifications when a window starts and ends, behind a subscription option (`downtime: true`).
+- [ ] UI: a "Schedule downtime" action on a host, service or group, and in bulk from Problems
+      (with M3.5), plus a Downtime page that lists active and upcoming windows.
+- [ ] CLI: `iann downtime add|list|remove`. API: `/api/v1/config/downtime/NAME`.
+      Ansible: an `iann.iann.downtime` module, so patching playbooks can wrap themselves in a window.
+- [ ] The downtime appears in the event log and is left out of availability (M6).
+
+### 2.2 Host dependencies and UNREACHABLE · P0
+
+When a router fails, send one alert, not hundreds.
+
+```yaml
+hosts:
+  - name: core-sw1
+  - name: web01
+    parents: [core-sw1]              # host reachability
+services:
+  - name: app
+    depends_on: [db01/postgres]      # service dependency: suppressed while the parent is not OK
+```
+
+- [ ] Add `parents:` on hosts and host groups (inherited by members) and `depends_on:` on
+      services, with cycle detection in `iann validate` (`file:line`).
+- [ ] Add a new host state, **UNREACHABLE**: a host that fails while all its parents are DOWN or
+      UNREACHABLE. Its notifications are suppressed (reason `unreachable`).
+- [ ] When a parent comes back, recheck its children straight away (reuse `Recheck`).
+- [ ] UI: show the root cause, for example "web01 unreachable because core-sw1 is down", and an
+      option to group problems by root cause.
+- [ ] Add a dependency graph diagram to the docs, plus a topology view (it can come later).
+- [ ] e2e: block a "router" VM's traffic and check that its children go UNREACHABLE without alerts.
+
+### 2.3 Flap detection · P0
+
+- [ ] Count state changes over each object's last 21 results (Nagios-style, with weighting) and
+      compare against `flap_threshold_high` and `flap_threshold_low` (defaults in `defaults:`,
+      per check overrides).
+- [ ] While an object is flapping: send one "started flapping" notification, then suppress
+      (reason `flapping`), then send "stopped flapping" with the current state.
+- [ ] Show a flapping badge in the UI and a flap percentage on the object page.
+- [ ] Add `flap_detection: false` to turn it off for a check.
+
+---
+
+## M3 · Alert delivery
+
+Get the right alert to the right person, and keep at it until someone responds.
+
+### 3.1 Re-notification · P0
+
+- [ ] Add `renotify: 30m` on a subscription (with a default in `notifications.default_renotify`, off
+      by default) to repeat a HARD problem until it is acknowledged, recovers or enters downtime.
+- [ ] Repeats are marked (`#2`, `#3`) in emails and webhook payloads (`{{.Count}}` in templates).
+
+### 3.2 Escalation · P1
+
+```yaml
+subscriptions:
+  - name: oncall
+    webhooks: [pagerduty]
+    escalate:
+      - after: 30m                   # still unacknowledged
+        to: [team-lead@example.com]
+      - after: 2h
+        webhooks: [ops-managers-teams]
+```
+
+- [ ] Add escalation tiers on a subscription, driven by how long a problem stays unacknowledged
+      and still a problem. Acknowledging stops the escalation.
+
+### 3.3 Time periods · P1
+
+```yaml
+time_periods:
+  business-hours: { mon-fri: "08:00-18:00", timezone: Europe/London, exclude: [uk-bank-holidays] }
+subscriptions:
+  - { name: email-team, to: [team@example.com], period: business-hours }
+```
+
+- [ ] Add the `time_periods:` kind (weekday ranges, dates, exclusions) and a `period:` field on
+      subscriptions. M2.1's recurring `schedule:` reuses the same parser.
+- [ ] Problems that are still HARD when a period opens are notified then (optional `catch_up: true`).
+- [ ] Users can set quiet hours on their own email subscriptions.
+
+### 3.4 Acknowledgement options · P1
+
+- [ ] Add ack expiry ("acknowledge for 4h") and **sticky** acks (kept across WARNING↔CRITICAL changes;
+      today any recovery clears the ack, which is right, but a change of severity should be configurable).
+- [ ] Add comments on hosts and services that don't depend on an ack, and appear in the event log.
+- [ ] Send notifications when a problem is acknowledged (`states: [ACK]` on subscriptions), so the team
+      sees who has taken it.
+
+### 3.5 Bulk actions · P1
+
+- [ ] Problems, Hosts and Services get multi-select, with acknowledge, recheck, schedule downtime
+      and comment.
+- [ ] The API accepts several keys or a filter in `/api/action`.
+
+---
+
+## M4 · Trust the monitor
+
+### 4.1 Self-monitoring · P0
+
+- [ ] **Outbound heartbeat**: `server.heartbeat: { url_env: …, every: 1m }` pings a dead-man's
+      switch (healthchecks.io, Cronitor, PagerDuty heartbeat, Opsgenie heartbeat). It is sent only
+      while the scheduler is healthy, so a hung IANN stops pinging.
+- [ ] **`/api/health` reports real status**: returns `503` and a JSON reason when the scheduler is
+      lagging (oldest overdue check > N× its interval), the work queue is saturated, the last
+      notification attempt failed, or the config is not loading. Also add `/api/health?verbose=1`.
+- [ ] A **built-in `iann` service** (on by default): check latency, queue depth, overdue checks,
+      notification failures and state-save errors. It alerts like any other service.
+- [ ] Repeated notification-delivery failures raise a CRITICAL on the `iann` service, so they
+      no longer stay hidden in the event log.
+
+### 4.2 Prometheus `/metrics` · P0
+
+- [ ] Add `GET /metrics` (token or anonymous, set by `server.metrics: { enabled, public }`):
+  - `iann_check_state{host,service,env}` (0–3), `iann_check_duration_seconds`,
+    `iann_check_last_run_timestamp`
+  - `iann_perfdata{host,service,label,uom}`: perfdata parsed with warn, crit, min and max as labels
+    or series, which gives users Grafana graphs without a time-series database
+  - internals: scheduler lag, queue depth, workers busy, notifications sent and failed by channel,
+    config reloads and errors, SSH pool size
+- [ ] Docs: a Grafana dashboard JSON in `contrib/grafana/` and a scrape-config example
+      (with a doc-example test).
+
+### 4.3 Audit log · P1
+
+- [ ] Add an append-only `data/audit.log` (JSON lines) that records: config changes (UI, API or
+      Ansible, with a diff summary), acks, downtimes, rechecks, user, role and token changes,
+      logins (successful and failed, local and OIDC) and SSH host-key approvals.
+- [ ] Each entry records the user, the auth method (session, token name or OIDC) and the source IP.
+- [ ] Add an Audit page for admins with filters, plus `GET /api/v1/audit`. Rotate by size.
+
+---
+
+## M5 · Passive checks
+
+### 5.1 Result submission API · P1
+
+For cron jobs, backups, batch work and hosts that IANN can't reach.
+
+```yaml
+services:
+  - name: nightly-backup
+    hosts: [db01]
+    passive: true
+    freshness: 26h                   # no result in 26h → CRITICAL "no result received"
+```
+
+```bash
+curl -H "Authorization: Bearer $IANN_TOKEN" -X POST $IANN_URL/api/v1/results \
+  -d '{"host":"db01","service":"nightly-backup","status":0,"output":"backup OK | size=12GB"}'
+```
+
+- [ ] Add `passive: true` and `freshness:` for user services. The engine already supports
+      passive objects for Kubernetes: generalise that.
+- [ ] Add `POST /api/v1/results` (single result or batch), with a token scope (`results:write`) so a
+      cron job's token can't change config.
+- [ ] Add `iann submit HOST/SERVICE STATUS "output"` for scripts, and a ping URL for the simplest
+      cron jobs (`/api/v1/ping/{token}`: success on hit, `/fail` for failure).
+- [ ] Add the token scopes themselves (`read`, `results:write`, `config:write`, `admin`), which is
+      also needed for M4.2 and M6.
+
+---
+
+## M6 · History and reporting
+
+### 6.1 Durable state history · P1
+
+Today the event log is capped at 5,000 entries and stored in `state.json`, which is rewritten
+in full every 30 seconds, and per-object history is short.
+
+- [ ] Move events and state changes into an append-only store (`data/history/` as JSON lines
+      split by day, or an embedded database with no CGO). Keep `state.json` for current state only.
+- [ ] Add retention (`server.history_retention: 400d`) and a migration of existing events
+      (through M1.2).
+- [ ] The object page shows a state timeline for 24h, 7d and 30d, and the event log is paginated
+      with server-side filters.
+
+### 6.2 Availability reports · P1
+
+- [ ] Calculate the percentage of time in OK, WARNING, CRITICAL, UNKNOWN and DOWN, per object, group
+      and environment, over any range. Downtime is **excluded** (or shown separately).
+- [ ] Add a Reports page in the UI with CSV export and `GET /api/v1/reports/availability`.
+- [ ] Optional: email a scheduled report every month to a subscription.
+
+---
+
+## M7 · Release hardening
+
+### 7.1 Scale testing and limits · P1
+
+- [ ] Add a benchmark harness (`test/scale`, building on `labctl`/sim) that runs the target of
+      **2,000 hosts / 20,000 services** at a 1m interval, plus 500 clusters' worth of Kubernetes objects.
+- [ ] Measure scheduler lag, CPU, memory, SSH pool behaviour, UI and SSE update rate, and save
+      time. Fix whatever breaks first (likely candidates: the whole-snapshot SSE broadcast and
+      linear scans in `process` over `e.states`).
+- [ ] Publish the tested limits and tuning (`server.workers`, intervals) in the docs.
+
+### 7.2 Backup and restore · P1
+
+- [ ] `iann backup -o iann-backup.tar.gz` and `iann restore`, which cover the config, the data
+      directory, SSH trust and the (encrypted) secrets references, and check the version with M1.2.
+- [ ] Docs: what to back up, how to move IANN to a new server, and a warm-standby recipe.
+
+### 7.3 The 1.0 stability promise · P0
+
+- [ ] Write a **Compatibility** section in the docs: what is stable within 1.x (YAML schema,
+      `/api/v1/*`, the `/metrics` names, the Ansible collection, CLI commands and flags, the
+      webhook template fields) and what isn't (UI internals, `/api/*` without `v1`).
+- [ ] Deprecation policy: deprecated fields warn in `iann validate` for at least one minor release
+      before they are removed (in a major).
+- [ ] Review every config field name once before freezing it. Renames are cheap now and
+      expensive after 1.0.
+- [ ] Bump the collection's `galaxy.yml` to `1.0.0` alongside the release, and publish to Galaxy.
+
+### 7.4 Release candidate
+
+- [ ] `v1.0.0-rc.1` → run it on a real estate for at least two weeks → fix → `v1.0.0`.
+- [ ] Freeze the docs: read every `docs.js` section and diagram against the behaviour.
+- [ ] Write an upgrade guide from the last 0.x.
+
+---
+
+## After 1.0
+
+Not committed. Ordered roughly by demand.
+
+- **High availability**: active/passive with leader election and replicated state.
+- **Remote pollers / satellites**: run checks in networks the server can't reach, and send results
+  back through the M5 API.
+- **SNMP**: native `snmp` builtin plus interface and bandwidth profiles for network gear.
+- **Event handlers**: run a command on a state change (restart a service, open a ticket).
+- **Dashboards and status pages**: custom boards, plus a public status page for an environment.
+- **Notification channels**: native PagerDuty Events v2 and Opsgenie types (today a generic template),
+  Telegram, SMS through Twilio, and push notifications.
+- **Topology map**: drawn from M2.2's dependencies.
+
+---
+
+## Open questions
+
+Decide these before the milestone that needs them starts.
+
+1. **History store (M6.1):** JSON lines split by day, or an embedded database with no CGO (e.g. bbolt)?
+   JSON lines are easy to inspect and back up. A database makes range queries simpler.
+2. **Downtime storage (M2.1):** should ad-hoc downtimes live in `data/downtimes.yaml` (config-like,
+   visible in diffs) or in state (runtime-only, like acks)?
+3. **Token scopes (M5.1):** add scopes to existing tokens as `admin` (backward compatible), or require
+   them to be issued again?
+4. **Is UNREACHABLE a new status value** (that changes `/metrics`, templates and the UI colours),
+   or a flag on DOWN? Nagios makes it a state; a flag is less disruptive.
