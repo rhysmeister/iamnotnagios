@@ -10,6 +10,7 @@ user-visible change. Before tagging a release, move them under a heading
 
 ### Added
 
+- **Schedule downtime** on host group and service group pages, for the members you can see.
 - **Scale test and tuning**: `test/scale` runs IANN against a simulated estate and reports
   lag, throughput, CPU, memory, live-update bandwidth, save time and API latency; the docs
   have a **Scale and tuning** section with the tested limits (2,000 hosts × 10 services, and
@@ -145,5 +146,9 @@ user-visible change. Before tagging a release, move them under a heading
   IANN can't read them afterwards: to downgrade, stop IANN and restore the `.v0.bak` files.
 
 ### Fixed
+
+- A script on the update stream (`/api/stream`) with an API token was disconnected after 20
+  seconds: the keep-alive check looked only for a session cookie. It now checks the token,
+  and still cuts off a revoked one.
 
 - The Hosts page and a host's page failed to show when a host belonged to no group.

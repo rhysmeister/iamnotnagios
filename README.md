@@ -179,7 +179,7 @@ downtimes:
     timezone: Europe/London
 ```
 
-Ad hoc: **Schedule downtime** on a host, a service or the Problems page, `iann downtime add web01 -for 2h`,
+Ad hoc: **Schedule downtime** on a host, a service, a group or the Problems page, `iann downtime add web01 -for 2h`,
 or `POST /api/downtimes`. See **Documentation → Downtime**.
 
 **Dependencies**: `parents:` on a host (or a host group) names the hosts it is reached through;
