@@ -90,16 +90,20 @@ downtimes:
     services: true                   # include the hosts' services (default true)
 ```
 
-- [ ] Add the `downtimes:` kind to the config, plus ad-hoc downtimes created at runtime and stored
-      in `data/downtimes.yaml`, with an expiry.
-- [ ] Problems in downtime still change state and appear in the UI with a 🔧 badge,
+- [x] Add the `downtimes:` kind to the config, plus ad-hoc downtimes created at runtime and stored
+      in `data/downtimes.json` (runtime state, like acks: open question 2), with an expiry.
+- [x] Problems in downtime still change state and appear in the UI with a 🔧 badge,
       but are not notified. A HARD problem still present **when the window ends** is notified then.
 - [ ] Send notifications when a window starts and ends, behind a subscription option (`downtime: true`).
-- [ ] UI: a "Schedule downtime" action on a host, service or group, and in bulk from Problems
-      (with M3.5), plus a Downtime page that lists active and upcoming windows.
-- [ ] CLI: `iann downtime add|list|remove`. API: `/api/v1/config/downtime/NAME`.
-      Ansible: an `iann.iann.downtime` module, so patching playbooks can wrap themselves in a window.
-- [ ] The downtime appears in the event log and is left out of availability (M6).
+      **Deferred**: needs a notification message for something that is not a state change. It
+      fits better with M3 (acknowledgement notifications need the same). Start and end are in
+      the event log.
+- [x] UI: a "Schedule downtime" action on a host or service, and in bulk from Problems
+      (with M3.5), plus a Downtimes page that lists active and upcoming windows. (Not on group
+      pages yet: a config downtime with `host_groups:` covers that case.)
+- [x] CLI: `iann downtime add|list|remove`. API: `/api/v1/config/downtimes/NAME` and
+      `/api/downtimes` for ad-hoc ones. Ansible: an `iann.iann.downtime` module.
+- [x] The downtime appears in the event log. (Left out of availability: with M6.)
 
 ### 2.2 Host dependencies and UNREACHABLE · P0
 

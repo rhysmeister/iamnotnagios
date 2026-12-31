@@ -112,6 +112,7 @@ type Model struct {
 	HostConn      map[string]*ConnTarget // hosts with a connection (not local)
 	Kube          map[string]*KubeCluster
 	KubeOrder     []string
+	Downtimes     []*Downtime
 	Problems      Problems
 }
 
@@ -189,6 +190,7 @@ func Resolve(cfg *Config, files []string) *Model {
 	r.services()
 	r.applyProfiles()
 	r.serviceGroups()
+	r.downtimes()
 	r.webhooks()
 	r.subscriptions()
 	r.auth()

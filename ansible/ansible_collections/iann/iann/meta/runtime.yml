@@ -6,6 +6,7 @@ action_groups:
     - command
     - config_info
     - config_object
+    - downtime
     - environment
     - host
     - host_group

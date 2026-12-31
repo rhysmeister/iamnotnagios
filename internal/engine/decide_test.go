@@ -33,6 +33,9 @@ func TestNotifyDecision(t *testing.T) {
 		{"acknowledged", hard(status.Warning, status.Critical), State{Acked: true}, false, SuppressAcked},
 		{"host down", hard(status.OK, status.Critical), State{HostDown: true}, false, SuppressHostDown},
 		{"acknowledged and host down", hard(status.OK, status.Critical), State{Acked: true, HostDown: true}, false, SuppressAcked},
+		{"in downtime", hard(status.OK, status.Critical), State{Downtime: "patch"}, false, SuppressDowntime},
+		{"recovery in downtime, never notified", hard(status.Critical, status.OK), State{Downtime: "patch"}, false, SuppressDowntime},
+		{"recovery in downtime, notified before", hard(status.Critical, status.OK), State{Downtime: "patch", Notified: true}, true, ""},
 	}
 	for _, c := range cases {
 		t.Run(c.name, func(t *testing.T) {

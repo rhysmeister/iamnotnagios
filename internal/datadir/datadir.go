@@ -29,14 +29,15 @@ type File struct {
 
 // The files IANN keeps in its data directory.
 var (
-	Users    = &File{Name: "users.json", Pretty: true}
-	Sessions = &File{Name: "sessions.json"}
-	Tokens   = &File{Name: "tokens.json", Pretty: true}
-	State    = &File{Name: "state.json"}
+	Users     = &File{Name: "users.json", Pretty: true}
+	Sessions  = &File{Name: "sessions.json"}
+	Tokens    = &File{Name: "tokens.json", Pretty: true}
+	State     = &File{Name: "state.json"}
+	Downtimes = &File{Name: "downtimes.json", Pretty: true}
 )
 
 // Files lists every versioned file, for Migrate.
-var Files = []*File{Users, Sessions, Tokens, State}
+var Files = []*File{Users, Sessions, Tokens, State, Downtimes}
 
 // Version is the format version this IANN writes.
 func (f *File) Version() int { return 1 + len(f.Upgrades) }
@@ -140,6 +141,9 @@ func writeRaw(path string, version int, data json.RawMessage, pretty bool) error
 		b, err = json.Marshal(env)
 	}
 	if err != nil {
+		return err
+	}
+	if err := os.MkdirAll(filepath.Dir(path), 0o700); err != nil {
 		return err
 	}
 	tmp := path + ".tmp"

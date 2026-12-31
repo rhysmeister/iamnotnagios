@@ -7,6 +7,7 @@ import "github.com/iann/iann/internal/status"
 // "why wasn't I alerted?".
 const (
 	SuppressAcked    = "acked"     // someone is handling the problem
+	SuppressDowntime = "downtime"  // planned maintenance
 	SuppressHostDown = "host_down" // the host's own alert covers its services
 )
 
@@ -24,10 +25,16 @@ func notifyDecision(ev Event, st State) (notify bool, reason string) {
 		return false, "" // first result of a new object: nothing to recover from
 	}
 	if ev.To == status.OK {
-		return true, "" // recoveries are always sent
+		if st.Downtime != "" && !st.Notified {
+			return false, SuppressDowntime // nobody was told about the problem
+		}
+		return true, "" // recoveries are sent, so incidents opened by the alert close
 	}
 	if st.Acked {
 		return false, SuppressAcked
+	}
+	if st.Downtime != "" {
+		return false, SuppressDowntime
 	}
 	if st.HostDown {
 		return false, SuppressHostDown

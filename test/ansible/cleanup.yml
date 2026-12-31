@@ -13,6 +13,7 @@
         name: "{{ item.1 }}"
         state: absent
       loop:
+        - [downtimes, patch-web]
         - [subscriptions, oncall]
         - [webhooks, ops]
         - [service_groups, frontend]

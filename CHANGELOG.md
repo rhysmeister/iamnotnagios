@@ -17,6 +17,16 @@ user-visible change. Before tagging a release, move them under a heading
   `state.json`) carry a format version. IANN upgrades older files when it starts, after
   copying each to `NAME.vN.bak`, and refuses to start on a file written by a newer IANN.
 - This changelog. Releases fail without a section for their version.
+- **Downtime**: planned maintenance windows. `downtimes:` in the configuration (also the
+  configuration API and the new `iann.iann.downtime` Ansible module) are recurring
+  (`schedule: "tue 22:00-02:00"`, with a `timezone`) or one-off (`start`/`end`), and cover
+  hosts (with their services), host groups, services, service groups or environments.
+  Ad-hoc downtimes come from **Schedule downtime** on a host, a service or the Problems
+  page, `iann downtime add|list|remove` and `/api/downtimes`, and are listed on the new
+  **Downtimes** page. Problems in a downtime are checked and shown but not notified; one
+  still there when the downtime ends is notified then. Operators and admins can schedule
+  downtimes (new `downtime` permission).
+- The binary embeds the time zone database, so time zones work in minimal images.
 
 ### Changed
 

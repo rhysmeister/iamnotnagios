@@ -58,6 +58,7 @@ const I = {
   play: '<svg viewBox="0 0 24 24" fill="currentColor"><path d="M7 4v16l13-8z"/></svg>',
   clock: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round"><circle cx="12" cy="12" r="9"/><path d="M12 7v5l3 2"/></svg>',
   book: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M2 4h6a4 4 0 0 1 4 4v13a3 3 0 0 0-3-3H2z"/><path d="M22 4h-6a4 4 0 0 0-4 4v13a3 3 0 0 1 3-3h7z"/></svg>',
+  wrench: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M14.7 6.3a1 1 0 0 0 0 1.4l1.6 1.6a1 1 0 0 0 1.4 0l3.8-3.8a6 6 0 0 1-7.9 7.9l-6.9 6.9a2.1 2.1 0 0 1-3-3l6.9-6.9a6 6 0 0 1 7.9-7.9z"/></svg>',
   copy: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="9" y="9" width="13" height="13" rx="2"/><path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1"/></svg>',
 };
 const STATE_ICON = { OK: I.check, WARNING: I.alert, CRITICAL: I.x, UNKNOWN: I.q, PENDING: I.clock };
@@ -134,6 +135,7 @@ function stateTags(s) {
   let t = '';
   if (s.state_type === 'SOFT' && isProblem(s)) t += ` <span class="tag soft" title="Not yet confirmed: attempt ${s.attempt} of ${s.max_attempts}">soft ${s.attempt}/${s.max_attempts}</span>`;
   if (s.acked) t += ` <span class="tag" title="${esc(s.ack_comment || '')}">✓ ack'd by ${esc(s.ack_by)}</span>`;
+  if (s.downtime) t += ` <span class="tag" title="${esc(`In downtime ${s.downtime}${s.downtime_end ? ' until ' + dateTime(s.downtime_end) : ''}${s.downtime_comment ? ': ' + s.downtime_comment : ''}. Problems are not notified.`)}">🔧 downtime</span>`;
   if (s.host_down) t += ' <span class="tag" title="The host itself is down; alerts for this service are suppressed">host down</span>';
   if (s.error_kind) t += ` <span class="tag err">${esc(s.error_kind)}</span>`;
   if (s.running) t += ' <span class="tag">running…</span>';
@@ -308,13 +310,15 @@ function renderShell() {
 function renderChrome() {
   if (!$('#nav')) return;
   const all = [...S.states.values()];
-  const probs = all.filter((s) => isProblem(s) && inEnv(s.environment) && !s.acked && s.state_type === 'HARD' && !s.host_down);
+  const probs = all.filter((s) => isProblem(s) && inEnv(s.environment) && !s.acked && !s.downtime && s.state_type === 'HARD' && !s.host_down);
   const crit = probs.filter((s) => s.status === 'CRITICAL').length;
   const pb = probs.length ? `<span class="badge ${crit ? '' : 'warn'}">${probs.length}</span>` : '';
   const cfg = (S.data && S.data.config) || {};
   const cfgB = cfg.errors ? `<span class="badge">${cfg.errors}</span>` : '';
   const k8sProbs = probs.filter((s) => s.cluster).length;
   const k8sB = k8sProbs ? `<span class="badge ${probs.some((s) => s.cluster && s.status === 'CRITICAL') ? '' : 'warn'}">${k8sProbs}</span>` : '';
+  const inDT = new Set(all.filter((s) => s.downtime && inEnv(s.environment)).map((s) => s.downtime + '|' + (s.downtime_end || ''))).size;
+  const dtB = inDT ? `<span class="badge info" title="Downtimes in effect">${inDT}</span>` : '';
   const sshB = S.data && S.data.ssh_pending ? `<span class="badge warn">${S.data.ssh_pending}</span>` : '';
   $('#nav').innerHTML = [
     '<div class="lbl">Monitor</div>',
@@ -326,6 +330,7 @@ function renderChrome() {
     navItem('#/servicegroups', I.servicegroup, 'Service groups'),
     navItem('#/k8s', K8S_ICON, 'Kubernetes', k8sB),
     navItem('#/events', I.events, 'Events'),
+    navItem('#/downtimes', I.wrench, 'Downtimes', dtB),
     '<div class="sep"></div><div class="lbl">Manage</div>',
     can('test_ssh') ? navItem('#/ssh', I.key, 'SSH & Keys', sshB) : '',
     can('view_config') ? navItem('#/config', I.config, 'Configuration', cfgB) : '',
@@ -399,6 +404,7 @@ const routes = [
   [/^#\/servicegroups$/, () => viewGroups('service')],
   [/^#\/servicegroup\/(.+)$/, (m) => viewGroup('service', decodeURIComponent(m[1]))],
   [/^#\/events$/, () => viewEvents()],
+  [/^#\/downtimes$/, () => viewDowntimes()],
   [/^#\/ssh$/, () => viewSSH()],
   [/^#\/config$/, () => viewConfig()],
   [/^#\/notifications$/, () => viewNotifications()],
@@ -460,7 +466,7 @@ function viewOverview() {
       const checked = states.length - c.PENDING;
       const pct = checked ? Math.round((c.OK / checked) * 100) : 100;
       const probs = states.filter(isProblem);
-      const unhandled = probs.filter((s) => !s.acked && s.state_type === 'HARD' && !s.host_down);
+      const unhandled = probs.filter((s) => !s.acked && !s.downtime && s.state_type === 'HARD' && !s.host_down);
       const hostsDown = states.filter((s) => s.kind === 'host' && s.status === 'CRITICAL' && s.state_type === 'HARD');
       const worstNow = unhandled.reduce((a, s) => worst(a, s.status), 'OK');
       const glow = { OK: 'color-mix(in srgb, var(--ok) 16%, transparent)', WARNING: 'color-mix(in srgb, var(--warn) 16%, transparent)', CRITICAL: 'color-mix(in srgb, var(--crit) 18%, transparent)', UNKNOWN: 'color-mix(in srgb, var(--unk) 16%, transparent)' }[worstNow];
@@ -516,7 +522,7 @@ function viewOverview() {
   };
 }
 function probSort(a, b) {
-  return (!!a.acked - !!b.acked) || (!!a.host_down - !!b.host_down) || ((a.state_type === 'SOFT') - (b.state_type === 'SOFT')) || (RANK[b.status] - RANK[a.status]) ||
+  return ((!!a.acked || !!a.downtime) - (!!b.acked || !!b.downtime)) || (!!a.host_down - !!b.host_down) || ((a.state_type === 'SOFT') - (b.state_type === 'SOFT')) || (RANK[b.status] - RANK[a.status]) ||
     (a.kind === 'host' ? -1 : 0) - (b.kind === 'host' ? -1 : 0) || (new Date(a.last_state_change) - new Date(b.last_state_change));
 }
 function problemList(probs, limit, selectable) {
@@ -564,6 +570,7 @@ function serviceGroupBars() {
 // Why a HARD state change was not notified (engine.Suppress* reasons).
 const SUPPRESSED = {
   acked: ['acknowledged', 'Not notified: the problem was acknowledged'],
+  downtime: ['downtime', 'Not notified: the object is in a downtime'],
   host_down: ['host down', 'Not notified: the host is down and its own alert covers this service'],
 };
 function suppressedTag(r) {
@@ -576,7 +583,7 @@ function timeline(evs) {
   return `<div class="tl">${evs.map((e) => {
     const st = e.type === 'state' || e.type === 'ack' ? e.to : '';
     let txt;
-    if (e.type === 'state') txt = `<b>${esc(e.key)}</b> ${e.from !== e.to ? `<span class="dim">${e.from} →</span> ` : ''}${pill(e.to)} ${e.state_type === 'SOFT' ? '<span class="tag soft">soft</span>' : ''}${suppressedTag(e.suppressed)}`;
+    if (e.type === 'state') txt = `<b>${esc(e.key)}</b> ${e.from !== e.to ? `<span class="dim">${e.from} →</span> ` : ''}${pill(e.to)} ${e.state_type === 'SOFT' ? '<span class="tag soft">soft</span>' : ''}${suppressedTag(e.suppressed)}${e.message ? ` <span class="dim">${esc(e.message)}</span>` : ''}`;
     else if (e.type === 'ack') txt = `<b>${esc(e.key)}</b> ${esc(e.message)} <span class="dim">by ${esc(e.user)}</span>`;
     else txt = `<span class="tag">${esc(e.type)}</span> ${esc(e.message)}${e.user ? ` <span class="dim">· ${esc(e.user)}</span>` : ''}`;
     return `<div class="tl-item ${st ? 's-' + st : ''}" ${e.key ? `data-go="${objLink(e.key)}" style="cursor:pointer"` : ''}><div class="t" title="${esc(dateTime(e.time))}">${clock(e.time)}</div><div class="d"></div><div class="x">${txt}${e.output ? `<div class="o">${esc(e.output)}</div>` : ''}</div></div>`;
@@ -589,16 +596,16 @@ function seg(name, options, cur) {
 }
 function viewProblems() {
   S.f.pstate = S.f.pstate || ''; S.f.phandled = S.f.phandled || 'unhandled';
-  const actions = (can('ack') ? `<button class="btn sm" data-bulk="ack">Acknowledge selected</button><button class="btn sm" data-bulk="unack">Remove ack</button>` : '') + (can('recheck') ? `<button class="btn sm" data-bulk="recheck">${I.refresh.replace('<svg', '<svg width="14" height="14"')} Recheck selected</button>` : '');
+  const actions = (can('ack') ? `<button class="btn sm" data-bulk="ack">Acknowledge selected</button><button class="btn sm" data-bulk="unack">Remove ack</button>` : '') + (can('downtime') ? '<button class="btn sm" data-bulk="downtime">Schedule downtime</button>' : '') + (can('recheck') ? `<button class="btn sm" data-bulk="recheck">${I.refresh.replace('<svg', '<svg width="14" height="14"')} Recheck selected</button>` : '');
   return {
     head: pageHead('Problems', 'Everything that is not OK, worst first. Click a row for details, output and hints.', actions),
     body() {
       let probs = visStates().filter(isProblem);
       const all = probs.length;
       const c = counts(probs);
-      const unh = probs.filter((s) => !s.acked && s.state_type === 'HARD' && !s.host_down).length;
+      const unh = probs.filter((s) => !s.acked && !s.downtime && s.state_type === 'HARD' && !s.host_down).length;
       if (S.f.pstate) probs = probs.filter((s) => s.status === S.f.pstate);
-      if (S.f.phandled === 'unhandled') probs = probs.filter((s) => !s.acked && !s.host_down);
+      if (S.f.phandled === 'unhandled') probs = probs.filter((s) => !s.acked && !s.downtime && !s.host_down);
       if (S.f.pq) { const t = S.f.pq.toLowerCase(); probs = probs.filter((s) => (s.key + ' ' + s.output).toLowerCase().includes(t)); }
       return `<div class="filters">
         ${seg('pstate', [['', 'All', all], ['CRITICAL', 'Critical', c.CRITICAL], ['WARNING', 'Warning', c.WARNING], ['UNKNOWN', 'Unknown', c.UNKNOWN]], S.f.pstate)}
@@ -674,7 +681,7 @@ function viewHost(name) {
         <div><h2>${esc(name)} ${envTag(h.environment)} ${h.groups.map((g) => `<a class="tag" href="#/hostgroup/${enc(g)}">${esc(g)}</a>`).join(' ')}</h2>
         <div class="muted">${esc(h.address)}${h.description ? ' · ' + esc(h.description) : ''}</div>
         <div class="row small" style="margin-top:8px;gap:16px">${hs ? `<span>Host check: ${pill(hs.status)} <span class="mono dim">${esc(hs.output)}</span></span>` : '<span class="dim">No host check configured</span>'}</div></div>
-        <div class="row">${h.kube ? `<a class="btn primary" href="#/k8s/${enc(name)}">${K8S_ICON.replace('<svg', '<svg width="15" height="15"')} Cluster view</a>` : ''}${can('recheck') ? `<button class="btn" data-act="recheck-host" data-host="${esc(name)}">${I.refresh.replace('<svg', '<svg width="15" height="15"')} Recheck all</button>` : ''}${h.notes_url ? `<a class="btn" href="${esc(h.notes_url)}" target="_blank" rel="noopener">Runbook ↗</a>` : ''}</div></div>
+        <div class="row">${h.kube ? `<a class="btn primary" href="#/k8s/${enc(name)}">${K8S_ICON.replace('<svg', '<svg width="15" height="15"')} Cluster view</a>` : ''}${can('recheck') ? `<button class="btn" data-act="recheck-host" data-host="${esc(name)}">${I.refresh.replace('<svg', '<svg width="15" height="15"')} Recheck all</button>` : ''}${can('downtime') ? `<button class="btn" data-act="downtime-host" data-host="${esc(name)}">${I.wrench.replace('<svg', '<svg width="14" height="14"')} Schedule downtime</button>` : ''}${h.notes_url ? `<a class="btn" href="${esc(h.notes_url)}" target="_blank" rel="noopener">Runbook ↗</a>` : ''}</div></div>
       ${sshErr ? errorPanel(sshErr, true) : ''}
       <div class="grid g-main mt"><div class="grid" style="align-content:start">
         <div class="card"><div class="card-h"><h3>Services</h3>${sbar(sc)}<div class="tools dim small">${svcs.length} checks</div></div>
@@ -780,6 +787,7 @@ function viewObject(key) {
         can('recheck') ? `<button class="btn" data-act="test" data-key="${esc(key)}">${I.play.replace('<svg', '<svg width="13" height="13"')} Run now & show output</button>` : '',
         can('ack') && isProblem(s) && !s.acked ? `<button class="btn" data-act="ack" data-key="${esc(key)}">Acknowledge</button>` : '',
         can('ack') && s.acked ? `<button class="btn" data-act="unack" data-key="${esc(key)}">Remove ack</button>` : '',
+        can('downtime') ? `<button class="btn" data-act="downtime" data-key="${esc(key)}">${I.wrench.replace('<svg', '<svg width="14" height="14"')} Schedule downtime</button>` : '',
         s.notes_url ? `<a class="btn" href="${esc(s.notes_url)}" target="_blank" rel="noopener">Runbook ↗</a>` : '',
         s.kind === 'service' && !s.cluster ? objectEditButtons('service', s.name, s.src) : '',
       ].join('');
@@ -883,6 +891,32 @@ function viewGroup(kind, name) {
   };
 }
 
+// ───────────────────────────────────────────────────────────── downtimes
+function viewDowntimes() {
+  const load = () => api('GET', '/api/downtimes').then((d) => { S.cache.downtimes = d; refresh(); }).catch(() => {});
+  return {
+    head: pageHead('Downtimes', 'Planned maintenance: problems are checked and shown, but not notified.'),
+    mount() {
+      load(); clearInterval(S.cache.dtTimer);
+      S.cache.dtTimer = setInterval(() => { if (S.route !== '#/downtimes') clearInterval(S.cache.dtTimer); else load(); }, 15000);
+    },
+    body() {
+      const list = S.cache.downtimes;
+      if (!list) return `<div class="card"><div class="card-b">${spinner}</div></div>`;
+      const intro = `<p class="muted small">Schedule one from a host, a service or the Problems page (<b>Schedule downtime</b>), with <code>iann downtime add</code> or <code>POST /api/downtimes</code>. Recurring windows go in the configuration under <code>downtimes:</code>. See <a href="#/docs/downtime">Documentation → Downtime</a>.</p>`;
+      if (!list.length) return intro + `<div class="card">${emptyBox('🔧', 'No downtimes in effect or scheduled')}</div>`;
+      const row = (d) => {
+        const what = d.source === 'config' ? `${d.objects} object${d.objects === 1 ? '' : 's'}` : d.keys.map((k) => `<a href="${objLink(k)}" class="mono small">${esc(k)}</a>`).join(', ') + (d.objects > d.keys.length ? ` <span class="dim small">(${d.objects} with services)</span>` : '');
+        const when = `${dateTime(d.start)} → ${dateTime(d.end)}${d.schedule ? `<div class="dim small mono">${d.schedule.map(esc).join(' · ')}</div>` : ''}`;
+        const src = d.source === 'config' ? srcLink(d.src) : `<span class="small">ad hoc${d.author ? ' · ' + esc(d.author) : ''}</span>`;
+        const act = d.source === 'adhoc' && can('downtime') ? `<button class="btn sm danger" data-act="remove-downtime" data-id="${esc(d.id)}">End now</button>` : '';
+        return `<tr><td>${d.active ? '<span class="tag warn">in effect</span>' : '<span class="tag">upcoming</span>'}</td><td><b>${esc(d.name)}</b>${d.comment ? `<div class="dim small">${esc(d.comment)}</div>` : ''}</td><td>${what}</td><td class="small">${when}</td><td>${src}</td><td style="text-align:right">${act}</td></tr>`;
+      };
+      return intro + `<div class="card"><div class="table-wrap"><table class="tbl"><thead><tr><th></th><th>Downtime</th><th>Covers</th><th>Window</th><th>Source</th><th></th></tr></thead><tbody>${list.map(row).join('')}</tbody></table></div></div>`;
+    },
+  };
+}
+
 // ───────────────────────────────────────────────────────────── events
 function viewEvents() {
   S.f.etype = S.f.etype || '';
@@ -898,7 +932,7 @@ function viewEvents() {
       else if (S.f.etype === 'suppressed') evs = evs.filter((e) => e.suppressed);
       else if (S.f.etype) evs = evs.filter((e) => e.type === S.f.etype);
       if (S.f.eq) { const t = S.f.eq.toLowerCase(); evs = evs.filter((e) => JSON.stringify(e).toLowerCase().includes(t)); }
-      return `<div class="filters">${seg('etype', [['', 'All'], ['state', 'State changes'], ['problems', 'Problems only'], ['notification', 'Notifications'], ['suppressed', 'Not notified'], ['ack', 'Acks'], ['config', 'Config'], ['ssh', 'SSH'], ['system', 'System']], S.f.etype)}
+      return `<div class="filters">${seg('etype', [['', 'All'], ['state', 'State changes'], ['problems', 'Problems only'], ['notification', 'Notifications'], ['suppressed', 'Not notified'], ['ack', 'Acks'], ['downtime', 'Downtimes'], ['config', 'Config'], ['ssh', 'SSH'], ['system', 'System']], S.f.etype)}
         <input type="search" placeholder="Filter events…" data-f="eq" value="${esc(S.f.eq || '')}"></div>
         <div class="card">${timeline(evs.slice(-500).reverse())}</div>`;
     },
@@ -1218,6 +1252,13 @@ async function doAction(el) {
       }
       case 'close-test': delete S.test[key]; refresh(); break;
       case 'ack': ackDialog([key]); break;
+      case 'downtime': downtimeDialog([key]); break;
+      case 'downtime-host': downtimeDialog([el.dataset.host], true); break;
+      case 'remove-downtime':
+        if (await confirmBox('End this downtime now?', 'Problems on its hosts and services alert again. Any problem nobody was told about is notified now.', 'End downtime', true)) {
+          await api('DELETE', '/api/downtimes/' + enc(el.dataset.id)); toast('Downtime ended', 'ok'); S.cache.downtimes = null; refresh();
+        }
+        break;
       case 'unack': await api('POST', '/api/action', { action: 'unack', keys: [key] }); toast('Acknowledgement removed', 'ok'); break;
       case 'diagnose': diagnose(el.dataset.host); break;
       case 'install-key': installKey(el.dataset.host); break;
@@ -1283,6 +1324,27 @@ function ackDialog(keys) {
       $('#acko', m).onclick = go; $('#ackc', m).onkeydown = (e) => { if (e.key === 'Enter') go(); };
     } });
 }
+function downtimeDialog(keys, isHost) {
+  const one = keys.length === 1;
+  const hostKeys = keys.filter((k) => !k.includes('/'));
+  modal({ title: `Schedule downtime for ${one ? esc(keys[0]) : keys.length + ' objects'}`,
+    body: `<label class="field"><span>For</span><select id="dtf">${[['30m', '30 minutes'], ['1h', '1 hour'], ['2h', '2 hours'], ['4h', '4 hours'], ['8h', '8 hours'], ['1d', '1 day'], ['until', 'Until…']].map(([v, l]) => `<option value="${v}" ${v === '2h' ? 'selected' : ''}>${l}</option>`).join('')}</select></label>
+      <label class="field" id="dtu-f" hidden><span>Until (local time)</span><input id="dtu" type="datetime-local"></label>
+      <label class="field"><span>Comment</span><input id="dtc" placeholder="e.g. Kernel update and reboot"></label>
+      ${hostKeys.length ? `<label class="small muted row" style="gap:6px"><input type="checkbox" id="dts" checked> Include the host${hostKeys.length > 1 ? 's\'' : '\'s'} services</label>` : ''}
+      <div class="hint">Problems during a downtime are still checked and shown, but not notified. A problem still there when the downtime ends is notified then. Recurring downtimes are set in the configuration (<a href="#/docs/downtime">Downtime</a>).</div>`,
+    foot: '<button class="btn" data-close>Cancel</button><button class="btn primary" id="dto">Schedule</button>',
+    onMount: (m) => {
+      $('#dtf', m).onchange = () => { $('#dtu-f', m).hidden = $('#dtf', m).value !== 'until'; };
+      const go = async () => {
+        const f = $('#dtf', m).value; const body = { keys, comment: $('#dtc', m).value, include_services: $('#dts', m) ? $('#dts', m).checked : true };
+        if (f === 'until') { if (!$('#dtu', m).value) { toast('Choose when the downtime ends', 'err'); return; } body.end = new Date($('#dtu', m).value).toISOString(); } else body.duration = f;
+        try { await api('POST', '/api/downtimes', body); closeModal(); S.sel.clear(); S.cache.downtimes = null; toast('Downtime scheduled', 'ok'); refresh(); } catch (e) { toast(esc(e.message), 'err'); }
+      };
+      $('#dto', m).onclick = go; $('#dtc', m).onkeydown = (e) => { if (e.key === 'Enter') go(); };
+    } });
+  void isHost;
+}
 // CONN_NAMES are the connection types as shown in the UI.
 const CONN_NAMES = { ssh: 'SSH', docker: 'Docker', kubectl: 'kubectl', winrm: 'WinRM', local: 'local' };
 // connLabel describes how IANN reaches a host.
@@ -1343,6 +1405,7 @@ document.addEventListener('click', (e) => {
     const keys = [...S.sel];
     if (!keys.length) { toast('Select problems first (tick the boxes)', 'info'); return; }
     if (bulk.dataset.bulk === 'ack') ackDialog(keys);
+    else if (bulk.dataset.bulk === 'downtime') downtimeDialog(keys);
     else api('POST', '/api/action', { action: bulk.dataset.bulk, keys }).then(() => { toast(`${bulk.dataset.bulk === 'recheck' ? 'Recheck scheduled' : 'Done'} for ${keys.length}`, 'ok'); S.sel.clear(); refresh(); }).catch((x) => toast(esc(x.message), 'err'));
     return;
   }

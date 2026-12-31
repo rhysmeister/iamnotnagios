@@ -50,6 +50,7 @@ var Kinds = []*Kind{
 	{Name: "services", Label: "service", Path: []string{"services"}, Type: reflect.TypeFor[config.Service]()},
 	{Name: "service_groups", Label: "service group", Path: []string{"service_groups"}, Unique: true, Type: reflect.TypeFor[config.ServiceGroup]()},
 	{Name: "kubernetes", Label: "Kubernetes cluster", Path: []string{"kubernetes"}, Unique: true, Type: reflect.TypeFor[config.KubeCluster]()},
+	{Name: "downtimes", Label: "downtime", Path: []string{"downtimes"}, Unique: true, Type: reflect.TypeFor[config.Downtime]()},
 	{Name: "webhooks", Label: "webhook", Path: []string{"notifications", "webhooks"}, Unique: true, Type: reflect.TypeFor[config.Webhook]()},
 	{Name: "subscriptions", Label: "subscription", Path: []string{"notifications", "subscriptions"}, Type: reflect.TypeFor[config.Subscription]()},
 }
@@ -603,8 +604,8 @@ func (d *Doc) Remove(kind, name string) error {
 // refFields says which list fields of which kinds name a host group or a
 // service group, to follow a rename (or a delete) within the file.
 var refFields = map[string][][2]string{
-	"host_groups":    {{"services", "host_groups"}, {"hosts", "groups"}, {"subscriptions", "host_groups"}},
-	"service_groups": {{"services", "groups"}, {"subscriptions", "service_groups"}, {"kubernetes", "groups"}},
+	"host_groups":    {{"services", "host_groups"}, {"hosts", "groups"}, {"subscriptions", "host_groups"}, {"downtimes", "host_groups"}},
+	"service_groups": {{"services", "groups"}, {"subscriptions", "service_groups"}, {"kubernetes", "groups"}, {"downtimes", "service_groups"}},
 }
 
 // RenameRefs replaces references to a group within the file; new "" drops them.

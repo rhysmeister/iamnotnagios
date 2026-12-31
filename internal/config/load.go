@@ -191,6 +191,7 @@ func LoadWith(path string, extra ...string) (*Config, []string, Problems) {
 		merged.Services = append(merged.Services, fc.Services...)
 		merged.ServiceGroups = append(merged.ServiceGroups, fc.ServiceGroups...)
 		merged.Kubernetes = append(merged.Kubernetes, fc.Kubernetes...)
+		merged.Downtimes = append(merged.Downtimes, fc.Downtimes...)
 		for name, c := range fc.Commands {
 			if prev, ok := merged.Commands[name]; ok {
 				probs = append(probs, dupProblem("command", name, c.Src, prev.Src))
@@ -317,6 +318,12 @@ func loadFile(f string) (*Config, map[string]int, Problems) {
 			for j, item := range seqItems(v) {
 				if j < len(cfg.Kubernetes) && cfg.Kubernetes[j] != nil {
 					cfg.Kubernetes[j].Src = Source{f, item.Line}
+				}
+			}
+		case "downtimes":
+			for j, item := range seqItems(v) {
+				if j < len(cfg.Downtimes) && cfg.Downtimes[j] != nil {
+					cfg.Downtimes[j].Src = Source{f, item.Line}
 				}
 			}
 		case "commands":

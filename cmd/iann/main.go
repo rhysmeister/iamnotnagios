@@ -3,6 +3,8 @@ package main
 
 import (
 	"bufio"
+	_ "time/tzdata" // downtime timezones work without zoneinfo on the host (static binary, minimal images)
+
 	"context"
 	"errors"
 	"flag"
@@ -45,6 +47,10 @@ Usage:
                                   create an API token (for scripts and Ansible); printed once
   iann token list [USER]          list API tokens
   iann token revoke ID            revoke an API token
+  iann downtime add KEY... [-for 2h | -until "2027-01-05 02:00"] [-start T] [-comment C] [-no-services]
+                                  silence hosts or services (KEY: host or host/service)
+  iann downtime list              list downtimes in effect and to come
+  iann downtime remove ID         end an ad-hoc downtime now
   iann ssh-key                    print IANN's SSH public key
   iann ssh-install [-c config] HOST [-user U]
                                   install IANN's key on HOST (asks for the password once)
@@ -77,6 +83,8 @@ func main() {
 		err = cmdUser(args)
 	case "token", "tokens":
 		err = cmdToken(args)
+	case "downtime", "downtimes":
+		err = cmdDowntime(args)
 	case "ssh-key":
 		err = cmdSSHKey(args)
 	case "k8s", "kubernetes", "kube":

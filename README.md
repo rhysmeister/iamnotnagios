@@ -36,6 +36,7 @@ infrastructure (`conf.d/demo.yaml`) so you can explore the UI immediately. Delet
 | **Host profiles** | `profiles: [linux]` on a host or host group adds 11 health checks in one line: CPU, load, memory, swap, disk space, inodes, disk I/O, processes, reboots, clock skew and failed systemd units. Works on any distro, busybox included. Tune thresholds globally or per host, or build your own profiles. The built-in service group `linux-default` gathers these basics from every Linux host. `profiles: [windows]` does the same for Windows hosts (CPU, memory, disks, uptime, automatic services; group `windows-default`). |
 | **Users & security** | Roles `admin` / `operator` / `viewer`, per-user environment restrictions, optional **single sign-on with OpenID Connect** (Keycloak, Entra ID, Okta, Google…; groups map to roles, local accounts keep working), bcrypt passwords, HttpOnly SameSite=Strict session cookies, CSRF protection, login rate limiting, strict CSP, forced change of generated passwords. |
 | **Kubernetes** | Add a cluster in a minute: pick a kubeconfig context in the UI (**Kubernetes → Add cluster**) or run `iann k8s add`. Nodes, Deployments, StatefulSets, DaemonSets, CronJobs and Services are discovered and checked automatically, with the reason something is broken (CrashLoopBackOff, OOMKilled, ImagePullBackOff, Unschedulable…) and the `kubectl` command to look closer. Read-only, no agent in the cluster; `iann k8s rbac` prints a least-privilege ServiceAccount. |
+| **Downtime** | Planned maintenance windows: recurring (`schedule: "tue 22:00-02:00"`, with a time zone) or one-off, for hosts, groups, services or environments, in YAML, the API or Ansible. Or silence a host for two hours from the UI, `iann downtime add` or `POST /api/downtimes`. Problems are still checked and shown, but notified only if still there when the window ends. |
 | **Alerts** | Email and webhooks: **Slack, Microsoft Teams, Discord, Google Chat, Mattermost**, or any HTTP API with your own JSON body template (PagerDuty, Opsgenie, ntfy…). Subscriptions by environment, host, host group, service, service group and state, with globs. Per-subscription roll-up (e.g. one digest every 5 minutes). Users manage their own email subscriptions in the UI. HTML and plain-text emails. |
 
 ## Documentation
@@ -158,6 +159,20 @@ appear in everyone's picker. See **Documentation → Themes** for the variables.
 always run from the server. A host's `connection:` (or a block such as `ssh:` or
 `docker:`) picks the type; `defaults.connection` covers hosts that name none.
 
+**Downtime**: `downtimes:` silences planned maintenance. Problems are checked and shown but not
+notified; one still there when the window ends is notified then.
+
+```yaml
+downtimes:
+  - name: patch-tuesday
+    host_groups: [web]               # these hosts and their services
+    schedule: "tue 22:00-02:00"      # or start: / end: for one-off
+    timezone: Europe/London
+```
+
+Ad hoc: **Schedule downtime** on a host, a service or the Problems page, `iann downtime add web01 -for 2h`,
+or `POST /api/downtimes`. See **Documentation → Downtime**.
+
 **Roll-ups**: `rollup: 5m` on a subscription sends one digest per window; `rollup: 0s` sends
 each alert immediately. Leave it out to use `notifications.default_rollup`.
 
@@ -195,6 +210,8 @@ iann test web01/disk       run one check now and show output, command, exit code
 iann list                  list every host/service check and where it runs
 iann user add NAME -role operator -email a@b.c -env prod,staging
 iann user passwd NAME | iann user list
+iann downtime add web01 -for 2h -comment "reboot"
+iann downtime list | iann downtime remove ID
 iann ssh-key               print IANN's public key
 iann ssh-install HOST      install the key using a one-time password
 iann k8s contexts          list kubeconfig contexts and whether they are monitored
@@ -224,7 +241,7 @@ Config path: `-c`, `$IANN_CONFIG`, `./iann.yaml`, then `/etc/iann/iann.yaml`.
   (SSE needs proxy buffering disabled; IANN sends `X-Accel-Buffering: no`).
 
 The data directory holds `users.json`, `sessions.json` (hashed tokens), `tokens.json` (API tokens,
-hashed), `state.json` (states + event log) and `ssh/` (IANN's key, trusted and pending host keys),
+hashed), `state.json` (states + event log), `downtimes.json` (ad-hoc downtimes) and `ssh/` (IANN's key, trusted and pending host keys),
 plus the configuration IANN writes itself: `objects.yaml` (the UI's forms, the API and Ansible),
 `hosts.yaml` (host wizard) and `kubernetes.yaml` (Add cluster).
 

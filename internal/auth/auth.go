@@ -47,12 +47,13 @@ const (
 	ActManageK8s   Action = "manage_k8s"
 	ActManageHosts Action = "manage_hosts" // host wizard: discover, register, remove
 	ActEditConfig  Action = "edit_config"  // add, change and delete host groups, services and service groups (data/objects.yaml)
+	ActDowntime    Action = "downtime"     // schedule and remove ad-hoc downtimes
 )
 
 var rolePerms = map[Role]map[Action]bool{
 	RoleViewer:   {ActView: true},
-	RoleOperator: {ActView: true, ActAck: true, ActRecheck: true, ActTestSSH: true, ActViewConfig: true},
-	RoleAdmin:    {ActView: true, ActAck: true, ActRecheck: true, ActTestSSH: true, ActManageSSH: true, ActManageUsers: true, ActReload: true, ActViewConfig: true, ActTestEmail: true, ActManageK8s: true, ActManageHosts: true, ActEditConfig: true},
+	RoleOperator: {ActView: true, ActAck: true, ActRecheck: true, ActTestSSH: true, ActViewConfig: true, ActDowntime: true},
+	RoleAdmin:    {ActView: true, ActAck: true, ActRecheck: true, ActDowntime: true, ActTestSSH: true, ActManageSSH: true, ActManageUsers: true, ActReload: true, ActViewConfig: true, ActTestEmail: true, ActManageK8s: true, ActManageHosts: true, ActEditConfig: true},
 }
 
 // User is an IANN account.

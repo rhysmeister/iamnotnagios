@@ -19,6 +19,7 @@ import (
 
 	"github.com/iann/iann/internal/conn"
 	"github.com/iann/iann/internal/datadir"
+	"github.com/iann/iann/internal/downtime"
 
 	"github.com/iann/iann/internal/checks"
 	"github.com/iann/iann/internal/config"
@@ -81,6 +82,15 @@ type State struct {
 	Namespace       string        `json:"namespace,omitempty"`
 	K8sKind         string        `json:"k8s_kind,omitempty"`
 	Passive         bool          `json:"passive,omitempty"`
+	// Downtime names the downtime covering the object now ("ad hoc" for one
+	// scheduled at runtime); empty when none.
+	Downtime        string    `json:"downtime,omitempty"`
+	DowntimeComment string    `json:"downtime_comment,omitempty"`
+	DowntimeEnd     time.Time `json:"downtime_end,omitzero"`
+	// Notified: the current problem was notified. A recovery during a
+	// downtime is sent only then, and a problem still there when a downtime
+	// ends is notified only if it was not.
+	Notified bool `json:"notified,omitempty"`
 }
 
 // Event is an entry in the event log.
@@ -129,6 +139,7 @@ type Engine struct {
 	Conns      *conn.Manager // every connection type, ssh through SSH
 	Notifier   Notifier
 	Kube       *kube.Manager
+	Downtimes  *downtime.Store // ad-hoc downtimes (data/downtimes.json)
 
 	mu          sync.RWMutex
 	model       *config.Model
@@ -146,6 +157,7 @@ type Engine struct {
 	reloadFlag  bool
 	saveDirty   bool
 	started     time.Time
+	activeDT    map[string]string // downtimes in effect: ID → name
 
 	work   chan string
 	subsMu sync.Mutex
@@ -161,7 +173,7 @@ func New(configPath, dataDir string, ssh *sshx.Manager) *Engine {
 	conns := conn.New(ssh)
 	return &Engine{ConfigPath: configPath, DataDir: dataDir, SSH: ssh, Runner: &checks.Runner{Conns: conns}, Conns: conns, Kube: kube.NewManager(dataDir, cfgDir),
 		states: map[string]*State{}, dirty: map[string]bool{}, subs: map[chan Update]struct{}{}, started: time.Now(),
-		dynamic: map[string][]*config.Object{}, restored: map[string]*State{}}
+		dynamic: map[string][]*config.Object{}, restored: map[string]*State{}, Downtimes: downtime.Open(dataDir)}
 }
 
 // Model returns the current model.
@@ -262,6 +274,9 @@ func (e *Engine) Reload(by string) config.Problems {
 			keep[n] = true
 		}
 		e.Kube.Retain(keep)
+	}
+	if !first {
+		e.RefreshDowntimes(time.Now()) // a downtime may have been added, changed or removed
 	}
 	log.Print(msg)
 	return probs
@@ -571,6 +586,8 @@ func (e *Engine) Start(ctx context.Context) {
 	go e.broadcaster(ctx)
 	go e.watcher(ctx)
 	go e.saver(ctx)
+	e.RefreshDowntimes(time.Now()) // before the first results, so a restart inside a downtime stays quiet
+	go e.downtimer(ctx)
 	e.mu.Lock()
 	e.addEventLocked(Event{Type: "system", Message: fmt.Sprintf("IANN started with %d workers", workers)})
 	e.mu.Unlock()
@@ -740,6 +757,11 @@ func (e *Engine) process(o *config.Object, r status.Result) {
 		notify, reason := notifyDecision(*ev, snapshot)
 		ev.Suppressed = reason
 		e.addEventLocked(*ev)
+		if notify {
+			st.Notified = st.Status != status.OK
+		} else if st.Status == status.OK {
+			st.Notified = false
+		}
 		if notify && e.Notifier != nil {
 			cp := e.events[len(e.events)-1]
 			notifyEv = &cp

@@ -87,6 +87,9 @@ func (s *Server) Handler() http.Handler {
 	h("GET /api/stream", auth.ActView, s.stream)
 	h("GET /api/events", auth.ActView, s.events)
 	h("POST /api/action", auth.ActView, s.action)
+	h("GET /api/downtimes", auth.ActView, s.listDowntimes)
+	h("POST /api/downtimes", auth.ActDowntime, s.addDowntime)
+	h("DELETE /api/downtimes/{id}", auth.ActDowntime, s.removeDowntime)
 	h("POST /api/test", auth.ActRecheck, s.testCheck)
 	h("GET /api/config", auth.ActViewConfig, s.configStatus)
 	h("GET /api/config/file", auth.ActViewConfig, s.configFile)
@@ -310,7 +313,7 @@ func (s *Server) logout(w http.ResponseWriter, r *http.Request) {
 
 func (s *Server) meDoc(u *auth.User) map[string]any {
 	var perms []auth.Action
-	for _, a := range []auth.Action{auth.ActView, auth.ActAck, auth.ActRecheck, auth.ActTestSSH, auth.ActManageSSH, auth.ActManageUsers, auth.ActReload, auth.ActViewConfig, auth.ActTestEmail, auth.ActManageK8s, auth.ActManageHosts, auth.ActEditConfig} {
+	for _, a := range []auth.Action{auth.ActView, auth.ActAck, auth.ActRecheck, auth.ActTestSSH, auth.ActManageSSH, auth.ActManageUsers, auth.ActReload, auth.ActViewConfig, auth.ActTestEmail, auth.ActManageK8s, auth.ActManageHosts, auth.ActEditConfig, auth.ActDowntime} {
 		if u.Can(a) {
 			perms = append(perms, a)
 		}

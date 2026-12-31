@@ -70,6 +70,14 @@
         description: Everything the website needs
         members: ["*/iann-port"]
 
+    - name: Recurring downtime
+      iann.iann.downtime:
+        name: patch-web
+        host_groups: [web]
+        schedule: ["tue 22:00-02:00", "sat 06:00-07:00"]
+        timezone: Europe/London
+        comment: Patching
+
     - name: Webhook (URL from the server's environment)
       iann.iann.webhook:
         name: ops

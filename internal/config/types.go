@@ -30,6 +30,7 @@ type Config struct {
 	ServiceGroups []*ServiceGroup     `yaml:"service_groups"`
 	Profiles      map[string]*Profile `yaml:"profiles"`
 	Kubernetes    []*KubeCluster      `yaml:"kubernetes"`
+	Downtimes     []*Downtime         `yaml:"downtimes"`
 }
 
 // Source records where an object was defined, for precise error messages.

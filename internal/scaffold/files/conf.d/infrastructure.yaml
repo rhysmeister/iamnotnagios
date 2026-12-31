@@ -80,3 +80,14 @@ service_groups:
     description: Customer facing endpoints
   - name: certificates
     description: TLS certificate expiry
+
+# Downtimes: planned maintenance. Matching hosts and services are still
+# checked and shown, but problems are not notified until the window ends.
+# Schedule one-off downtimes from the UI (Schedule downtime) or with
+# "iann downtime add web01 -for 2h".
+# downtimes:
+#   - name: patch-tuesday
+#     host_groups: [web]               # these hosts and their services
+#     schedule: "tue 22:00-02:00"      # recurring; or start: / end: for one-off
+#     timezone: Europe/London
+#     comment: Monthly patching

@@ -105,6 +105,21 @@ var ansibleModules = map[string]struct{ module, short, example string }{
     kubeconfig: /etc/iann/kubeconfig
     context: prod-admin
     environment: prod`},
+	"downtimes": {"downtime", "Manage IANN downtimes (maintenance windows)", `
+- name: Silence the web servers while this playbook patches them
+  iann.iann.downtime:
+    name: patch-web
+    hosts: ["web*"]
+    start: "{{ now(utc=true).strftime('%Y-%m-%dT%H:%M:%SZ') }}"
+    end: "{{ '%Y-%m-%dT%H:%M:%SZ' | strftime(now().timestamp() + 7200, utc=true) }}"
+    comment: Patching with Ansible
+
+- name: Every Tuesday night, in London time
+  iann.iann.downtime:
+    name: patch-tuesday
+    host_groups: [linux]
+    schedule: "tue 22:00-02:00"
+    timezone: Europe/London`},
 	"webhooks": {"webhook", "Manage IANN webhooks (Slack, Teams, PagerDuty...)", `
 - name: Slack channel, URL from the IANN server's environment
   iann.iann.webhook:
@@ -133,6 +148,7 @@ var referenceHeadings = map[string][]string{
 	"services":       {"services[]"},
 	"service_groups": {"host_groups[] / service_groups[]"},
 	"kubernetes":     {"kubernetes[]"},
+	"downtimes":      {"downtimes[]"},
 	"webhooks":       {"notifications.webhooks[]"},
 	"subscriptions":  {"notifications.subscriptions[]"},
 	reflect.TypeFor[config.HostSSH]().String():        {"hosts[].ssh", "ssh"},
