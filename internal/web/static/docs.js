@@ -483,7 +483,7 @@ docker logs iann           # first start prints the admin password
       <p>Severity order for “worst of” roll-ups: <b>CRITICAL &gt; UNKNOWN &gt; WARNING &gt; PENDING &gt; OK</b>. Timeouts count as CRITICAL. Exit codes other than 0–3 count as UNKNOWN and come with a hint.</p>
       ${callout('info', '<b>Acknowledge</b> a problem to show who is handling it. It stops alerting until it recovers, or for a time you choose (see <a href="#/docs/acknowledging">Acknowledgements</a>). If a <b>host is down</b>, its services are grouped under it and don\'t alert separately; the same goes for hosts behind a failed switch and services whose <a href="#/docs/dependencies">dependencies</a> fail. They are marked <b>not notified</b> in the event log (see <a href="#/docs/notifications">Notifications</a>).')}` },
     { id: 'acknowledging', title: 'Acknowledgements & comments', html: `
-      <p><b>Acknowledge</b> a problem to tell everyone you are on it: its alerts, repeats and escalation stop, and the problem shows <span class="tag">✓ ack'd by alice</span>. Operators and admins can acknowledge from a check's page or several at once on the Problems page.</p>
+      <p><b>Acknowledge</b> a problem to tell everyone you are on it: its alerts, repeats and escalation stop, and the problem shows <span class="tag">✓ ack'd by alice</span>. Operators and admins can acknowledge from a check's page, or tick several on the Problems, Hosts or Services page and use the buttons at the top (acknowledge, comment, schedule downtime, recheck).</p>
       ${dAck}
       ${table(['Option', 'Means'], [
         ['Comment', 'Shown with the ack, in the event log and in ACK notifications'],
@@ -1085,7 +1085,7 @@ downtimes:
       ])}
       <p><b>What a downtime covers.</b> Every criterion you give must match, and lists and globs work as in subscriptions. <code>hosts</code> and <code>host_groups</code> cover those hosts <b>and their services</b> (set <code>include_services: false</code> for the host checks only). <code>services</code> (<code>"name"</code> or <code>"host/service"</code>) and <code>service_groups</code> cover services only. With both, a downtime covers those services on those hosts. <code>environments</code> narrows any of them, or on its own covers a whole environment. Times are in <code>timezone</code> (an IANA name), or the IANN server's time zone. <code>iann validate</code> rejects bad schedules, a start after the end and unknown time zones, and warns about a one-off downtime that has ended.</p>
       <h3>Ad hoc: "silence web01 for two hours"</h3>
-      <p>Operators and admins can schedule a downtime from a host's or a service's page, or for several problems at once on the <b>Problems</b> page (<b>Schedule downtime</b>). The <b>Downtimes</b> page lists every downtime in effect and to come, and ends an ad-hoc one early. Ending a downtime early notifies problems nobody was told about. Ad-hoc downtimes are kept in <code>data/downtimes.json</code>, not in the configuration.</p>
+      <p>Operators and admins can schedule a downtime from a host's or a service's page, or for several at once by ticking them on the <b>Problems</b>, <b>Hosts</b> or <b>Services</b> page (<b>Schedule downtime</b>). The <b>Downtimes</b> page lists every downtime in effect and to come, and ends an ad-hoc one early. Ending a downtime early notifies problems nobody was told about. Ad-hoc downtimes are kept in <code>data/downtimes.json</code>, not in the configuration.</p>
       ${code(`
 iann downtime add web01 web02 -for 2h -comment "kernel update"
 iann downtime add db01/postgres -until "2027-01-05 02:00"
@@ -1261,6 +1261,20 @@ curl -X PUT https://iann.example.com/api/v1/config/hosts/web01 \\
         ['A section your own files set', '<code>409</code> with where; remove it there to manage it through the API. <code>server.listen</code>, <code>data_dir</code>, <code>tls_cert</code> and <code>tls_key</code> are read at start-up and stay in your file'],
         ['Secrets (webhook <code>url</code> and <code>headers</code>, SMTP <code>password</code>, OIDC <code>client_secret</code>)', 'Never returned: shown as <code>********</code>. Sending <code>********</code> back keeps the stored value. Prefer the <code>*_env</code> fields'],
       ])}
+      <h3>Acting on checks</h3>
+      <p><code>POST /api/action</code> acknowledges, comments on and rechecks hosts and services, by <code>keys</code> or by a <code>filter</code>, with an operator's or admin's token. It reaches only the environments the token's user can see. Downtimes have their own endpoint (<a href="#/docs/downtime">Downtime</a>). The UI's Problems, Hosts and Services pages do the same for the rows you tick.</p>
+      ${code(`
+curl -X POST https://iann.example.com/api/action \\
+  -H "Authorization: Bearer $IANN_TOKEN" -H "Content-Type: application/json" \\
+  -d '{"action": "ack", "filter": {"host_groups": ["web"], "states": ["CRITICAL"], "unhandled": true}, "comment": "Rolling restart", "expires": "1h"}'
+`)}
+      ${table(['Field', 'Means'], [
+        ['<code>action</code>', '<code>ack</code>, <code>unack</code>, <code>comment</code>, <code>delete_comment</code> (with <code>id</code>) or <code>recheck</code>'],
+        ['<code>keys</code>', 'Keys such as <code>web01</code> and <code>web01/disk</code>'],
+        ['<code>filter</code>', 'Instead of keys: <code>hosts</code>, <code>services</code>, <code>host_groups</code>, <code>service_groups</code>, <code>environments</code> (globs), <code>states</code> and <code>unhandled: true</code> (HARD problems not acknowledged, in a downtime or explained by another problem). All given must match, and an empty filter is refused'],
+        ['<code>comment</code>, <code>expires</code>, <code>sticky</code>', 'For <code>ack</code> and <code>comment</code>; see <a href="#/docs/acknowledging">Acknowledgements</a>'],
+      ])}
+      <p>The reply says how many objects <code>matched</code>, with any <code>errors</code> (such as <i>web01 is not in a problem state</i>), or how many rechecks were <code>scheduled</code>.</p>
       <h3>Users</h3>
       <p>Accounts have their own endpoints, as on the <b>Users</b> page. They need an admin's token (<code>manage_users</code>) and are kept in <code>data/users.json</code>, not in the configuration.</p>
       ${table(['Request', 'Does'], [

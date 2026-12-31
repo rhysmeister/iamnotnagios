@@ -475,6 +475,9 @@ func (s *Server) snapshot(w http.ResponseWriter, r *http.Request, u *auth.User) 
 		}
 		visibleHost[hn] = true
 		g := hostGroups[hn]
+		if g == nil {
+			g = []string{} // the UI lists them: never null
+		}
 		sort.Strings(g)
 		hosts = append(hosts, hostDoc{Name: hn, Address: h.Address, Description: h.Description, Environment: h.Environment,
 			Groups: g, Tags: h.Tags, SSH: m.HostSSH[hn], Connection: h.Connection, Conn: m.HostConn[hn], HasCheck: m.ObjByKey[hn] != nil, Notes: h.Notes, NotesURL: h.NotesURL, Src: h.Src, Kube: h.Kube, Registered: s.isRegistered(h), Parents: m.Parents[hn], Children: m.Children[hn]})
@@ -622,10 +625,23 @@ func (s *Server) action(w http.ResponseWriter, r *http.Request, u *auth.User) {
 		Expires string   `json:"expires"` // ack: "4h", "1d" or an RFC 3339 time; empty: until it recovers
 		Sticky  *bool    `json:"sticky"`  // ack: keep it when the severity changes; default true
 		ID      string   `json:"id"`      // delete_comment
+		// Filter selects the objects instead of keys.
+		Filter *actionFilter `json:"filter"`
 	}
 	if err := readJSON(r, &req); err != nil {
 		httpErr(w, http.StatusBadRequest, "bad request")
 		return
+	}
+	if req.Filter != nil {
+		if len(req.Keys) > 0 {
+			httpErr(w, http.StatusBadRequest, "give keys or a filter, not both")
+			return
+		}
+		if req.Filter.empty() {
+			httpErr(w, http.StatusBadRequest, "the filter matches everything: give at least one of hosts, services, host_groups, service_groups, environments, states or unhandled")
+			return
+		}
+		req.Keys = s.filterKeys(u, req.Filter)
 	}
 	var keys []string
 	for _, k := range req.Keys {
@@ -672,7 +688,7 @@ func (s *Server) action(w http.ResponseWriter, r *http.Request, u *auth.User) {
 				errs = append(errs, err.Error())
 			}
 		}
-		writeJSON(w, map[string]any{"ok": len(errs) == 0, "errors": errs})
+		writeJSON(w, map[string]any{"ok": len(errs) == 0, "errors": errs, "matched": len(keys)})
 	case "comment", "delete_comment":
 		if !u.Can(auth.ActAck) {
 			httpErr(w, http.StatusForbidden, "not allowed")
@@ -690,10 +706,74 @@ func (s *Server) action(w http.ResponseWriter, r *http.Request, u *auth.User) {
 				errs = append(errs, err.Error())
 			}
 		}
-		writeJSON(w, map[string]any{"ok": len(errs) == 0, "errors": errs})
+		writeJSON(w, map[string]any{"ok": len(errs) == 0, "errors": errs, "matched": len(keys)})
 	default:
 		httpErr(w, http.StatusBadRequest, "unknown action")
 	}
+}
+
+// actionFilter selects hosts and services for /api/action. Every criterion
+// given must match; values are globs, as in subscriptions.
+type actionFilter struct {
+	Hosts         []string `json:"hosts"`
+	Services      []string `json:"services"` // "disk" or "web01/disk"
+	HostGroups    []string `json:"host_groups"`
+	ServiceGroups []string `json:"service_groups"`
+	Environments  []string `json:"environments"`
+	States        []string `json:"states"`    // CRITICAL, WARNING, UNKNOWN, OK, PENDING
+	Unhandled     bool     `json:"unhandled"` // HARD problems not acked, in downtime or explained by another problem
+}
+
+func (f *actionFilter) empty() bool {
+	return len(f.Hosts)+len(f.Services)+len(f.HostGroups)+len(f.ServiceGroups)+len(f.Environments)+len(f.States) == 0 && !f.Unhandled
+}
+
+// filterKeys returns the keys of the objects the user can see that match f.
+func (s *Server) filterKeys(u *auth.User, f *actionFilter) []string {
+	snap := s.Engine.Snapshot(0)
+	m := snap.Model
+	if m == nil {
+		return nil
+	}
+	var keys []string
+	for k, st := range snap.States {
+		o := m.ObjByKey[k]
+		if o == nil || !u.CanSeeEnv(o.Environment) {
+			continue
+		}
+		if len(f.Environments) > 0 && !config.GlobAny(f.Environments, o.Environment) {
+			continue
+		}
+		if len(f.Hosts) > 0 && (o.Host == "" || !config.GlobAny(f.Hosts, o.Host)) {
+			continue
+		}
+		if len(f.Services) > 0 && (o.Kind != "service" || !config.GlobAny(f.Services, o.Name, k)) {
+			continue
+		}
+		if len(f.HostGroups) > 0 {
+			var groups []string
+			for name, g := range m.HostGroups {
+				if slices.Contains(g.Members, o.Host) {
+					groups = append(groups, name)
+				}
+			}
+			if !config.GlobAny(f.HostGroups, groups...) {
+				continue
+			}
+		}
+		if len(f.ServiceGroups) > 0 && (o.Kind != "service" || !config.GlobAny(f.ServiceGroups, st.Groups...)) {
+			continue
+		}
+		if len(f.States) > 0 && !slices.ContainsFunc(f.States, func(x string) bool { return strings.EqualFold(x, st.Status.String()) }) {
+			continue
+		}
+		if f.Unhandled && (st.StateType != "HARD" || st.Status == status.OK || st.Status == status.Pending || st.Acked || st.Downtime != "" || st.HostDown || st.Unreachable || st.DependencyDown) {
+			continue
+		}
+		keys = append(keys, k)
+	}
+	sort.Strings(keys)
+	return keys
 }
 
 func (s *Server) testCheck(w http.ResponseWriter, r *http.Request, u *auth.User) {

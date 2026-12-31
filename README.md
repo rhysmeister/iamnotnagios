@@ -188,6 +188,8 @@ tiers (`after: 30m`, `to:` / `webhooks:`) that are told while a problem stays un
 **Acknowledgements**: acknowledge a problem until it recovers or for a time (1h…1d), sticky
 across WARNING↔CRITICAL or not. Subscriptions with `states: [..., ACK]` are told who took it
 (webhook alerts carry `by` and `comment`). Operators can also leave **comments** on any check.
+Tick rows on the Problems, Hosts or Services page to acknowledge, comment, schedule downtime
+or recheck them together; `POST /api/action` does the same by keys or by a `filter`.
 
 **Time periods**: `time_periods:` names times such as business hours (`schedule:`, `dates:`,
 `exclude:` other periods, `timezone:`). `period: business-hours` on a subscription sends only
