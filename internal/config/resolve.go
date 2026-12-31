@@ -23,7 +23,7 @@ import (
 var Builtins = map[string]string{
 	"ping":       "ICMP ping (args: host, count, warn_rta, crit_rta, warn_loss, crit_loss)",
 	"tcp":        "TCP connect (args: host, port, warn_ms, crit_ms, send, expect)",
-	"http":       "HTTP(S) request (args: url, method, expect_status, contains, warn_ms, crit_ms, insecure, cert_warn_days, cert_crit_days, headers)",
+	"http":       "HTTP(S) request (args: url, method, body, expect_status, contains, warn_ms, crit_ms, insecure, follow_redirects, cert_warn_days, cert_crit_days, headers)",
 	"tls":        "TLS certificate expiry (args: host, port, warn_days, crit_days, server_name)",
 	"dns":        "DNS resolution (args: name, server, expect, type)",
 	"ssh":        "SSH login test using IANN's credentials (alias of connection)",
