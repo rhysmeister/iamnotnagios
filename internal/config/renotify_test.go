@@ -58,3 +58,24 @@ func TestDocsNotificationsExample(t *testing.T) {
 		t.Errorf("renotify = %v", got)
 	}
 }
+
+// The ACK example in docs.js must load.
+func TestDocsAckExample(t *testing.T) {
+	b, err := os.ReadFile("../web/static/docs.js")
+	if err != nil {
+		t.Fatal(err)
+	}
+	src := string(b)
+	i := strings.Index(src, "${code(`\nnotifications:\n  subscriptions:\n    - name: oncall-channel")
+	if i < 0 {
+		t.Fatal("ACK example not found in docs.js")
+	}
+	src = src[i+len("${code(`\n"):]
+	ex := src[:strings.Index(src, "`)}")]
+	ex = strings.Replace(ex, "notifications:\n", "notifications:\n  webhooks:\n    - { name: ops-slack, type: slack, url: https://hooks.example.com/x }\n", 1)
+	ex += "hosts:\n  - { name: h, address: 10.0.0.1 }\n"
+	m := load(t, ex)
+	if m.Problems.HasErrors() {
+		t.Fatalf("problems: %v", m.Problems)
+	}
+}

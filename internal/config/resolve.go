@@ -1291,9 +1291,9 @@ func (r *resolver) subscriptions() {
 		}
 		for _, st := range s.States {
 			switch strings.ToUpper(st) {
-			case "OK", "RECOVERY", "WARNING", "CRITICAL", "UNKNOWN":
+			case "OK", "RECOVERY", "WARNING", "CRITICAL", "UNKNOWN", "ACK":
 			default:
-				r.errf(s.Src, obj, "use WARNING, CRITICAL, UNKNOWN, RECOVERY", "invalid state %q", st)
+				r.errf(s.Src, obj, "use WARNING, CRITICAL, UNKNOWN, RECOVERY, ACK", "invalid state %q", st)
 			}
 		}
 		for _, e := range s.Environments {

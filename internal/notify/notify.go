@@ -139,10 +139,16 @@ func Matches(s *config.Subscription, ev engine.Event, st engine.State, m *config
 	if len(s.Namespaces) > 0 && (st.Namespace == "" || !globAny(s.Namespaces, st.Namespace)) {
 		return false
 	}
+	if ev.Type == "ack" && len(s.States) == 0 {
+		return false // acknowledgements go only to subscriptions that list ACK
+	}
 	if len(s.States) > 0 {
 		want := ev.To.String()
 		if ev.To == status.OK {
 			want = "RECOVERY"
+		}
+		if ev.Type == "ack" {
+			want = "ACK"
 		}
 		found := false
 		for _, x := range s.States {
@@ -171,7 +177,16 @@ func (n *Notifier) Notify(ev engine.Event, st engine.State, m *config.Model) {
 			}
 			continue
 		}
-		if ev.To == status.OK && len(s.Escalate) > 0 {
+		if ev.Type == "ack" && len(s.Escalate) > 0 {
+			// The tiers the problem escalated to hear who took it.
+			n.mu.Lock()
+			reached := n.tiers[followKey(s, st)]
+			n.mu.Unlock()
+			for i := 0; i < reached && i < len(s.Escalate); i++ {
+				go n.deliver(tierSub(s, i), []item{{Ev: ev, St: st, N: 1, Tier: i + 1}})
+			}
+		}
+		if ev.To == status.OK && len(s.Escalate) > 0 && ev.Type != "ack" {
 			// The tiers the problem escalated to hear that it recovered.
 			k := followKey(s, st)
 			n.mu.Lock()
@@ -432,6 +447,9 @@ func (n *Notifier) deliver(s *config.Subscription, items []item) {
 }
 
 func label(it item) string {
+	if it.Ev.Type == "ack" {
+		return "ACKNOWLEDGED"
+	}
 	if it.Ev.To == status.OK {
 		return "RECOVERY"
 	}
@@ -444,6 +462,9 @@ func repeatMark(it item) string {
 	m := ""
 	if it.N > 1 {
 		m = fmt.Sprintf(" #%d", it.N)
+	}
+	if it.Ev.Type == "ack" {
+		return " by " + it.Ev.User
 	}
 	if it.Tier > 0 && it.Ev.To != status.OK {
 		m += fmt.Sprintf(" · unacknowledged for %s", shortDur(it.After))
@@ -464,7 +485,7 @@ func buildSubject(m *config.Model, list []item) string {
 		envs[it.Ev.Env] = true
 	}
 	var parts []string
-	for _, l := range []string{"CRITICAL", "UNKNOWN", "WARNING", "RECOVERY"} {
+	for _, l := range []string{"CRITICAL", "UNKNOWN", "WARNING", "ACKNOWLEDGED", "RECOVERY"} {
 		if counts[l] > 0 {
 			parts = append(parts, fmt.Sprintf("%d %s", counts[l], l))
 		}
@@ -477,7 +498,7 @@ func buildSubject(m *config.Model, list []item) string {
 	return fmt.Sprintf("%s %s (%s)", prefix, strings.Join(parts, ", "), strings.Join(e, ", "))
 }
 
-var colors = map[string]string{"CRITICAL": "#ef4444", "WARNING": "#f59e0b", "UNKNOWN": "#a855f7", "RECOVERY": "#22c55e", "OK": "#22c55e"}
+var colors = map[string]string{"CRITICAL": "#ef4444", "WARNING": "#f59e0b", "UNKNOWN": "#a855f7", "RECOVERY": "#22c55e", "OK": "#22c55e", "ACKNOWLEDGED": "#60a5fa"}
 
 var htmlTmpl = template.Must(template.New("mail").Parse(`<!DOCTYPE html><html><body style="margin:0;background:#0b1020;font-family:-apple-system,Segoe UI,Roboto,sans-serif;color:#e2e8f0">
 <div style="max-width:680px;margin:0 auto;padding:24px">
@@ -506,6 +527,9 @@ func renderBody(m *config.Model, s *config.Subscription, list []item, changes ma
 	for _, it := range list {
 		l := label(it)
 		r := row{Label: l, Color: colors[l], Key: it.Ev.Key, Env: it.Ev.Env, Output: it.St.Output, Hint: it.St.Hint, Repeat: strings.TrimSpace(repeatMark(it))}
+		if it.Ev.Type == "ack" {
+			r.Output = it.Ev.Message + " — " + it.St.Output
+		}
 		if changes[it.Ev.Key] > 1 {
 			r.Changes = changes[it.Ev.Key]
 		}

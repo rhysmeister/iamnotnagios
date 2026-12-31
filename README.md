@@ -185,6 +185,10 @@ Dependencies**.
 pause it. `notifications.default_renotify` sets it for all subscriptions. `escalate:` adds
 tiers (`after: 30m`, `to:` / `webhooks:`) that are told while a problem stays unacknowledged.
 
+**Acknowledgements**: acknowledge a problem until it recovers or for a time (1h…1d), sticky
+across WARNING↔CRITICAL or not. Subscriptions with `states: [..., ACK]` are told who took it
+(webhook alerts carry `by` and `comment`). Operators can also leave **comments** on any check.
+
 **Time periods**: `time_periods:` names times such as business hours (`schedule:`, `dates:`,
 `exclude:` other periods, `timezone:`). `period: business-hours` on a subscription sends only
 inside it, and `catch_up: true` sends what is still broken when it begins. Users can pick a

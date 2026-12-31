@@ -22,6 +22,7 @@ import (
 
 	"github.com/iann/iann/internal/auth"
 	"github.com/iann/iann/internal/config"
+	"github.com/iann/iann/internal/downtime"
 	"github.com/iann/iann/internal/engine"
 	"github.com/iann/iann/internal/notify"
 	"github.com/iann/iann/internal/sshx"
@@ -391,7 +392,7 @@ func (s *Server) putSubs(w http.ResponseWriter, r *http.Request, u *auth.User) {
 		}
 		for _, st := range sub.States {
 			switch strings.ToUpper(st) {
-			case "WARNING", "CRITICAL", "UNKNOWN", "RECOVERY":
+			case "WARNING", "CRITICAL", "UNKNOWN", "RECOVERY", "ACK":
 			default:
 				httpErr(w, http.StatusBadRequest, "invalid state "+st)
 				return
@@ -618,6 +619,9 @@ func (s *Server) action(w http.ResponseWriter, r *http.Request, u *auth.User) {
 		Action  string   `json:"action"`
 		Keys    []string `json:"keys"`
 		Comment string   `json:"comment"`
+		Expires string   `json:"expires"` // ack: "4h", "1d" or an RFC 3339 time; empty: until it recovers
+		Sticky  *bool    `json:"sticky"`  // ack: keep it when the severity changes; default true
+		ID      string   `json:"id"`      // delete_comment
 	}
 	if err := readJSON(r, &req); err != nil {
 		httpErr(w, http.StatusBadRequest, "bad request")
@@ -645,9 +649,44 @@ func (s *Server) action(w http.ResponseWriter, r *http.Request, u *auth.User) {
 			httpErr(w, http.StatusForbidden, "not allowed")
 			return
 		}
+		opt := engine.AckOptions{Comment: req.Comment, Sticky: req.Sticky == nil || *req.Sticky}
+		if req.Action == "ack" && req.Expires != "" {
+			if d, err := downtime.ParseFor(req.Expires); err == nil {
+				opt.Expires = time.Now().Add(d)
+			} else if t, err := time.Parse(time.RFC3339, req.Expires); err == nil {
+				opt.Expires = t
+			} else {
+				httpErr(w, http.StatusBadRequest, "expires: use a duration such as 4h or 1d, or an RFC 3339 time")
+				return
+			}
+		}
 		var errs []string
 		for _, k := range keys {
-			if err := s.Engine.Ack(k, u.Username, req.Comment, req.Action == "ack"); err != nil {
+			var err error
+			if req.Action == "ack" {
+				err = s.Engine.AckWith(k, u.Username, opt)
+			} else {
+				err = s.Engine.Unack(k, u.Username)
+			}
+			if err != nil {
+				errs = append(errs, err.Error())
+			}
+		}
+		writeJSON(w, map[string]any{"ok": len(errs) == 0, "errors": errs})
+	case "comment", "delete_comment":
+		if !u.Can(auth.ActAck) {
+			httpErr(w, http.StatusForbidden, "not allowed")
+			return
+		}
+		var errs []string
+		for _, k := range keys {
+			var err error
+			if req.Action == "comment" {
+				_, err = s.Engine.AddComment(k, u.Username, req.Comment)
+			} else {
+				err = s.Engine.DeleteComment(k, req.ID, u.Username)
+			}
+			if err != nil {
 				errs = append(errs, err.Error())
 			}
 		}

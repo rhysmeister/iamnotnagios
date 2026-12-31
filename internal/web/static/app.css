@@ -641,3 +641,8 @@ a.o-chip-link:hover { border-color: var(--accent); }
 .wz-note { max-width: 300px; margin-top: 3px; white-space: normal; }
 .wz-yaml { max-height: 460px; }
 .err-text { color: var(--err-text); }
+
+/* comments on an object's page */
+.comment { padding: 8px 0; border-bottom: 1px solid var(--border); }
+.comment:last-of-type { border-bottom: 0; }
+.comment .btn.ghost { float: right; padding: 0 6px; }

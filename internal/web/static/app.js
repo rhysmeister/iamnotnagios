@@ -137,7 +137,7 @@ const blocked = (s) => !!(s.host_down || s.unreachable || s.dependency_down);
 function stateTags(s) {
   let t = '';
   if (s.state_type === 'SOFT' && isProblem(s)) t += ` <span class="tag soft" title="Not yet confirmed: attempt ${s.attempt} of ${s.max_attempts}">soft ${s.attempt}/${s.max_attempts}</span>`;
-  if (s.acked) t += ` <span class="tag" title="${esc(s.ack_comment || '')}">✓ ack'd by ${esc(s.ack_by)}</span>`;
+  if (s.acked) t += ` <span class="tag" title="${esc((s.ack_comment || '') + (s.ack_expires ? ` (until ${dateTime(s.ack_expires)})` : '') + (s.ack_not_sticky ? ' · ends if the severity changes' : ''))}">✓ ack'd by ${esc(s.ack_by)}${s.ack_expires ? ' ⏱' : ''}</span>`;
   if (s.downtime) t += ` <span class="tag" title="${esc(`In downtime ${s.downtime}${s.downtime_end ? ' until ' + dateTime(s.downtime_end) : ''}${s.downtime_comment ? ': ' + s.downtime_comment : ''}. Problems are not notified.`)}">🔧 downtime</span>`;
   if (s.flapping) t += ` <span class="tag warn" title="${esc(`Flapping: ${Math.round(s.flap_percent)}% of its recent results changed state. Alerts pause until it settles.`)}">⇅ flapping</span>`;
   if (s.unreachable) t += ` <span class="tag" title="${esc(`Unreachable: ${s.blocked_by} is down, so this can't be reached. Its alert covers this one.`)}">unreachable · ${esc(s.blocked_by)} down</span>`;
@@ -812,7 +812,7 @@ function viewObject(key) {
       <div class="card detail-hero s-${s.status}"><div class="big-state">${STATE_ICON[s.status]}</div>
         <div style="min-width:0"><h2>${esc(s.kind === 'host' ? s.host + ' (host check)' : s.name)} ${pill(s.status, 'solid')} ${envTag(s.environment)}${stateTags(s)}</h2>
         <div class="o">${esc(s.output)}</div>
-        <div class="dim small" style="margin-top:6px">${s.status === 'PENDING' ? 'Waiting for first result' : `${s.status} for ${since(s.last_state_change)} · last checked ${ago(s.last_check)} · next ${ago(s.next_check)}`}${s.acked ? ` · acknowledged by ${esc(s.ack_by)}${s.ack_comment ? ': “' + esc(s.ack_comment) + '”' : ''}` : ''}</div></div>
+        <div class="dim small" style="margin-top:6px">${s.status === 'PENDING' ? 'Waiting for first result' : `${s.status} for ${since(s.last_state_change)} · last checked ${ago(s.last_check)} · next ${ago(s.next_check)}`}${s.acked ? ` · acknowledged by ${esc(s.ack_by)}${s.ack_comment ? ': “' + esc(s.ack_comment) + '”' : ''}${s.ack_expires ? ` until ${dateTime(s.ack_expires)}` : ''}${s.ack_not_sticky ? ' (until the severity changes)' : ''}` : ''}</div></div>
         <div class="row" style="justify-content:flex-end;max-width:360px">${acts}</div></div>
       ${isProblem(s) || s.error_kind ? `<div class="mt">${errorPanel(s)}</div>` : ''}
       ${t ? testPanel(t) : ''}
@@ -825,6 +825,7 @@ function viewObject(key) {
           <div class="sec-title" style="margin-top:16px">Check duration (ms)</div>${sparkline(hist)}</div></div>
         <div class="card"><div class="card-h"><h3>Events</h3></div><div class="card-b flush" style="max-height:380px;overflow:auto">${timeline(evs)}</div></div>
       </div><div class="grid" style="align-content:start">
+        ${commentsCard(s)}
         <div class="card"><div class="card-h"><h3>How it runs</h3></div><div class="card-b"><dl class="kv">
           <dt>Check</dt><dd><b>${esc(s.check)}</b>${s.command !== s.check ? ` <span class="dim">→ command ${esc(s.command)}</span>` : ''}</dd>
           <dt>Runs on</dt><dd>${esc(s.ran_on || s.run_on)}</dd>
@@ -951,7 +952,7 @@ function viewEvents() {
       else if (S.f.etype === 'suppressed') evs = evs.filter((e) => e.suppressed);
       else if (S.f.etype) evs = evs.filter((e) => e.type === S.f.etype);
       if (S.f.eq) { const t = S.f.eq.toLowerCase(); evs = evs.filter((e) => JSON.stringify(e).toLowerCase().includes(t)); }
-      return `<div class="filters">${seg('etype', [['', 'All'], ['state', 'State changes'], ['problems', 'Problems only'], ['notification', 'Notifications'], ['suppressed', 'Not notified'], ['ack', 'Acks'], ['downtime', 'Downtimes'], ['flapping', 'Flapping'], ['config', 'Config'], ['ssh', 'SSH'], ['system', 'System']], S.f.etype)}
+      return `<div class="filters">${seg('etype', [['', 'All'], ['state', 'State changes'], ['problems', 'Problems only'], ['notification', 'Notifications'], ['suppressed', 'Not notified'], ['ack', 'Acks'], ['comment', 'Comments'], ['downtime', 'Downtimes'], ['flapping', 'Flapping'], ['config', 'Config'], ['ssh', 'SSH'], ['system', 'System']], S.f.etype)}
         <input type="search" placeholder="Filter events…" data-f="eq" value="${esc(S.f.eq || '')}"></div>
         <div class="card">${timeline(evs.slice(-500).reverse())}</div>`;
     },
@@ -1069,7 +1070,7 @@ async function openFile(path, line, sev) {
 }
 
 // ───────────────────────────────────────────────────────────── notifications
-const SUB_STATES = ['CRITICAL', 'WARNING', 'UNKNOWN', 'RECOVERY'];
+const SUB_STATES = ['CRITICAL', 'WARNING', 'UNKNOWN', 'RECOVERY', 'ACK'];
 function viewNotifications() {
   return { live: false, head: pageHead('Notifications', 'Alerts are sent for HARD state changes, by email and to webhooks such as Slack or Teams. Subscribe to environments, hosts, groups or services and optionally roll alerts up into digests.'), mount: loadNotifications };
 }
@@ -1123,7 +1124,8 @@ function readSubs() {
       if (el.type === 'checkbox') { if (el.checked) s[k].push(el.value); } else if (['hosts', 'host_groups', 'services', 'service_groups'].includes(k)) s[k] = el.value.split(',').map((x) => x.trim()).filter(Boolean);
       else s[k] = el.value;
     }
-    if (s.states.length === SUB_STATES.length) s.states = [];
+    // All but ACK is the default (no states); ACK must be listed to get acks.
+    if (s.states.length === SUB_STATES.length - 1 && !s.states.includes('ACK')) s.states = [];
     return s;
   });
 }
@@ -1271,6 +1273,15 @@ async function doAction(el) {
       }
       case 'close-test': delete S.test[key]; refresh(); break;
       case 'ack': ackDialog([key]); break;
+      case 'add-comment': {
+        const text = ($('#cmt') || {}).value || '';
+        if (!text.trim()) break;
+        api('POST', '/api/action', { action: 'comment', keys: [key], comment: text }).then((r) => { if (r.errors && r.errors.length) toast(esc(r.errors.join('; ')), 'err'); else toast('Comment added', 'ok'); }).catch((e) => toast(esc(e.message), 'err'));
+        break;
+      }
+      case 'delete-comment':
+        api('POST', '/api/action', { action: 'delete_comment', keys: [key], id: el.dataset.id }).catch((e) => toast(esc(e.message), 'err'));
+        break;
       case 'downtime': downtimeDialog([key]); break;
       case 'downtime-host': downtimeDialog([el.dataset.host], true); break;
       case 'remove-downtime':
@@ -1325,20 +1336,32 @@ function subCard(s, i) {
       <label class="field" style="margin:0"><span>Host groups</span><input data-k="host_groups" value="${esc((s.host_groups || []).join(', '))}" placeholder="databases"></label>
       <label class="field" style="margin:0"><span>Services</span><input data-k="services" value="${esc((s.services || []).join(', '))}" placeholder="disk, http*"></label>
       <label class="field" style="margin:0"><span>Service groups</span><input data-k="service_groups" value="${esc((s.service_groups || []).join(', '))}" placeholder="frontend"></label></div>
-    <div class="sec-title" style="margin-top:12px">States</div><div class="chk-list">${SUB_STATES.map((x) => `<label><input type="checkbox" data-k="states" value="${x}" ${!s.states || !s.states.length || s.states.includes(x) ? 'checked' : ''}> ${x}</label>`).join('')}</div></div>`;
+    <div class="sec-title" style="margin-top:12px">States</div><div class="chk-list">${SUB_STATES.map((x) => `<label><input type="checkbox" data-k="states" value="${x}" ${(!s.states || !s.states.length) && x !== 'ACK' || (s.states || []).includes(x) ? 'checked' : ''}> ${x}</label>`).join('')}</div></div>`;
 }
 function rerenderSubs(subs) {
   S.cache.mySubs = subs;
   const holder = $('#subs');
   if (holder) holder.innerHTML = subs.length ? subs.map((x, i) => subCard(x, i)).join('') : emptyBox('✉', 'No subscriptions yet.');
 }
+// commentsCard lists an object's comments, with a form to add one.
+function commentsCard(s) {
+  const cs = (s.comments || []).slice().reverse();
+  const mine = can('ack');
+  if (!cs.length && !mine) return '';
+  return `<div class="card"><div class="card-h"><h3>Comments</h3><div class="tools dim small">${cs.length || ''}</div></div><div class="card-b">
+    ${cs.map((c) => `<div class="comment"><div class="small"><b>${esc(c.user)}</b> <span class="dim" title="${esc(dateTime(c.time))}">${ago(c.time)}</span>${mine ? ` <button class="btn sm ghost" data-act="delete-comment" data-key="${esc(s.key)}" data-id="${esc(c.id)}" title="Delete">✕</button>` : ''}</div><div>${esc(c.text)}</div></div>`).join('') || '<div class="dim small">No comments yet.</div>'}
+    ${mine ? `<div class="row mt" style="gap:6px"><input id="cmt" placeholder="Add a comment for the team…" style="flex:1"><button class="btn sm" data-act="add-comment" data-key="${esc(s.key)}">Add</button></div>` : ''}</div></div>`;
+}
 function ackDialog(keys) {
   modal({ title: `Acknowledge ${keys.length > 1 ? keys.length + ' problems' : esc(keys[0])}`,
-    body: '<label class="field"><span>Comment</span><input id="ackc" placeholder="e.g. Investigating – disk cleanup in progress"></label><div class="hint">Acknowledged problems stop alerting until they recover. Others will see who is handling it.</div>',
+    body: `<label class="field"><span>Comment</span><input id="ackc" placeholder="e.g. Investigating – disk cleanup in progress"></label>
+      <label class="field"><span>For</span><select id="acke">${[['', 'Until it recovers'], ['1h', '1 hour'], ['4h', '4 hours'], ['8h', '8 hours'], ['1d', '1 day']].map(([v, l]) => `<option value="${v}">${l}</option>`).join('')}</select></label>
+      <label class="small muted row" style="gap:6px"><input type="checkbox" id="acks" checked> Keep it if the severity changes (WARNING ↔ CRITICAL)</label>
+      <div class="hint">Acknowledged problems stop alerting until they recover or the time is up. Others will see who is handling it. Subscriptions with the ACK state are told.</div>`,
     foot: '<button class="btn" data-close>Cancel</button><button class="btn primary" id="acko">Acknowledge</button>',
     onMount: (m) => {
       const go = async () => {
-        const r = await api('POST', '/api/action', { action: 'ack', keys, comment: $('#ackc', m).value }).catch((e) => ({ errors: [e.message] }));
+        const r = await api('POST', '/api/action', { action: 'ack', keys, comment: $('#ackc', m).value, expires: $('#acke', m).value, sticky: $('#acks', m).checked }).catch((e) => ({ errors: [e.message] }));
         closeModal(); S.sel.clear();
         if (r.errors && r.errors.length) toast(esc(r.errors.join('; ')), 'err'); else toast('Acknowledged', 'ok');
       };
