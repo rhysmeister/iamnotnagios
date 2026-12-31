@@ -8,6 +8,12 @@ user-visible change. Before tagging a release, move them under a heading
 
 ## [Unreleased]
 
+## [1.0.0-rc.1] - 2026-12-31
+
+The first release candidate for 1.0. Coming from 0.x, read **Documentation → Upgrading to 1.0**
+first: `/api/health` now returns 503 when IANN is unhealthy (use `?live=1` for liveness probes),
+`/metrics` needs a token, and the new `iann-health` service alerts.
+
 ### Deprecated
 
 - Renamed for consistency before 1.0. The old names still work until 2.0; `iann validate`
