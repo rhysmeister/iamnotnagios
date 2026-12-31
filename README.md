@@ -36,6 +36,10 @@ infrastructure (`conf.d/demo.yaml`) so you can explore the UI immediately. Delet
 | **Host profiles** | `profiles: [linux]` on a host or host group adds 11 health checks in one line: CPU, load, memory, swap, disk space, inodes, disk I/O, processes, reboots, clock skew and failed systemd units. Works on any distro, busybox included. Tune thresholds globally or per host, or build your own profiles. The built-in service group `linux-default` gathers these basics from every Linux host. `profiles: [windows]` does the same for Windows hosts (CPU, memory, disks, uptime, automatic services; group `windows-default`). |
 | **Users & security** | Roles `admin` / `operator` / `viewer`, per-user environment restrictions, optional **single sign-on with OpenID Connect** (Keycloak, Entra ID, Okta, Google…; groups map to roles, local accounts keep working), bcrypt passwords, HttpOnly SameSite=Strict session cookies, CSRF protection, login rate limiting, strict CSP, forced change of generated passwords. |
 | **Kubernetes** | Add a cluster in a minute: pick a kubeconfig context in the UI (**Kubernetes → Add cluster**) or run `iann k8s add`. Nodes, Deployments, StatefulSets, DaemonSets, CronJobs and Services are discovered and checked automatically, with the reason something is broken (CrashLoopBackOff, OOMKilled, ImagePullBackOff, Unschedulable…) and the `kubectl` command to look closer. Read-only, no agent in the cluster; `iann k8s rbac` prints a least-privilege ServiceAccount. |
+| **History and reports** | Every event is kept in `data/history/` (JSON lines, one file a day, 400 days by default). The event log filters over all of it, each check has a 24h/7d/30d timeline, and **Reports** gives availability per check, host group, service group or environment over any period, with downtime shown apart, as a table, CSV or `GET /api/v1/reports/availability`. |
+| **Downtime** | Planned maintenance windows: recurring (`schedule: "tue 22:00-02:00"`, with a time zone) or one-off, for hosts, groups, services or environments, in YAML, the API or Ansible. Or silence a host for two hours from the UI, `iann downtime add` or `POST /api/downtimes`. Problems are still checked and shown, but notified only if still there when the window ends. |
+| **Flap detection** | A check whose recent results keep changing state is tagged *flapping*: one "started flapping" alert, then silence until it settles, then "stopped flapping" with the current state. Thresholds in `defaults:`, `flap_detection: false` per check or service. |
+| **Dependencies** | `parents: [core-sw1]` on hosts (or host groups) and `depends_on: [db01/postgres]` on services: when a switch fails, only the switch alerts. Hosts behind it are tagged *unreachable*, services wait for what they depend on, the Problems page lists them under the cause, and anything still failing once the cause is fixed is notified then. |
 | **Alerts** | Email and webhooks: **Slack, Microsoft Teams, Discord, Google Chat, Mattermost**, or any HTTP API with your own JSON body template (PagerDuty, Opsgenie, ntfy…). Subscriptions by environment, host, host group, service, service group and state, with globs. Per-subscription roll-up (e.g. one digest every 5 minutes). Users manage their own email subscriptions in the UI. HTML and plain-text emails. |
 
 ## Documentation
@@ -43,6 +47,12 @@ infrastructure (`conf.d/demo.yaml`) so you can explore the UI immediately. Delet
 Full documentation, with diagrams of the architecture, configuration model, state machine,
 SSH key flow and alert routing, is built into the web UI under **Documentation**
 (`/#/docs`). Its source is `internal/web/static/docs.js`.
+
+**Compatibility.** IANN uses semantic versioning. Within 1.x the YAML configuration,
+`/api/v1/*`, `/api/health`, `/metrics`, the Ansible collection, CLI commands and flags, webhook
+templates and theme variables stay compatible; the web UI and `/api/*` without `v1` may change.
+Deprecated fields keep working, with a warning from `iann validate`, until the next major
+release. Details: **Documentation → Compatibility**.
 
 > **Keep the docs up to date.** Every change to user-visible behaviour (config fields,
 > builtins, state logic, SSH, notifications, roles, CLI) must update `docs.js`, including
@@ -122,7 +132,7 @@ YAML. See **Documentation → Groups & services in the UI**.
 same `data/objects.yaml`, after the same check. Authenticate with an API token:
 
 ```bash
-iann token create admin -name ansible -expires 90d     # or Profile → API tokens
+iann token create admin -name ansible -expires 90d     # or Profile → API tokens; -scopes config:write to limit it
 export IANN_URL=https://iann.example.com IANN_TOKEN=iann_…
 ansible-galaxy collection install ansible/ansible_collections/iann/iann
 ```
@@ -157,6 +167,60 @@ appear in everyone's picker. See **Documentation → Themes** for the variables.
 (`ssh`, `docker`, `kubectl` or `winrm`), otherwise on the IANN server. Network builtins
 always run from the server. A host's `connection:` (or a block such as `ssh:` or
 `docker:`) picks the type; `defaults.connection` covers hosts that name none.
+
+**Downtime**: `downtimes:` silences planned maintenance. Problems are checked and shown but not
+notified; one still there when the window ends is notified then.
+
+```yaml
+downtimes:
+  - name: patch-tuesday
+    host_groups: [web]               # these hosts and their services
+    schedule: "tue 22:00-02:00"      # or start: / end: for one-off
+    timezone: Europe/London
+```
+
+Ad hoc: **Schedule downtime** on a host, a service, a group or the Problems page, `iann downtime add web01 -for 2h`,
+or `POST /api/downtimes`. See **Documentation → Downtime**.
+
+**Dependencies**: `parents:` on a host (or a host group) names the hosts it is reached through;
+when they are all down it is *unreachable* and doesn't alert. `depends_on:` on a service names
+what it needs (`postgres` on the same host, `db01/postgres`, or a host). See **Documentation →
+Dependencies**.
+
+**Repeats**: `renotify: 30m` on a subscription sends a HARD problem again every 30 minutes
+(subject `#2`, `#3`…) until it is acknowledged or recovers; downtime, flapping and dependencies
+pause it. `notifications.default_renotify` sets it for all subscriptions. `escalate:` adds
+tiers (`after: 30m`, `to:` / `webhooks:`) that are told while a problem stays unacknowledged.
+
+**Passive checks**: `passive: true` services run nothing; cron jobs and scripts submit results
+with `POST /api/v1/results` or `iann submit HOST/SERVICE STATUS "output"`, using a token with the
+`results:write` scope, or a plain `curl` of the service's secret ping URL. With `freshness: 26h`,
+no result for that long is CRITICAL.
+
+**Monitoring IANN itself**: the built-in `iann-health` service alerts when checks fall behind,
+notifications keep failing or the state can't be saved. `GET /api/health` returns 503 with the
+reasons (`?live=1` for liveness probes, `?verbose=1` for numbers), and `server.heartbeat` pings
+a dead man's switch while IANN is healthy.
+
+**Audit log**: every change, from the UI, the API, Ansible or a sign-in, is recorded with the
+user, how they authenticated (session, `token:NAME`, password or OIDC), their IP, a summary
+and the result, in `data/audit.log`. Admins read it on the Audit log page or with
+`GET /api/v1/audit`.
+
+**Prometheus metrics**: `GET /metrics` exports every check's state, its perfdata (with
+thresholds) and IANN's internals, for an API token (or anyone, with `server.metrics.public`).
+Import `contrib/grafana/iann-dashboard.json` into Grafana for graphs.
+
+**Acknowledgements**: acknowledge a problem until it recovers or for a time (1h…1d), sticky
+across WARNING↔CRITICAL or not. Subscriptions with `states: [..., ACK]` are told who took it
+(webhook alerts carry `by` and `comment`). Operators can also leave **comments** on any check.
+Tick rows on the Problems, Hosts or Services page to acknowledge, comment, schedule downtime
+or recheck them together; `POST /api/action` does the same by keys or by a `filter`.
+
+**Time periods**: `time_periods:` names times such as business hours (`schedule:`, `dates:`,
+`exclude:` other periods, `timezone:`). `period: business-hours` on a subscription sends only
+inside it, and `catch_up: true` sends what is still broken when it begins. Users can pick a
+period for their own subscriptions.
 
 **Roll-ups**: `rollup: 5m` on a subscription sends one digest per window; `rollup: 0s` sends
 each alert immediately. Leave it out to use `notifications.default_rollup`.
@@ -195,6 +259,11 @@ iann test web01/disk       run one check now and show output, command, exit code
 iann list                  list every host/service check and where it runs
 iann user add NAME -role operator -email a@b.c -env prod,staging
 iann user passwd NAME | iann user list
+iann downtime add web01 -for 2h -comment "reboot"
+iann downtime list | iann downtime remove ID
+iann submit db01/backup OK "done"   send a passive result ($IANN_URL, $IANN_TOKEN)
+iann backup -o iann.tar.gz          configuration + data directory in one file (mode 0600)
+iann restore -to /etc/iann FILE     restore it (IANN stopped; -list shows what it holds)
 iann ssh-key               print IANN's public key
 iann ssh-install HOST      install the key using a one-time password
 iann k8s contexts          list kubeconfig contexts and whether they are monitored
@@ -224,7 +293,7 @@ Config path: `-c`, `$IANN_CONFIG`, `./iann.yaml`, then `/etc/iann/iann.yaml`.
   (SSE needs proxy buffering disabled; IANN sends `X-Accel-Buffering: no`).
 
 The data directory holds `users.json`, `sessions.json` (hashed tokens), `tokens.json` (API tokens,
-hashed), `state.json` (states + event log) and `ssh/` (IANN's key, trusted and pending host keys),
+hashed), `state.json` (current states), `history/` (the event log and downtime history, one JSON-lines file a day, kept for `server.history_retention`, default 400d), `downtimes.json` (ad-hoc downtimes), `audit.log` (who changed what; rotated at 10 MiB), `pings.json` (ping URLs, hashed) and `ssh/` (IANN's key, trusted and pending host keys),
 plus the configuration IANN writes itself: `objects.yaml` (the UI's forms, the API and Ansible),
 `hosts.yaml` (host wizard) and `kubernetes.yaml` (Add cluster).
 
@@ -265,6 +334,11 @@ and checks discovery, key installation, passwordless login and the resulting che
 a real IANN configured by playbooks, which checks idempotency (a second run changes nothing), check mode,
 refusals and cleanup. The per-kind modules are generated from IANN's config types and the configuration
 reference in the docs; `make ansible-modules` regenerates them (`go test` fails when they are stale).
+
+`IANN_SCALE=1 go test ./test/scale -run Scale -v -timeout 30m` runs IANN against a simulated estate
+(by default 2,000 hosts × 10 services every minute; `IANN_SCALE_K8S=500` adds simulated clusters) and
+reports scheduler lag, throughput, CPU, memory, live-update bandwidth, save time and API latency. The
+tested limits and tuning advice are in **Documentation → Scale and tuning**.
 
 ## Layout
 

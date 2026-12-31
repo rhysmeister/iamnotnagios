@@ -16,6 +16,7 @@ import (
 	"net"
 	"net/smtp"
 	"os"
+	"slices"
 	"sort"
 	"strings"
 	"sync"
@@ -29,6 +30,11 @@ import (
 type item struct {
 	Ev engine.Event
 	St engine.State
+	N  int // notification number: 0 or 1 for the first, 2 for the first repeat (renotify)
+	// Tier is the escalation tier (1 for the first) this was sent to, and
+	// After how long the problem had been unacknowledged when it escalated.
+	Tier  int
+	After time.Duration
 }
 
 type batch struct {
@@ -41,15 +47,86 @@ type batch struct {
 type Notifier struct {
 	UserSubs func() []*config.Subscription
 	OnEvent  func(engine.Event)
+	// Problems lists the notified problems that haven't recovered, for
+	// repeats and escalation: engine.Engine.NotifiedProblems.
+	Problems func() []engine.State
 
 	mu      sync.Mutex
 	model   *config.Model
 	batches map[string]*batch
+	sent    map[string]int  // subscription|key|notified-at → last notification number sent
+	tiers   map[string]int  // subscription|key|notified-at → escalation tiers reached
+	open    map[string]bool // subscription → its time period was open at the last check (catch_up)
+
+	failures int                  // deliveries that failed in a row
+	lastErr  string               // the last failure
+	counts   map[string]*[2]int64 // channel ("email" or "webhook NAME") → sent, failed
+}
+
+// Deliveries reports, per channel ("email", "webhook NAME"), how many
+// deliveries worked and failed since IANN started.
+func (n *Notifier) Deliveries() map[string][2]int64 {
+	n.mu.Lock()
+	defer n.mu.Unlock()
+	out := make(map[string][2]int64, len(n.counts))
+	for k, v := range n.counts {
+		out[k] = *v
+	}
+	return out
+}
+
+// Failures reports how many deliveries failed in a row, and the last error.
+func (n *Notifier) Failures() (int, string) {
+	n.mu.Lock()
+	defer n.mu.Unlock()
+	return n.failures, n.lastErr
+}
+
+// delivered records whether a delivery worked.
+func (n *Notifier) delivered(err error, what string) {
+	n.mu.Lock()
+	defer n.mu.Unlock()
+	if n.counts == nil {
+		n.counts = map[string]*[2]int64{}
+	}
+	c := n.counts[what]
+	if c == nil {
+		c = &[2]int64{}
+		n.counts[what] = c
+	}
+	if err == nil {
+		c[0]++
+		n.failures, n.lastErr = 0, ""
+		return
+	}
+	c[1]++
+	n.failures++
+	n.lastErr = what + ": " + err.Error()
 }
 
 // New creates a Notifier.
 func New() *Notifier {
-	return &Notifier{batches: map[string]*batch{}}
+	return &Notifier{batches: map[string]*batch{}, sent: map[string]int{}, tiers: map[string]int{}, open: map[string]bool{}}
+}
+
+// inPeriod reports whether s may send at t: it has no time period, or t is
+// inside it. A period that no longer exists doesn't hold anything back.
+func inPeriod(m *config.Model, s *config.Subscription, t time.Time) bool {
+	if s.Period == "" || m == nil {
+		return true
+	}
+	p := m.TimePeriods[s.Period]
+	return p == nil || p.Active(t)
+}
+
+func followKey(s *config.Subscription, st engine.State) string {
+	return s.Name + "|" + st.Key + "|" + st.NotifiedAt.Format(time.RFC3339Nano)
+}
+
+// tierSub is escalation tier i of s, as a subscription of its own.
+func tierSub(s *config.Subscription, i int) *config.Subscription {
+	t := s.Escalate[i]
+	return &config.Subscription{Name: fmt.Sprintf("%s (escalation %d)", s.Name, i+1), To: t.To, Webhooks: t.Webhooks, States: s.States, Period: s.Period}
 }
 
 // Reload updates the configuration used for matching and delivery.
@@ -107,10 +184,16 @@ func Matches(s *config.Subscription, ev engine.Event, st engine.State, m *config
 	if len(s.Namespaces) > 0 && (st.Namespace == "" || !globAny(s.Namespaces, st.Namespace)) {
 		return false
 	}
+	if ev.Type == "ack" && len(s.States) == 0 {
+		return false // acknowledgements go only to subscriptions that list ACK
+	}
 	if len(s.States) > 0 {
 		want := ev.To.String()
 		if ev.To == status.OK {
 			want = "RECOVERY"
+		}
+		if ev.Type == "ack" {
+			want = "ACK"
 		}
 		found := false
 		for _, x := range s.States {
@@ -133,20 +216,186 @@ func (n *Notifier) Notify(ev engine.Event, st engine.State, m *config.Model) {
 		if !Matches(s, ev, st, m) {
 			continue
 		}
-		if s.Rollup == 0 {
-			go n.deliver(s, []item{{ev, st}})
+		if !inPeriod(m, s, time.Now()) {
+			if m != nil {
+				n.event(fmt.Sprintf("not sent to %s (outside time period %s): %s", s.Name, s.Period, buildSubject(m, []item{{Ev: ev, St: st}})))
+			}
 			continue
 		}
-		key := s.Name + "|" + strings.Join(s.To, ",") + "|" + strings.Join(s.Webhooks, ",")
-		n.mu.Lock()
-		b, ok := n.batches[key]
-		if !ok {
-			b = &batch{sub: s, first: time.Now()}
-			n.batches[key] = b
+		if ev.Type == "ack" && len(s.Escalate) > 0 {
+			// The tiers the problem escalated to hear who took it.
+			n.mu.Lock()
+			reached := n.tiers[followKey(s, st)]
+			n.mu.Unlock()
+			for i := 0; i < reached && i < len(s.Escalate); i++ {
+				go n.deliver(tierSub(s, i), []item{{Ev: ev, St: st, N: 1, Tier: i + 1}})
+			}
 		}
-		b.items = append(b.items, item{ev, st})
-		n.mu.Unlock()
+		if ev.To == status.OK && len(s.Escalate) > 0 && ev.Type != "ack" {
+			// The tiers the problem escalated to hear that it recovered.
+			k := followKey(s, st)
+			n.mu.Lock()
+			reached := n.tiers[k]
+			delete(n.tiers, k)
+			delete(n.sent, k)
+			n.mu.Unlock()
+			for i := 0; i < reached && i < len(s.Escalate); i++ {
+				go n.deliver(tierSub(s, i), []item{{Ev: ev, St: st, N: 1, Tier: i + 1}})
+			}
+		}
+		if s.Rollup == 0 {
+			go n.deliver(s, []item{{Ev: ev, St: st, N: 1}})
+			continue
+		}
+		n.batch(s, item{Ev: ev, St: st, N: 1})
 	}
+}
+
+func (n *Notifier) batch(s *config.Subscription, it item) {
+	key := s.Name + "|" + strings.Join(s.To, ",") + "|" + strings.Join(s.Webhooks, ",")
+	n.mu.Lock()
+	b, ok := n.batches[key]
+	if !ok {
+		b = &batch{sub: s, first: time.Now()}
+		n.batches[key] = b
+	}
+	b.items = append(b.items, it)
+	n.mu.Unlock()
+}
+
+// followUp repeats and escalates notified problems that nobody has
+// acknowledged. Repeat #N (renotify) is due renotify×(N-1) after the
+// problem was first notified; escalation tier i once it has been notified
+// for its after. A problem first seen late (after a restart, or a new
+// subscription) waits for the next repeat or tier rather than catching up.
+// Repeats also go to the tiers already reached.
+func (n *Notifier) followUp(now time.Time) {
+	if n.Problems == nil {
+		return
+	}
+	var subs []*config.Subscription
+	for _, s := range n.subs() {
+		if s.Renotify > 0 || len(s.Escalate) > 0 || s.CatchUp {
+			subs = append(subs, s)
+		}
+	}
+	n.mu.Lock()
+	m := n.model
+	n.mu.Unlock()
+	if m == nil {
+		return
+	}
+	// Periods that open now, for catch_up.
+	open, opening := map[string]bool{}, map[string]bool{}
+	n.mu.Lock()
+	for _, s := range subs {
+		open[s.Name] = inPeriod(m, s, now)
+		if was, known := n.open[s.Name]; s.CatchUp && known && !was && open[s.Name] {
+			opening[s.Name] = true
+		}
+		n.open[s.Name] = open[s.Name]
+	}
+	n.mu.Unlock()
+	catchUp := map[*config.Subscription][]item{}
+	live := map[string]bool{}
+	if len(subs) > 0 {
+		for _, st := range n.Problems() {
+			ev := engine.Event{Type: "state", StateType: "HARD", Key: st.Key, Kind: st.Kind, Host: st.Host, Name: st.Name, Env: st.Environment,
+				From: st.Status, To: st.Status, Output: st.Output, Time: now}
+			for _, s := range subs {
+				if !Matches(s, ev, st, m) {
+					continue
+				}
+				k := followKey(s, st)
+				live[k] = true
+				if !engine.Repeatable(st) {
+					continue
+				}
+				age := now.Sub(st.NotifiedAt)
+				reached := 0
+				for _, t := range s.Escalate {
+					if t != nil && age >= t.After.D() {
+						reached++
+					}
+				}
+				if opening[s.Name] {
+					cev := ev
+					cev.Message = fmt.Sprintf("still %s when %s began", st.Status, s.Period)
+					catchUp[s] = append(catchUp[s], item{Ev: cev, St: st, N: 1})
+				}
+				num, repeat := 0, false
+				n.mu.Lock()
+				had, seen := n.tiers[k]
+				if !seen {
+					had = reached
+				}
+				n.tiers[k] = max(had, reached)
+				if s.Renotify > 0 {
+					num = 1 + int(age/s.Renotify.D())
+					last, seen := n.sent[k]
+					if !seen {
+						last = num
+					}
+					n.sent[k] = max(last, num)
+					repeat = num > last
+				}
+				n.mu.Unlock()
+				if !open[s.Name] {
+					continue // outside its time period: counted, not sent
+				}
+				if repeat {
+					rev := ev
+					rev.Message = fmt.Sprintf("still %s, notification #%d", st.Status, num)
+					if s.Rollup == 0 {
+						n.deliver(s, []item{{Ev: rev, St: st, N: num}})
+					} else {
+						n.batch(s, item{Ev: rev, St: st, N: num})
+					}
+					for i := 0; i < had; i++ {
+						n.deliver(tierSub(s, i), []item{{Ev: rev, St: st, N: num, Tier: i + 1, After: s.Escalate[i].After.D()}})
+					}
+				}
+				for i := had; i < reached; i++ {
+					after := s.Escalate[i].After.D()
+					eev := ev
+					eev.Message = fmt.Sprintf("still %s and unacknowledged after %s: escalated", st.Status, shortDur(after))
+					n.deliver(tierSub(s, i), []item{{Ev: eev, St: st, N: max(num, 1), Tier: i + 1, After: after}})
+				}
+			}
+		}
+	}
+	for s, items := range catchUp {
+		n.deliver(s, items) // one message with everything still open
+	}
+	n.mu.Lock()
+	for name := range n.open {
+		if !open[name] && !slices.ContainsFunc(subs, func(s *config.Subscription) bool { return s.Name == name }) {
+			delete(n.open, name)
+		}
+	}
+	for k := range n.sent {
+		if !live[k] {
+			delete(n.sent, k)
+		}
+	}
+	for k := range n.tiers {
+		if !live[k] {
+			delete(n.tiers, k)
+		}
+	}
+	n.mu.Unlock()
+}
+
+// shortDur is 30m rather than 30m0s.
+func shortDur(d time.Duration) string {
+	s := d.String()
+	if strings.HasSuffix(s, "m0s") {
+		s = strings.TrimSuffix(s, "0s")
+	}
+	if strings.HasSuffix(s, "h0m") {
+		s = strings.TrimSuffix(s, "0m")
+	}
+	return s
 }
 
 // Run flushes rollup batches when their window closes.
@@ -159,6 +408,7 @@ func (n *Notifier) Run(ctx context.Context) {
 			n.flush(true)
 			return
 		case <-t.C:
+			n.followUp(time.Now())
 			n.flush(false)
 		}
 	}
@@ -234,7 +484,9 @@ func (n *Notifier) deliver(s *config.Subscription, items []item) {
 		n.event(fmt.Sprintf("NOT SENT (no SMTP configured) to %s: %s", strings.Join(s.To, ", "), subject))
 		return
 	}
-	if err := Send(smtpCfg, s.To, subject, text, html); err != nil {
+	err := Send(smtpCfg, s.To, subject, text, html)
+	n.delivered(err, "email")
+	if err != nil {
 		n.event(fmt.Sprintf("FAILED to email %s (%s): %v", strings.Join(s.To, ", "), s.Name, err))
 		return
 	}
@@ -242,17 +494,36 @@ func (n *Notifier) deliver(s *config.Subscription, items []item) {
 }
 
 func label(it item) string {
+	if it.Ev.Type == "ack" {
+		return "ACKNOWLEDGED"
+	}
 	if it.Ev.To == status.OK {
 		return "RECOVERY"
 	}
 	return it.Ev.To.String()
 }
 
+// repeatMark is " #3" on the third notification of a problem (renotify),
+// and says when it was escalated.
+func repeatMark(it item) string {
+	m := ""
+	if it.N > 1 {
+		m = fmt.Sprintf(" #%d", it.N)
+	}
+	if it.Ev.Type == "ack" {
+		return " by " + it.Ev.User
+	}
+	if it.Tier > 0 && it.Ev.To != status.OK {
+		m += fmt.Sprintf(" · unacknowledged for %s", shortDur(it.After))
+	}
+	return m
+}
+
 func buildSubject(m *config.Model, list []item) string {
 	prefix := "[" + m.Cfg.Server.Title + "]"
 	if len(list) == 1 {
 		it := list[0]
-		return fmt.Sprintf("%s %s: %s (%s)", prefix, label(it), it.Ev.Key, it.Ev.Env)
+		return fmt.Sprintf("%s %s: %s (%s)%s", prefix, label(it), it.Ev.Key, it.Ev.Env, repeatMark(it))
 	}
 	counts := map[string]int{}
 	envs := map[string]bool{}
@@ -261,7 +532,7 @@ func buildSubject(m *config.Model, list []item) string {
 		envs[it.Ev.Env] = true
 	}
 	var parts []string
-	for _, l := range []string{"CRITICAL", "UNKNOWN", "WARNING", "RECOVERY"} {
+	for _, l := range []string{"CRITICAL", "UNKNOWN", "WARNING", "ACKNOWLEDGED", "RECOVERY"} {
 		if counts[l] > 0 {
 			parts = append(parts, fmt.Sprintf("%d %s", counts[l], l))
 		}
@@ -274,7 +545,7 @@ func buildSubject(m *config.Model, list []item) string {
 	return fmt.Sprintf("%s %s (%s)", prefix, strings.Join(parts, ", "), strings.Join(e, ", "))
 }
 
-var colors = map[string]string{"CRITICAL": "#ef4444", "WARNING": "#f59e0b", "UNKNOWN": "#a855f7", "RECOVERY": "#22c55e", "OK": "#22c55e"}
+var colors = map[string]string{"CRITICAL": "#ef4444", "WARNING": "#f59e0b", "UNKNOWN": "#a855f7", "RECOVERY": "#22c55e", "OK": "#22c55e", "ACKNOWLEDGED": "#60a5fa"}
 
 var htmlTmpl = template.Must(template.New("mail").Parse(`<!DOCTYPE html><html><body style="margin:0;background:#0b1020;font-family:-apple-system,Segoe UI,Roboto,sans-serif;color:#e2e8f0">
 <div style="max-width:680px;margin:0 auto;padding:24px">
@@ -283,7 +554,7 @@ var htmlTmpl = template.Must(template.New("mail").Parse(`<!DOCTYPE html><html><b
 {{range .Items}}
 <div style="background:#111833;border:1px solid #1e293b;border-left:4px solid {{.Color}};border-radius:10px;padding:14px 16px;margin-bottom:12px">
  <div><span style="background:{{.Color}};color:#0b1020;font-weight:700;font-size:11px;padding:2px 8px;border-radius:999px">{{.Label}}</span>
- <span style="font-weight:600;margin-left:8px">{{.Key}}</span> <span style="color:#64748b;font-size:12px">· {{.Env}}{{if .Changes}} · {{.Changes}} changes{{end}}</span></div>
+ <span style="font-weight:600;margin-left:8px">{{.Key}}</span> <span style="color:#64748b;font-size:12px">· {{.Env}}{{if .Changes}} · {{.Changes}} changes{{end}}{{if .Repeat}} · notification {{.Repeat}}{{end}}</span></div>
  <div style="font-family:SFMono-Regular,Menlo,monospace;font-size:12px;color:#cbd5e1;margin-top:8px;white-space:pre-wrap">{{.Output}}</div>
  {{if .Hint}}<div style="margin-top:8px;font-size:12px;color:#fbbf24">💡 {{.Hint}}</div>{{end}}
  {{if .Link}}<div style="margin-top:8px"><a href="{{.Link}}" style="color:#60a5fa;font-size:12px">Open in IANN →</a></div>{{end}}
@@ -295,14 +566,17 @@ var htmlTmpl = template.Must(template.New("mail").Parse(`<!DOCTYPE html><html><b
 func renderBody(m *config.Model, s *config.Subscription, list []item, changes map[string]int) (string, string) {
 	base := strings.TrimRight(m.Cfg.Server.BaseURL, "/")
 	type row struct {
-		Label, Color, Key, Env, Output, Hint, Link string
-		Changes                                    int
+		Label, Color, Key, Env, Output, Hint, Link, Repeat string
+		Changes                                            int
 	}
 	var rows []row
 	var tb strings.Builder
 	for _, it := range list {
 		l := label(it)
-		r := row{Label: l, Color: colors[l], Key: it.Ev.Key, Env: it.Ev.Env, Output: it.St.Output, Hint: it.St.Hint}
+		r := row{Label: l, Color: colors[l], Key: it.Ev.Key, Env: it.Ev.Env, Output: it.St.Output, Hint: it.St.Hint, Repeat: strings.TrimSpace(repeatMark(it))}
+		if it.Ev.Type == "ack" {
+			r.Output = it.Ev.Message + " — " + it.St.Output
+		}
 		if changes[it.Ev.Key] > 1 {
 			r.Changes = changes[it.Ev.Key]
 		}
@@ -310,7 +584,7 @@ func renderBody(m *config.Model, s *config.Subscription, list []item, changes ma
 			r.Link = base + "/#/object/" + it.Ev.Key
 		}
 		rows = append(rows, r)
-		fmt.Fprintf(&tb, "%-9s %s [%s]\n          %s\n", l, it.Ev.Key, it.Ev.Env, it.St.Output)
+		fmt.Fprintf(&tb, "%-9s %s [%s]%s\n          %s\n", l, it.Ev.Key, it.Ev.Env, repeatMark(it), it.St.Output)
 		if it.St.Hint != "" {
 			fmt.Fprintf(&tb, "          hint: %s\n", it.St.Hint)
 		}

@@ -64,11 +64,32 @@
         name: echo
         command: always-ok
 
+    - name: Passive service
+      iann.iann.service:
+        name: nightly-backup
+        hosts: [web01]
+        passive: true
+        freshness: 26h
+
     - name: Service group
       iann.iann.service_group:
         name: frontend
         description: Everything the website needs
         members: ["*/iann-port"]
+
+    - name: Time period
+      iann.iann.time_period:
+        name: business-hours
+        schedule: "mon-fri 08:00-18:00"
+        timezone: Europe/London
+
+    - name: Recurring downtime
+      iann.iann.downtime:
+        name: patch-web
+        host_groups: [web]
+        schedule: ["tue 22:00-02:00", "sat 06:00-07:00"]
+        timezone: Europe/London
+        comment: Patching
 
     - name: Webhook (URL from the server's environment)
       iann.iann.webhook:
@@ -82,6 +103,14 @@
         environments: [prod]
         states: [CRITICAL, RECOVERY]
         webhooks: [ops]
+        period: business-hours
+        catch_up: true
+        renotify: 30m
+        escalate:
+          - after: 30m
+            to: [lead@example.com]
+          - after: 2h
+            webhooks: [ops]
 
     - name: Generic module for any kind
       iann.iann.config_object:

@@ -101,7 +101,7 @@ func (r *resolver) connectionDefaults() {
 		if d.Connection == "" {
 			d.Connection = "ssh"
 		}
-		r.warnf(Source{}, "ssh", "replace it with 'defaults: { connection: ssh }'", "ssh.enable_for_all_hosts is deprecated")
+		r.deprecated(Source{}, "ssh.enable_for_all_hosts")
 	}
 	if r.cfg.Docker.Socket == "" {
 		r.cfg.Docker.Socket = "unix:///var/run/docker.sock"

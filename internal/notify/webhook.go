@@ -20,20 +20,24 @@ import (
 // Alert is one state change in a webhook message. Its fields are available
 // in a generic webhook's body template as {{.Key}}, {{.State}}, …
 type Alert struct {
-	Key         string    `json:"key"`
-	Kind        string    `json:"kind"`              // host | service
-	Host        string    `json:"host,omitempty"`    // empty for standalone services
-	Service     string    `json:"service,omitempty"` // empty for hosts
-	Environment string    `json:"environment"`
-	State       string    `json:"state"`    // CRITICAL | WARNING | UNKNOWN | RECOVERY
-	Previous    string    `json:"previous"` // the status before: OK, WARNING, …
-	Output      string    `json:"output"`
-	Hint        string    `json:"hint,omitempty"`
-	ErrorKind   string    `json:"error_kind,omitempty"`
-	Link        string    `json:"link,omitempty"` // needs server.base_url
-	NotesURL    string    `json:"notes_url,omitempty"`
-	Changes     int       `json:"changes"` // state changes in the roll-up window (1 when immediate)
-	Time        time.Time `json:"time"`
+	Key          string    `json:"key"`
+	Kind         string    `json:"kind"`              // host | service
+	Host         string    `json:"host,omitempty"`    // empty for standalone services
+	Service      string    `json:"service,omitempty"` // empty for hosts
+	Environment  string    `json:"environment"`
+	State        string    `json:"state"`    // CRITICAL | WARNING | UNKNOWN | RECOVERY
+	Previous     string    `json:"previous"` // the status before: OK, WARNING, …
+	Output       string    `json:"output"`
+	Hint         string    `json:"hint,omitempty"`
+	ErrorKind    string    `json:"error_kind,omitempty"`
+	Link         string    `json:"link,omitempty"` // needs server.base_url
+	NotesURL     string    `json:"notes_url,omitempty"`
+	Changes      int       `json:"changes"`              // state changes in the roll-up window (1 when immediate)
+	Notification int       `json:"notification"`         // 1 for the first notification of this problem, 2, 3… for repeats (renotify)
+	Escalation   int       `json:"escalation,omitempty"` // the escalation tier (1 for the first) this was sent to
+	By           string    `json:"by,omitempty"`         // ACKNOWLEDGED: who acknowledged it
+	Comment      string    `json:"comment,omitempty"`    // ACKNOWLEDGED: their comment
+	Time         time.Time `json:"time"`
 }
 
 // Message is what a webhook receives: one alert, or a roll-up of several.
@@ -64,6 +68,11 @@ func buildMessage(m *config.Model, s *config.Subscription, list []item, changes 
 		if a.Changes == 0 {
 			a.Changes = 1
 		}
+		a.Notification = max(it.N, 1)
+		a.Escalation = it.Tier
+		if it.Ev.Type == "ack" {
+			a.By, a.Comment = it.Ev.User, it.St.AckComment
+		}
 		if it.St.Kind == "service" {
 			a.Service = it.St.Name
 		}
@@ -86,7 +95,7 @@ func testMessage(m *config.Model, hook string) Message {
 	return Message{Title: "[" + m.Cfg.Server.Title + "] Test notification", Summary: "Webhook " + hook + " works.", Server: m.Cfg.Server.Title,
 		Subscription: "test", Worst: "OK", Count: 1, Link: base, Test: true,
 		Alerts: []Alert{{Key: "iann/test", Kind: "service", Host: "iann", Service: "test", Environment: "test", State: "OK", Previous: "OK",
-			Output: "This is a test notification from IANN. Webhook delivery works!", Changes: 1, Time: time.Now(), Link: base}}}
+			Output: "This is a test notification from IANN. Webhook delivery works!", Changes: 1, Notification: 1, Time: time.Now(), Link: base}}}
 }
 
 // ─────────────────────────────────────────────────────────── payload formats
@@ -366,7 +375,9 @@ func (n *Notifier) sendWebhooks(m *config.Model, s *config.Subscription, msg Mes
 		wg.Add(1)
 		go func() {
 			defer wg.Done()
-			if err := Post(context.Background(), w, msg); err != nil {
+			err := Post(context.Background(), w, msg)
+			n.delivered(err, "webhook "+w.Name)
+			if err != nil {
 				n.event(fmt.Sprintf("FAILED webhook %s (%s): %v", w.Name, s.Name, err))
 				return
 			}

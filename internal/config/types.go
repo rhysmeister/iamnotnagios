@@ -30,6 +30,8 @@ type Config struct {
 	ServiceGroups []*ServiceGroup     `yaml:"service_groups"`
 	Profiles      map[string]*Profile `yaml:"profiles"`
 	Kubernetes    []*KubeCluster      `yaml:"kubernetes"`
+	Downtimes     []*Downtime         `yaml:"downtimes"`
+	TimePeriods   []*TimePeriod       `yaml:"time_periods"`
 }
 
 // Source records where an object was defined, for precise error messages.
@@ -56,7 +58,33 @@ type Server struct {
 	Title      string   `yaml:"title"`
 	Theme      string   `yaml:"theme"`     // default UI theme: system (default) or a theme ID
 	ThemeCSS   string   `yaml:"theme_css"` // extra stylesheet with custom themes (relative to the file)
-	Src        Source   `yaml:"-"`
+	// SelfCheck adds the iann-health service (default true).
+	SelfCheck *bool `yaml:"self_check"`
+	// Heartbeat pings a dead man's switch while IANN is healthy.
+	Heartbeat *Heartbeat `yaml:"heartbeat"`
+	// HistoryRetention is how long data/history keeps events (default 400d).
+	HistoryRetention Duration `yaml:"history_retention"`
+	// Metrics is GET /metrics, in the Prometheus text format.
+	Metrics Metrics `yaml:"metrics"`
+	Src     Source  `yaml:"-"`
+}
+
+// Metrics configures GET /metrics.
+type Metrics struct {
+	Enabled *bool `yaml:"enabled"` // default true
+	Public  bool  `yaml:"public"`  // no token needed (every environment is shown)
+}
+
+// On reports whether /metrics is served.
+func (m Metrics) On() bool { return m.Enabled == nil || *m.Enabled }
+
+// Heartbeat is an outbound ping to a dead man's switch (healthchecks.io,
+// Cronitor, a PagerDuty or Opsgenie heartbeat): it is sent every Every
+// while IANN is healthy, so the service alerts when IANN stops or hangs.
+type Heartbeat struct {
+	URL    string   `yaml:"url"`
+	URLEnv string   `yaml:"url_env"` // environment variable holding the URL (it often contains a secret)
+	Every  Duration `yaml:"every"`   // default 1m
 }
 
 type Defaults struct {
@@ -67,6 +95,11 @@ type Defaults struct {
 	Environment   string   `yaml:"environment"`
 	HostCheck     string   `yaml:"host_check"`
 	Connection    string   `yaml:"connection"` // for hosts that name none: ssh, docker, kubectl, winrm or local (default)
+	// Flap detection: a check whose recent results keep changing state is
+	// "flapping" and its alerts pause until it settles.
+	FlapDetection     *bool   `yaml:"flap_detection"`      // default true
+	FlapThresholdHigh float64 `yaml:"flap_threshold_high"` // % of state changes that starts flapping; default 20
+	FlapThresholdLow  float64 `yaml:"flap_threshold_low"`  // % below which it stops; default 5
 }
 
 type SSHGlobal struct {
@@ -110,10 +143,13 @@ type WinRMGlobal struct {
 }
 
 type Notifications struct {
-	SMTP          SMTP            `yaml:"smtp"`
-	DefaultRollup Duration        `yaml:"default_rollup"`
-	Webhooks      []*Webhook      `yaml:"webhooks"`
-	Subscriptions []*Subscription `yaml:"subscriptions"`
+	SMTP          SMTP     `yaml:"smtp"`
+	DefaultRollup Duration `yaml:"default_rollup"`
+	// DefaultRenotify repeats HARD problems on subscriptions that don't set
+	// renotify; 0 (the default) never repeats.
+	DefaultRenotify Duration        `yaml:"default_renotify"`
+	Webhooks        []*Webhook      `yaml:"webhooks"`
+	Subscriptions   []*Subscription `yaml:"subscriptions"`
 }
 
 // WebhookTypes are the payload formats IANN can send.
@@ -150,19 +186,32 @@ type SMTP struct {
 // criteria must match (AND); values within one criterion are OR'ed and may
 // use shell globs (web*, *-prod).
 type Subscription struct {
-	Name          string     `yaml:"name" json:"name"`
-	To            StringList `yaml:"to" json:"to"`
-	Environments  []string   `yaml:"environments" json:"environments,omitempty"`
-	Hosts         []string   `yaml:"hosts" json:"hosts,omitempty"`
-	HostGroups    []string   `yaml:"host_groups" json:"host_groups,omitempty"`
-	Services      []string   `yaml:"services" json:"services,omitempty"`
-	ServiceGroups []string   `yaml:"service_groups" json:"service_groups,omitempty"`
-	Namespaces    []string   `yaml:"namespaces" json:"namespaces,omitempty"` // Kubernetes namespaces
-	States        []string   `yaml:"states" json:"states,omitempty"`         // WARNING CRITICAL UNKNOWN RECOVERY
-	Rollup        Duration   `yaml:"rollup" json:"rollup"`
-	Webhooks      []string   `yaml:"webhooks" json:"webhooks,omitempty"` // names of notifications.webhooks; config only
-	RollupSet     bool       `yaml:"-" json:"-"`                         // rollup was given (0s means immediate, not the default)
-	Src           Source     `yaml:"-" json:"-"`
+	Name          string        `yaml:"name" json:"name"`
+	To            StringList    `yaml:"to" json:"to"`
+	Environments  []string      `yaml:"environments" json:"environments,omitempty"`
+	Hosts         []string      `yaml:"hosts" json:"hosts,omitempty"`
+	HostGroups    []string      `yaml:"host_groups" json:"host_groups,omitempty"`
+	Services      []string      `yaml:"services" json:"services,omitempty"`
+	ServiceGroups []string      `yaml:"service_groups" json:"service_groups,omitempty"`
+	Namespaces    []string      `yaml:"namespaces" json:"namespaces,omitempty"` // Kubernetes namespaces
+	States        []string      `yaml:"states" json:"states,omitempty"`         // WARNING CRITICAL UNKNOWN RECOVERY
+	Rollup        Duration      `yaml:"rollup" json:"rollup"`
+	Renotify      Duration      `yaml:"renotify" json:"renotify"`           // repeat a HARD problem this often until it is acked, recovers or is silenced; 0: never
+	Period        string        `yaml:"period" json:"period,omitempty"`     // a time period: send only inside it
+	CatchUp       bool          `yaml:"catch_up" json:"catch_up,omitempty"` // when the period opens, send the problems still open
+	Escalate      []*Escalation `yaml:"escalate" json:"escalate,omitempty"` // more recipients the longer a problem stays unacknowledged; config only
+	Webhooks      []string      `yaml:"webhooks" json:"webhooks,omitempty"` // names of notifications.webhooks; config only
+	RollupSet     bool          `yaml:"-" json:"-"`                         // rollup was given (0s means immediate, not the default)
+	RenotifySet   bool          `yaml:"-" json:"-"`                         // renotify was given (0s means never, not the default)
+	Src           Source        `yaml:"-" json:"-"`
+}
+
+// Escalation is a tier of a subscription: once a problem has been notified
+// for After and is still unacknowledged, it is also sent to To and Webhooks.
+type Escalation struct {
+	After    Duration   `yaml:"after" json:"after"`
+	To       StringList `yaml:"to" json:"to,omitempty"`
+	Webhooks []string   `yaml:"webhooks" json:"webhooks,omitempty"`
 }
 
 type Environment struct {
@@ -195,6 +244,7 @@ type Check struct {
 	Timeout       Duration `yaml:"timeout"`
 	RunOn         string   `yaml:"run_on"`
 	Description   string   `yaml:"description"`
+	FlapDetection *bool    `yaml:"flap_detection"` // default: defaults.flap_detection
 	Name          string   `yaml:"-"`
 	Src           Source   `yaml:"-"`
 }
@@ -205,6 +255,7 @@ type Host struct {
 	Description string            `yaml:"description"`
 	Environment string            `yaml:"environment"`
 	Groups      []string          `yaml:"groups"`
+	Parents     []string          `yaml:"parents"`    // hosts this one is reached through (router, switch, hypervisor)
 	Check       string            `yaml:"check"`      // check/command name, or "none"
 	Connection  string            `yaml:"connection"` // ssh, docker, kubectl, winrm or local
 	SSH         *HostSSH          `yaml:"ssh"`
@@ -258,6 +309,7 @@ type HostGroup struct {
 	Description string   `yaml:"description"`
 	Members     []string `yaml:"members"`  // host name globs
 	Profiles    []string `yaml:"profiles"` // applied to every member
+	Parents     []string `yaml:"parents"`  // parents of every member
 	Src         Source   `yaml:"-"`
 }
 
@@ -278,10 +330,17 @@ type Service struct {
 	Timeout       Duration          `yaml:"timeout"`
 	RunOn         string            `yaml:"run_on"`
 	Groups        []string          `yaml:"groups"`
+	DependsOn     []string          `yaml:"depends_on"` // "service" (same host), "host/service" or a host
+	FlapDetection *bool             `yaml:"flap_detection"`
 	Vars          map[string]string `yaml:"vars"`
 	Notes         string            `yaml:"notes"`
 	NotesURL      string            `yaml:"notes_url"`
-	Src           Source            `yaml:"-"`
+	// Passive: IANN runs nothing; results are submitted (POST
+	// /api/v1/results, iann submit). Freshness: with no result for this
+	// long, the service goes CRITICAL.
+	Passive   bool     `yaml:"passive"`
+	Freshness Duration `yaml:"freshness"`
+	Src       Source   `yaml:"-"`
 }
 
 // Profile is a named bundle of services applied to hosts with
@@ -322,9 +381,15 @@ func (d *Duration) UnmarshalYAML(n *yaml.Node) error {
 		*d = Duration(time.Duration(i) * time.Second)
 		return nil
 	}
+	if days, ok := strings.CutSuffix(s, "d"); ok {
+		if i, err := strconv.Atoi(days); err == nil && i >= 0 {
+			*d = Duration(time.Duration(i) * 24 * time.Hour)
+			return nil
+		}
+	}
 	v, err := time.ParseDuration(s)
 	if err != nil {
-		return typeErr("line %d: invalid duration %q (use e.g. 30s, 5m, 1h)", n.Line, s)
+		return typeErr("line %d: invalid duration %q (use e.g. 30s, 5m, 1h, 7d)", n.Line, s)
 	}
 	*d = Duration(v)
 	return nil

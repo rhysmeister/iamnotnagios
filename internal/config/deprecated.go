@@ -1,0 +1,32 @@
+package config
+
+import "fmt"
+
+// Deprecation is a configuration field that still works but will go. The
+// policy (docs: Compatibility): a field is deprecated in a minor release,
+// iann validate warns about it from then on, and it is removed only in the
+// next major release.
+type Deprecation struct {
+	Field  string // as written in YAML, e.g. ssh.enable_for_all_hosts
+	Since  string // the release that deprecated it
+	Remove string // the release that removes it (a major)
+	Use    string // what to write instead
+}
+
+// Deprecations lists every deprecated field. The docs' Compatibility
+// section lists the same (a test checks).
+var Deprecations = []Deprecation{
+	{Field: "ssh.enable_for_all_hosts", Since: "1.0", Remove: "2.0", Use: "defaults: { connection: ssh }"},
+}
+
+// deprecated warns that field is in use. It panics for a field missing from
+// Deprecations, so a new deprecation cannot skip the table.
+func (r *resolver) deprecated(src Source, field string) {
+	for _, d := range Deprecations {
+		if d.Field == field {
+			r.warnf(src, field, "use "+d.Use, "%s", fmt.Sprintf("%s is deprecated since %s and will be removed in %s", d.Field, d.Since, d.Remove))
+			return
+		}
+	}
+	panic("config: " + field + " is not in Deprecations")
+}

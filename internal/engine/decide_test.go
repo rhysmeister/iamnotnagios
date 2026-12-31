@@ -24,8 +24,10 @@ func TestNotifyDecision(t *testing.T) {
 	}{
 		{"new problem", hard(status.OK, status.Critical), State{}, true, ""},
 		{"severity change", hard(status.Warning, status.Critical), State{}, true, ""},
-		{"recovery", hard(status.Critical, status.OK), State{}, true, ""},
-		{"recovery while host down", hard(status.Critical, status.OK), State{HostDown: true}, true, ""},
+		{"recovery", hard(status.Critical, status.OK), State{Notified: true}, true, ""},
+		{"recovery, never notified", hard(status.Critical, status.OK), State{}, false, SuppressNotNotified},
+		{"recovery while host down, notified", hard(status.Critical, status.OK), State{HostDown: true, Notified: true}, true, ""},
+		{"recovery, held while host down", hard(status.Critical, status.OK), State{Held: SuppressHostDown}, false, SuppressHostDown},
 		{"first result OK", hard(status.Pending, status.OK), State{}, false, ""},
 		{"first result a problem", hard(status.Pending, status.Critical), State{}, true, ""},
 		{"soft change", Event{Type: "state", StateType: "SOFT", From: status.OK, To: status.Critical}, State{}, false, ""},
@@ -33,6 +35,15 @@ func TestNotifyDecision(t *testing.T) {
 		{"acknowledged", hard(status.Warning, status.Critical), State{Acked: true}, false, SuppressAcked},
 		{"host down", hard(status.OK, status.Critical), State{HostDown: true}, false, SuppressHostDown},
 		{"acknowledged and host down", hard(status.OK, status.Critical), State{Acked: true, HostDown: true}, false, SuppressAcked},
+		{"in downtime", hard(status.OK, status.Critical), State{Downtime: "patch"}, false, SuppressDowntime},
+		{"unreachable", hard(status.OK, status.Critical), State{Unreachable: true, HostDown: true}, false, SuppressUnreachable},
+		{"dependency down", hard(status.OK, status.Critical), State{DependencyDown: true}, false, SuppressDependency},
+		{"flapping", hard(status.OK, status.Critical), State{Flapping: true}, false, SuppressFlapping},
+		{"recovery while flapping, notified", hard(status.Critical, status.OK), State{Flapping: true, Notified: true}, false, SuppressFlapping},
+		{"downtime before unreachable", hard(status.OK, status.Critical), State{Downtime: "x", Unreachable: true}, false, SuppressDowntime},
+		{"recovery while unreachable, notified before", hard(status.Critical, status.OK), State{Unreachable: true, Notified: true}, true, ""},
+		{"recovery in downtime, never notified", hard(status.Critical, status.OK), State{Downtime: "patch", Held: SuppressDowntime}, false, SuppressDowntime},
+		{"recovery in downtime, notified before", hard(status.Critical, status.OK), State{Downtime: "patch", Notified: true}, true, ""},
 	}
 	for _, c := range cases {
 		t.Run(c.name, func(t *testing.T) {
@@ -46,12 +57,17 @@ func TestNotifyDecision(t *testing.T) {
 
 type fakeNotifier struct {
 	mu   sync.Mutex
-	sent []Event
+	sent []Event // state changes
+	acks []Event // acknowledgements (for states: [ACK])
 }
 
 func (f *fakeNotifier) Notify(ev Event, _ State, _ *config.Model) {
 	f.mu.Lock()
-	f.sent = append(f.sent, ev)
+	if ev.Type == "ack" {
+		f.acks = append(f.acks, ev)
+	} else {
+		f.sent = append(f.sent, ev)
+	}
 	f.mu.Unlock()
 }
 func (f *fakeNotifier) Reload(*config.Model) {}

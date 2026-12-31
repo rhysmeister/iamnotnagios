@@ -16,14 +16,18 @@ import (
 	"path/filepath"
 	"slices"
 	"sort"
+	"strconv"
 	"strings"
 	"sync"
 	"time"
 
+	"github.com/iann/iann/internal/audit"
 	"github.com/iann/iann/internal/auth"
 	"github.com/iann/iann/internal/config"
+	"github.com/iann/iann/internal/downtime"
 	"github.com/iann/iann/internal/engine"
 	"github.com/iann/iann/internal/notify"
+	"github.com/iann/iann/internal/ping"
 	"github.com/iann/iann/internal/sshx"
 	"github.com/iann/iann/internal/status"
 	"github.com/iann/iann/internal/themes"
@@ -42,6 +46,9 @@ type Server struct {
 	Notifier *notify.Notifier
 	Secure   bool
 	Version  string
+	Audit    *audit.Log // nil: nothing is audited
+	Pings    *ping.Store
+	routes   []string // patterns of authenticated routes (tests)
 	// OIDCClient talks to the identity provider (tests replace it).
 	OIDCClient *http.Client
 
@@ -73,20 +80,42 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("GET /api/auth/methods", s.authMethods)
 	mux.HandleFunc("GET /api/oidc/login", s.oidcLogin)
 	mux.HandleFunc("GET "+config.OIDCCallbackPath, s.oidcCallback)
-	mux.HandleFunc("GET /api/health", func(w http.ResponseWriter, r *http.Request) { writeJSON(w, map[string]any{"ok": true}) })
+	mux.HandleFunc("GET /api/health", s.health)
+	mux.HandleFunc("GET /metrics", s.metrics)
+	for _, p := range []string{"GET /api/v1/ping/{secret}", "POST /api/v1/ping/{secret}", "GET /api/v1/ping/{secret}/{status}", "POST /api/v1/ping/{secret}/{status}"} {
+		mux.HandleFunc(p, s.pingResult) // the secret in the URL is the credential
+	}
 
 	h := func(pattern string, act auth.Action, fn func(http.ResponseWriter, *http.Request, *auth.User)) {
-		mux.Handle(pattern, s.authed(act, fn))
+		s.routes = append(s.routes, pattern)
+		var hd http.Handler = s.authedScope(act, routeScope(pattern), fn)
+		if !strings.HasPrefix(pattern, "GET ") {
+			hd = s.audited(pattern, hd) // everything that changes something
+		}
+		mux.Handle(pattern, hd)
 	}
 	h("GET /api/me", auth.ActView, s.me)
+	h("GET /api/v1/audit", auth.ActManageUsers, s.auditLog)
 	h("POST /api/me/password", "", s.changePassword)
 	h("PUT /api/me/profile", auth.ActView, s.updateProfile)
 	h("GET /api/me/subscriptions", auth.ActView, s.getSubs)
 	h("PUT /api/me/subscriptions", auth.ActView, s.putSubs)
 	h("GET /api/snapshot", auth.ActView, s.snapshot)
 	h("GET /api/stream", auth.ActView, s.stream)
+	h("GET /api/state", auth.ActView, s.oneState)
 	h("GET /api/events", auth.ActView, s.events)
+	h("GET /api/timeline", auth.ActView, s.timeline)
+	h("GET /api/v1/events", auth.ActView, s.events) // the stable names (Compatibility)
+	h("GET /api/v1/timeline", auth.ActView, s.timeline)
+	h("GET /api/v1/reports/availability", auth.ActView, s.availability)
 	h("POST /api/action", auth.ActView, s.action)
+	h("POST /api/v1/results", auth.ActRecheck, s.submitResults)
+	h("GET /api/v1/ping-urls", auth.ActView, s.pingURLs)
+	h("POST /api/v1/ping-urls", auth.ActRecheck, s.createPingURL)
+	h("DELETE /api/v1/ping-urls/{id}", auth.ActRecheck, s.removePingURL)
+	h("GET /api/downtimes", auth.ActView, s.listDowntimes)
+	h("POST /api/downtimes", auth.ActDowntime, s.addDowntime)
+	h("DELETE /api/downtimes/{id}", auth.ActDowntime, s.removeDowntime)
 	h("POST /api/test", auth.ActRecheck, s.testCheck)
 	h("GET /api/config", auth.ActViewConfig, s.configStatus)
 	h("GET /api/config/file", auth.ActViewConfig, s.configFile)
@@ -176,7 +205,8 @@ func (s *Server) secure(next http.Handler) http.Handler {
 			// Custom header cannot be sent cross-origin without a CORS preflight, which we never grant.
 			// API clients authenticate with a bearer token instead of a cookie: a
 			// browser never sends one on its own, so there is nothing to forge.
-			if r.Header.Get("X-IANN") != "1" && bearer(r) == "" {
+			// Ping URLs carry their own secret and use no cookie: nothing to forge.
+			if r.Header.Get("X-IANN") != "1" && bearer(r) == "" && !strings.HasPrefix(r.URL.Path, "/api/v1/ping/") {
 				httpErr(w, http.StatusForbidden, "missing X-IANN header (CSRF protection)")
 				return
 			}
@@ -193,6 +223,11 @@ func (s *Server) secure(next http.Handler) http.Handler {
 }
 
 func (s *Server) authed(act auth.Action, fn func(http.ResponseWriter, *http.Request, *auth.User)) http.Handler {
+	return s.authedScope(act, auth.ScopeRead, fn)
+}
+
+// authedScope is authed for a route that needs an API token to have scope.
+func (s *Server) authedScope(act auth.Action, scope string, fn func(http.ResponseWriter, *http.Request, *auth.User)) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		var u auth.User
 		if b := bearer(r); b != "" {
@@ -203,6 +238,13 @@ func (s *Server) authed(act auth.Action, fn func(http.ResponseWriter, *http.Requ
 				return
 			}
 			r = r.WithContext(context.WithValue(r.Context(), tokenKey{}, tok))
+			if n := noteOf(r); n != nil {
+				n.user, n.auth = u.Username, "token:"+tok.Name
+			}
+			if !tok.Allows(scope) {
+				httpErr(w, http.StatusForbidden, fmt.Sprintf("token %q has scopes %s; this needs %s", tok.Name, strings.Join(tok.Scopes, ", "), scope))
+				return
+			}
 		} else {
 			c, err := r.Cookie(cookieName)
 			if err != nil {
@@ -213,6 +255,9 @@ func (s *Server) authed(act auth.Action, fn func(http.ResponseWriter, *http.Requ
 			if u, ok = s.Users.Lookup(c.Value); !ok {
 				httpErr(w, http.StatusUnauthorized, "session expired")
 				return
+			}
+			if n := noteOf(r); n != nil {
+				n.user, n.auth = u.Username, "session"
 			}
 		}
 		if u.MustChangePW && act != "" && r.URL.Path != "/api/me" {
@@ -242,6 +287,31 @@ func bearer(r *http.Request) string {
 func viaToken(r *http.Request) (auth.Token, bool) {
 	t, ok := r.Context().Value(tokenKey{}).(auth.Token)
 	return t, ok
+}
+
+// health is IANN's own health, for load balancers, probes and monitors: 200
+// when it checks on time, saves its state, delivers notifications and loads
+// its configuration, else 503 with the reasons. ?live=1 fails only when the
+// scheduler has stopped (for liveness probes: a restart fixes that, not a
+// configuration error). ?verbose=1 adds the numbers. No login is needed,
+// so it says nothing about hosts or services.
+func (s *Server) health(w http.ResponseWriter, r *http.Request) {
+	h := s.Engine.Health(time.Now())
+	ok := h.OK
+	if r.URL.Query().Get("live") == "1" {
+		ok = h.Live
+	}
+	var out any = map[string]any{"ok": ok, "reasons": h.Reasons}
+	if r.URL.Query().Get("verbose") == "1" {
+		h.OK = ok
+		out = h
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.Header().Set("Cache-Control", "no-store")
+	if !ok {
+		w.WriteHeader(http.StatusServiceUnavailable)
+	}
+	_ = json.NewEncoder(w).Encode(out)
 }
 
 func writeJSON(w http.ResponseWriter, v any) {
@@ -279,6 +349,7 @@ func (s *Server) login(w http.ResponseWriter, r *http.Request) {
 	}
 	ip := clientIP(r)
 	if !s.limiter.Allow(ip) || !s.limiter.Allow("u:"+req.Username) {
+		s.audit(audit.Entry{User: req.Username, Auth: "password", IP: ip, Action: "login", Detail: "refused: too many failed attempts", Status: http.StatusTooManyRequests})
 		httpErr(w, http.StatusTooManyRequests, "too many failed attempts, try again in a few minutes")
 		return
 	}
@@ -287,6 +358,7 @@ func (s *Server) login(w http.ResponseWriter, r *http.Request) {
 		s.limiter.Fail(ip)
 		s.limiter.Fail("u:" + req.Username)
 		log.Printf("auth: failed login for %q from %s", req.Username, ip)
+		s.audit(audit.Entry{User: req.Username, Auth: "password", IP: ip, Action: "login", Detail: err.Error(), Status: http.StatusUnauthorized})
 		time.Sleep(300 * time.Millisecond)
 		httpErr(w, http.StatusUnauthorized, err.Error())
 		return
@@ -297,11 +369,15 @@ func (s *Server) login(w http.ResponseWriter, r *http.Request) {
 	http.SetCookie(w, &http.Cookie{Name: cookieName, Value: tok, Path: "/", HttpOnly: true, Secure: s.Secure,
 		SameSite: http.SameSiteStrictMode, MaxAge: int(s.Users.TTL.Seconds())})
 	s.Engine.AddEvent(engine.Event{Type: "system", User: u.Username, Message: "logged in from " + ip})
+	s.audit(audit.Entry{User: u.Username, Auth: "password", IP: ip, Action: "login", Status: http.StatusOK, OK: true})
 	writeJSON(w, s.meDoc(&u))
 }
 
 func (s *Server) logout(w http.ResponseWriter, r *http.Request) {
 	if c, err := r.Cookie(cookieName); err == nil {
+		if u, ok := s.Users.Lookup(c.Value); ok {
+			s.audit(audit.Entry{User: u.Username, Auth: "session", IP: clientIP(r), Action: "logout", Status: http.StatusOK, OK: true})
+		}
 		s.Users.EndSession(c.Value)
 	}
 	http.SetCookie(w, &http.Cookie{Name: cookieName, Value: "", Path: "/", MaxAge: -1, HttpOnly: true, Secure: s.Secure, SameSite: http.SameSiteStrictMode})
@@ -310,7 +386,7 @@ func (s *Server) logout(w http.ResponseWriter, r *http.Request) {
 
 func (s *Server) meDoc(u *auth.User) map[string]any {
 	var perms []auth.Action
-	for _, a := range []auth.Action{auth.ActView, auth.ActAck, auth.ActRecheck, auth.ActTestSSH, auth.ActManageSSH, auth.ActManageUsers, auth.ActReload, auth.ActViewConfig, auth.ActTestEmail, auth.ActManageK8s, auth.ActManageHosts, auth.ActEditConfig} {
+	for _, a := range []auth.Action{auth.ActView, auth.ActAck, auth.ActRecheck, auth.ActTestSSH, auth.ActManageSSH, auth.ActManageUsers, auth.ActReload, auth.ActViewConfig, auth.ActTestEmail, auth.ActManageK8s, auth.ActManageHosts, auth.ActEditConfig, auth.ActDowntime} {
 		if u.Can(a) {
 			perms = append(perms, a)
 		}
@@ -388,14 +464,25 @@ func (s *Server) putSubs(w http.ResponseWriter, r *http.Request, u *auth.User) {
 		}
 		for _, st := range sub.States {
 			switch strings.ToUpper(st) {
-			case "WARNING", "CRITICAL", "UNKNOWN", "RECOVERY":
+			case "WARNING", "CRITICAL", "UNKNOWN", "RECOVERY", "ACK":
 			default:
 				httpErr(w, http.StatusBadRequest, "invalid state "+st)
 				return
 			}
 		}
+		if sub.Renotify < 0 || (sub.Renotify > 0 && sub.Renotify.D() < time.Minute) {
+			httpErr(w, http.StatusBadRequest, "renotify must be at least 1m, or 0s for no repeats")
+			return
+		}
+		if sub.Period != "" {
+			if m := s.Engine.Model(); m == nil || m.TimePeriods[sub.Period] == nil {
+				httpErr(w, http.StatusBadRequest, "unknown time period "+sub.Period)
+				return
+			}
+		}
 		sub.To = nil
 		sub.Webhooks = nil // webhooks are routed in the configuration only
+		sub.Escalate = nil // and so is escalation
 	}
 	if err := s.Users.Update(u.Username, func(x *auth.User) error { x.Subscriptions = subs; return nil }); err != nil {
 		httpErr(w, http.StatusBadRequest, err.Error())
@@ -422,6 +509,8 @@ type hostDoc struct {
 	Src         config.Source      `json:"src"`
 	Kube        string             `json:"kube,omitempty"`
 	Registered  bool               `json:"registered,omitempty"` // added with the host wizard (data/hosts.yaml)
+	Parents     []string           `json:"parents,omitempty"`    // reached through these hosts
+	Children    []string           `json:"children,omitempty"`   // hosts reached through this one
 }
 
 func (s *Server) snapshot(w http.ResponseWriter, r *http.Request, u *auth.User) {
@@ -458,13 +547,17 @@ func (s *Server) snapshot(w http.ResponseWriter, r *http.Request, u *auth.User) 
 		}
 		visibleHost[hn] = true
 		g := hostGroups[hn]
+		if g == nil {
+			g = []string{} // the UI lists them: never null
+		}
 		sort.Strings(g)
 		hosts = append(hosts, hostDoc{Name: hn, Address: h.Address, Description: h.Description, Environment: h.Environment,
-			Groups: g, Tags: h.Tags, SSH: m.HostSSH[hn], Connection: h.Connection, Conn: m.HostConn[hn], HasCheck: m.ObjByKey[hn] != nil, Notes: h.Notes, NotesURL: h.NotesURL, Src: h.Src, Kube: h.Kube, Registered: s.isRegistered(h)})
+			Groups: g, Tags: h.Tags, SSH: m.HostSSH[hn], Connection: h.Connection, Conn: m.HostConn[hn], HasCheck: m.ObjByKey[hn] != nil, Notes: h.Notes, NotesURL: h.NotesURL, Src: h.Src, Kube: h.Kube, Registered: s.isRegistered(h), Parents: m.Parents[hn], Children: m.Children[hn]})
 	}
 	states := make([]engine.State, 0, len(snap.States))
 	for _, o := range m.Objects {
 		if st, ok := snap.States[o.Key]; ok && u.CanSeeEnv(st.Environment) {
+			st.History = nil // the object page loads it (GET /api/state): 20,000 checks × 120 results is too much for every page load
 			states = append(states, st)
 		}
 	}
@@ -486,6 +579,12 @@ func (s *Server) snapshot(w http.ResponseWriter, r *http.Request, u *auth.User) 
 	}
 	doc["envs"] = envs
 	doc["hosts"] = hosts
+	periods := []string{}
+	for name := range m.TimePeriods {
+		periods = append(periods, name)
+	}
+	sort.Strings(periods)
+	doc["time_periods"] = periods // for quiet hours on users' own subscriptions
 	doc["states"] = states
 	doc["host_groups"] = groupDocs(m.HostGroups, func(h string) bool { return visibleHost[h] })
 	doc["service_groups"] = groupDocs(m.ServiceGroups, func(k string) bool {
@@ -499,22 +598,44 @@ func (s *Server) snapshot(w http.ResponseWriter, r *http.Request, u *auth.User) 
 	writeJSON(w, doc)
 }
 
+// oneState is GET /api/state?key=: one object's state with its recent
+// results (history), which the snapshot and the stream leave out.
+func (s *Server) oneState(w http.ResponseWriter, r *http.Request, u *auth.User) {
+	key := r.URL.Query().Get("key")
+	sts := s.Engine.States([]string{key})
+	if len(sts) == 0 || !u.CanSeeEnv(sts[0].Environment) {
+		httpErr(w, http.StatusNotFound, "no such object")
+		return
+	}
+	writeJSON(w, sts[0])
+}
+
 func filterEvents(evs []engine.Event, u *auth.User) []engine.Event {
 	out := make([]engine.Event, 0, len(evs))
 	for _, e := range evs {
-		if e.Env != "" && !u.CanSeeEnv(e.Env) {
-			continue
+		if eventVisible(e, u) {
+			out = append(out, e)
 		}
-		if e.Type == "system" && u.Role != auth.RoleAdmin {
-			continue
-		}
-		if e.Type == "config" && !u.Can(auth.ActViewConfig) {
-			continue
-		}
-		out = append(out, e)
 	}
 	return out
 }
+
+// eventVisible reports whether u may see an event.
+func eventVisible(e engine.Event, u *auth.User) bool {
+	switch {
+	case e.Env != "" && !u.CanSeeEnv(e.Env):
+		return false
+	case e.Type == "system" && u.Role != auth.RoleAdmin:
+		return false
+	case e.Type == "config" && !u.Can(auth.ActViewConfig):
+		return false
+	}
+	return true
+}
+
+// streamPing is how often the update stream sends a keep-alive and checks
+// that its session or token is still valid.
+var streamPing = 20 * time.Second
 
 func (s *Server) stream(w http.ResponseWriter, r *http.Request, u *auth.User) {
 	fl, ok := w.(http.Flusher)
@@ -529,19 +650,22 @@ func (s *Server) stream(w http.ResponseWriter, r *http.Request, u *auth.User) {
 	defer s.Engine.Unsubscribe(ch)
 	fmt.Fprint(w, "retry: 3000\n: connected\n\n")
 	fl.Flush()
-	ping := time.NewTicker(20 * time.Second)
+	ping := time.NewTicker(streamPing)
 	defer ping.Stop()
 	for {
 		select {
 		case <-r.Context().Done():
 			return
 		case <-ping.C:
-			// Re-validate the session so logged-out / disabled users are cut off.
-			c, err := r.Cookie(cookieName)
-			if err != nil {
-				return
+			// Re-validate the session or API token, so signed-out or disabled
+			// users and revoked tokens are cut off.
+			valid := false
+			if b := bearer(r); b != "" {
+				_, _, valid = s.Users.LookupToken(b)
+			} else if c, err := r.Cookie(cookieName); err == nil {
+				_, valid = s.Users.Lookup(c.Value)
 			}
-			if _, ok := s.Users.Lookup(c.Value); !ok {
+			if !valid {
 				fmt.Fprint(w, "event: logout\ndata: {}\n\n")
 				fl.Flush()
 				return
@@ -553,10 +677,10 @@ func (s *Server) stream(w http.ResponseWriter, r *http.Request, u *auth.User) {
 				fmt.Fprint(w, "event: reload\ndata: {}\n\n")
 			}
 			if len(up.Keys) > 0 {
-				var vis []engine.State
+				var vis []liveState // only what changes; the UI merges it (and adds each new result to the history it shows)
 				for _, st := range s.Engine.States(up.Keys) {
 					if u.CanSeeEnv(st.Environment) {
-						vis = append(vis, st)
+						vis = append(vis, toLive(st))
 					}
 				}
 				if len(vis) > 0 {
@@ -573,13 +697,35 @@ func (s *Server) stream(w http.ResponseWriter, r *http.Request, u *auth.User) {
 	}
 }
 
+// events is GET /api/events: the event log from the history, oldest first,
+// filtered on the server. For the next page, pass before= the smallest id
+// you have; fewer than limit events means there are no more.
 func (s *Server) events(w http.ResponseWriter, r *http.Request, u *auth.User) {
-	limit := 500
-	fmt.Sscanf(r.URL.Query().Get("limit"), "%d", &limit)
-	if limit <= 0 || limit > 5000 {
-		limit = 500
+	v := r.URL.Query()
+	q := engine.EventQuery{Limit: 500, Key: v.Get("key"), Type: v.Get("type"), Text: v.Get("q"),
+		Problems: v.Get("problems") == "1", Suppressed: v.Get("suppressed") == "1",
+		Visible: func(e engine.Event) bool { return eventVisible(e, u) }}
+	if n, err := strconv.Atoi(v.Get("limit")); err == nil && n > 0 {
+		q.Limit = min(n, 5000)
 	}
-	writeJSON(w, filterEvents(s.Engine.Events(limit, r.URL.Query().Get("key")), u))
+	if b, err := strconv.ParseInt(v.Get("before"), 10, 64); err == nil {
+		q.Before = b
+	}
+	for name, dst := range map[string]*time.Time{"since": &q.Since, "until": &q.Until} {
+		if x := v.Get(name); x != "" {
+			t, err := parseWhen(x, time.Now())
+			if err != nil {
+				httpErr(w, http.StatusBadRequest, name+": "+err.Error())
+				return
+			}
+			*dst = t
+		}
+	}
+	out := s.Engine.QueryEvents(q)
+	if out == nil {
+		out = []engine.Event{}
+	}
+	writeJSON(w, out)
 }
 
 func (s *Server) visibleKey(u *auth.User, key string) bool {
@@ -596,16 +742,49 @@ func (s *Server) action(w http.ResponseWriter, r *http.Request, u *auth.User) {
 		Action  string   `json:"action"`
 		Keys    []string `json:"keys"`
 		Comment string   `json:"comment"`
+		Expires string   `json:"expires"` // ack: "4h", "1d" or an RFC 3339 time; empty: until it recovers
+		Sticky  *bool    `json:"sticky"`  // ack: keep it when the severity changes; default true
+		ID      string   `json:"id"`      // delete_comment
+		// Filter selects the objects instead of keys.
+		Filter *actionFilter `json:"filter"`
 	}
 	if err := readJSON(r, &req); err != nil {
 		httpErr(w, http.StatusBadRequest, "bad request")
 		return
+	}
+	if req.Filter != nil {
+		if len(req.Keys) > 0 {
+			httpErr(w, http.StatusBadRequest, "give keys or a filter, not both")
+			return
+		}
+		if req.Filter.empty() {
+			httpErr(w, http.StatusBadRequest, "the filter matches everything: give at least one of hosts, services, host_groups, service_groups, environments, states or unhandled")
+			return
+		}
+		req.Keys = s.filterKeys(u, req.Filter)
 	}
 	var keys []string
 	for _, k := range req.Keys {
 		if s.visibleKey(u, k) {
 			keys = append(keys, k)
 		}
+	}
+	detail := req.Comment
+	if req.Expires != "" {
+		detail = strings.TrimPrefix(detail+"; for "+req.Expires, "; ")
+	}
+	if req.Action == "delete_comment" {
+		detail = "comment " + req.ID
+	}
+	if req.Filter != nil {
+		detail = strings.TrimPrefix(detail+fmt.Sprintf("; by filter, %d matched", len(keys)), "; ")
+	}
+	if req.Action != "" {
+		target := keys
+		if len(target) == 0 {
+			target = req.Keys // what was asked for, though none matched
+		}
+		auditAs(r, req.Action, keyList(target), detail)
 	}
 	if len(keys) == 0 {
 		httpErr(w, http.StatusNotFound, "no matching objects")
@@ -623,16 +802,115 @@ func (s *Server) action(w http.ResponseWriter, r *http.Request, u *auth.User) {
 			httpErr(w, http.StatusForbidden, "not allowed")
 			return
 		}
+		opt := engine.AckOptions{Comment: req.Comment, Sticky: req.Sticky == nil || *req.Sticky}
+		if req.Action == "ack" && req.Expires != "" {
+			if d, err := downtime.ParseFor(req.Expires); err == nil {
+				opt.Expires = time.Now().Add(d)
+			} else if t, err := time.Parse(time.RFC3339, req.Expires); err == nil {
+				opt.Expires = t
+			} else {
+				httpErr(w, http.StatusBadRequest, "expires: use a duration such as 4h or 1d, or an RFC 3339 time")
+				return
+			}
+		}
 		var errs []string
 		for _, k := range keys {
-			if err := s.Engine.Ack(k, u.Username, req.Comment, req.Action == "ack"); err != nil {
+			var err error
+			if req.Action == "ack" {
+				err = s.Engine.AckWith(k, u.Username, opt)
+			} else {
+				err = s.Engine.Unack(k, u.Username)
+			}
+			if err != nil {
 				errs = append(errs, err.Error())
 			}
 		}
-		writeJSON(w, map[string]any{"ok": len(errs) == 0, "errors": errs})
+		writeJSON(w, map[string]any{"ok": len(errs) == 0, "errors": errs, "matched": len(keys)})
+	case "comment", "delete_comment":
+		if !u.Can(auth.ActAck) {
+			httpErr(w, http.StatusForbidden, "not allowed")
+			return
+		}
+		var errs []string
+		for _, k := range keys {
+			var err error
+			if req.Action == "comment" {
+				_, err = s.Engine.AddComment(k, u.Username, req.Comment)
+			} else {
+				err = s.Engine.DeleteComment(k, req.ID, u.Username)
+			}
+			if err != nil {
+				errs = append(errs, err.Error())
+			}
+		}
+		writeJSON(w, map[string]any{"ok": len(errs) == 0, "errors": errs, "matched": len(keys)})
 	default:
 		httpErr(w, http.StatusBadRequest, "unknown action")
 	}
+}
+
+// actionFilter selects hosts and services for /api/action. Every criterion
+// given must match; values are globs, as in subscriptions.
+type actionFilter struct {
+	Hosts         []string `json:"hosts"`
+	Services      []string `json:"services"` // "disk" or "web01/disk"
+	HostGroups    []string `json:"host_groups"`
+	ServiceGroups []string `json:"service_groups"`
+	Environments  []string `json:"environments"`
+	States        []string `json:"states"`    // CRITICAL, WARNING, UNKNOWN, OK, PENDING
+	Unhandled     bool     `json:"unhandled"` // HARD problems not acked, in downtime or explained by another problem
+}
+
+func (f *actionFilter) empty() bool {
+	return len(f.Hosts)+len(f.Services)+len(f.HostGroups)+len(f.ServiceGroups)+len(f.Environments)+len(f.States) == 0 && !f.Unhandled
+}
+
+// filterKeys returns the keys of the objects the user can see that match f.
+func (s *Server) filterKeys(u *auth.User, f *actionFilter) []string {
+	snap := s.Engine.Snapshot(0)
+	m := snap.Model
+	if m == nil {
+		return nil
+	}
+	var keys []string
+	for k, st := range snap.States {
+		o := m.ObjByKey[k]
+		if o == nil || !u.CanSeeEnv(o.Environment) {
+			continue
+		}
+		if len(f.Environments) > 0 && !config.GlobAny(f.Environments, o.Environment) {
+			continue
+		}
+		if len(f.Hosts) > 0 && (o.Host == "" || !config.GlobAny(f.Hosts, o.Host)) {
+			continue
+		}
+		if len(f.Services) > 0 && (o.Kind != "service" || !config.GlobAny(f.Services, o.Name, k)) {
+			continue
+		}
+		if len(f.HostGroups) > 0 {
+			var groups []string
+			for name, g := range m.HostGroups {
+				if slices.Contains(g.Members, o.Host) {
+					groups = append(groups, name)
+				}
+			}
+			if !config.GlobAny(f.HostGroups, groups...) {
+				continue
+			}
+		}
+		if len(f.ServiceGroups) > 0 && (o.Kind != "service" || !config.GlobAny(f.ServiceGroups, st.Groups...)) {
+			continue
+		}
+		if len(f.States) > 0 && !slices.ContainsFunc(f.States, func(x string) bool { return strings.EqualFold(x, st.Status.String()) }) {
+			continue
+		}
+		if f.Unhandled && (st.StateType != "HARD" || st.Status == status.OK || st.Status == status.Pending || st.Acked || st.Downtime != "" || st.HostDown || st.Unreachable || st.DependencyDown) {
+			continue
+		}
+		keys = append(keys, k)
+	}
+	sort.Strings(keys)
+	return keys
 }
 
 func (s *Server) testCheck(w http.ResponseWriter, r *http.Request, u *auth.User) {
@@ -751,6 +1029,7 @@ func (s *Server) sshApprove(w http.ResponseWriter, r *http.Request, u *auth.User
 		return
 	}
 	s.Engine.AddEvent(engine.Event{Type: "ssh", User: u.Username, Message: fmt.Sprintf("approved SSH host key %s for %s", req.Fingerprint, req.HostPort)})
+	auditAs(r, "", req.HostPort, req.Fingerprint)
 	s.Engine.RecheckHostPort(req.HostPort)
 	writeJSON(w, map[string]bool{"ok": true})
 }
@@ -896,6 +1175,7 @@ func (s *Server) createUser(w http.ResponseWriter, r *http.Request, u *auth.User
 		return
 	}
 	s.Engine.AddEvent(engine.Event{Type: "system", User: u.Username, Message: fmt.Sprintf("created user %s (%s)", req.Username, req.Role)})
+	auditAs(r, "", req.Username, fmt.Sprintf("role %s", req.Role))
 	resp := map[string]any{"ok": true}
 	if generated {
 		resp["password"] = pw
@@ -910,10 +1190,24 @@ func (s *Server) updateUser(w http.ResponseWriter, r *http.Request, u *auth.User
 		httpErr(w, http.StatusBadRequest, "bad request")
 		return
 	}
+	var changes []string
 	err := s.Users.Update(name, func(x *auth.User) error {
+		if x.Role != req.Role {
+			changes = append(changes, fmt.Sprintf("role %s → %s", x.Role, req.Role))
+		}
+		if strings.Join(x.Environments, ",") != strings.Join(req.Environments, ",") {
+			changes = append(changes, fmt.Sprintf("environments [%s] → [%s]", strings.Join(x.Environments, ", "), strings.Join(req.Environments, ", ")))
+		}
+		if x.Disabled != req.Disabled {
+			changes = append(changes, map[bool]string{true: "disabled", false: "enabled"}[req.Disabled])
+		}
+		if x.Name != req.Name || x.Email != req.Email {
+			changes = append(changes, "name or email")
+		}
 		x.Name, x.Email, x.Role, x.Environments, x.Disabled = req.Name, req.Email, req.Role, req.Environments, req.Disabled
 		return nil
 	})
+	auditAs(r, "", "", strings.Join(changes, "; "))
 	if err != nil {
 		httpErr(w, http.StatusBadRequest, err.Error())
 		return
@@ -996,6 +1290,7 @@ func (s *Server) notifications(w http.ResponseWriter, r *http.Request, u *auth.U
 		doc["webhooks"] = hooks
 		doc["subscriptions"] = m.Cfg.Notifications.Subscriptions
 		doc["default_rollup"] = m.Cfg.Notifications.DefaultRollup
+		doc["default_renotify"] = m.Cfg.Notifications.DefaultRenotify
 	}
 	if u.Can(auth.ActManageUsers) {
 		doc["user_subscriptions"] = s.Users.AllSubscriptions()

@@ -224,6 +224,11 @@ func (s *Server) objectsPut(w http.ResponseWriter, r *http.Request, u *auth.User
 	default:
 		verb = "changed"
 	}
+	note := ""
+	if q.DryRun {
+		note = " (dry run)"
+	}
+	auditAs(r, "", kind+"/"+name, verb+note)
 	s.applyObjects(w, u, doc, prev, q.DryRun, fmt.Sprintf("%s %s %s in the web UI", kindLabel(kind), name, verb))
 }
 

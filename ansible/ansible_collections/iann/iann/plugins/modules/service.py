@@ -93,6 +93,16 @@ options:
       - "Service groups"
     type: list
     elements: str
+  depends_on:
+    description:
+      - "\"service\" on the same host, \"host/service\" or a host: while one fails, this service does not
+        alert. See Dependencies"
+    type: list
+    elements: str
+  flap_detection:
+    description:
+      - "Override the check/defaults"
+    type: bool
   vars:
     description:
       - "Custom macros, and text shown in the UI; notes_url becomes a Runbook button"
@@ -104,6 +114,16 @@ options:
   notes_url:
     description:
       - "Custom macros, and text shown in the UI; notes_url becomes a Runbook button"
+    type: str
+  passive:
+    description:
+      - "IANN runs nothing; results are submitted (see Passive checks). No check, command, args or run_on"
+      - "IANN's default: false."
+    type: bool
+  freshness:
+    description:
+      - "Passive only: no result for this long makes it CRITICAL (stale)"
+      - "A duration such as V(30s), V(5m) or V(1h)."
     type: str
 """
 
@@ -147,9 +167,13 @@ FIELDS = dict(
     timeout=dict(type="str"),
     run_on=dict(type="str"),
     groups=dict(type="list", elements="str"),
+    depends_on=dict(type="list", elements="str"),
+    flap_detection=dict(type="bool"),
     vars=dict(type="dict"),
     notes=dict(type="str"),
     notes_url=dict(type="str"),
+    passive=dict(type="bool"),
+    freshness=dict(type="str"),
 )
 
 

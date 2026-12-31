@@ -105,6 +105,33 @@ var ansibleModules = map[string]struct{ module, short, example string }{
     kubeconfig: /etc/iann/kubeconfig
     context: prod-admin
     environment: prod`},
+	"downtimes": {"downtime", "Manage IANN downtimes (maintenance windows)", `
+- name: Silence the web servers while this playbook patches them
+  iann.iann.downtime:
+    name: patch-web
+    hosts: ["web*"]
+    start: "{{ now(utc=true).strftime('%Y-%m-%dT%H:%M:%SZ') }}"
+    end: "{{ '%Y-%m-%dT%H:%M:%SZ' | strftime(now().timestamp() + 7200, utc=true) }}"
+    comment: Patching with Ansible
+
+- name: Every Tuesday night, in London time
+  iann.iann.downtime:
+    name: patch-tuesday
+    host_groups: [linux]
+    schedule: "tue 22:00-02:00"
+    timezone: Europe/London`},
+	"time_periods": {"time_period", "Manage IANN time periods (business hours, holidays)", `
+- name: Office hours in London, without bank holidays
+  iann.iann.time_period:
+    name: business-hours
+    schedule: "mon-fri 08:00-18:00"
+    timezone: Europe/London
+    exclude: [uk-bank-holidays]
+
+- name: Bank holidays
+  iann.iann.time_period:
+    name: uk-bank-holidays
+    dates: ["2026-12-25", "2026-12-26", "2027-01-01"]`},
 	"webhooks": {"webhook", "Manage IANN webhooks (Slack, Teams, PagerDuty...)", `
 - name: Slack channel, URL from the IANN server's environment
   iann.iann.webhook:
@@ -133,6 +160,8 @@ var referenceHeadings = map[string][]string{
 	"services":       {"services[]"},
 	"service_groups": {"host_groups[] / service_groups[]"},
 	"kubernetes":     {"kubernetes[]"},
+	"downtimes":      {"downtimes[]"},
+	"time_periods":   {"time_periods[]"},
 	"webhooks":       {"notifications.webhooks[]"},
 	"subscriptions":  {"notifications.subscriptions[]"},
 	reflect.TypeFor[config.HostSSH]().String():        {"hosts[].ssh", "ssh"},
@@ -140,6 +169,7 @@ var referenceHeadings = map[string][]string{
 	reflect.TypeFor[config.HostKubectl]().String():    {"hosts[].kubectl", "kubectl"},
 	reflect.TypeFor[config.HostWinRM]().String():      {"hosts[].winrm", "winrm"},
 	reflect.TypeFor[config.KubeThresholds]().String(): {"kubernetes[].thresholds"},
+	reflect.TypeFor[config.Escalation]().String():     {"notifications.subscriptions[].escalate[]"},
 }
 
 type refRow struct{ def, desc string }
@@ -461,10 +491,10 @@ func TestAnsibleModules(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		if f != "settings.py" && !strings.Contains(string(b), "choices: ["+strings.Join(kinds, ", ")+"]") {
+		if f != "settings.py" && !hasChoices(string(b), kinds) {
 			t.Errorf("%s: kind choices must be [%s]", f, strings.Join(kinds, ", "))
 		}
-		if f != "config_object.py" && !strings.Contains(string(b), "choices: ["+strings.Join(secs, ", ")+"]") {
+		if f != "config_object.py" && !hasChoices(string(b), secs) {
 			t.Errorf("%s: section choices must be [%s]", f, strings.Join(secs, ", "))
 		}
 	}
@@ -594,4 +624,31 @@ func TestDocsAPIExamples(t *testing.T) {
 	if _, err := Prepare(KindByName("hosts"), obj); err != nil {
 		t.Errorf("curl example: %v", err)
 	}
+}
+
+// hasChoices reports whether a module's documentation lists exactly these
+// choices, inline ("choices: [a, b]") or as a YAML block list (needed once
+// the line is too long for pep8).
+func hasChoices(doc string, want []string) bool {
+	if strings.Contains(doc, "choices: ["+strings.Join(want, ", ")+"]") {
+		return true
+	}
+	lines := strings.Split(doc, "\n")
+	for i, l := range lines {
+		if strings.TrimSpace(l) != "choices:" {
+			continue
+		}
+		var got []string
+		for _, x := range lines[i+1:] {
+			x = strings.TrimSpace(x)
+			if !strings.HasPrefix(x, "- ") {
+				break
+			}
+			got = append(got, strings.TrimPrefix(x, "- "))
+		}
+		if slices.Equal(got, want) {
+			return true
+		}
+	}
+	return false
 }

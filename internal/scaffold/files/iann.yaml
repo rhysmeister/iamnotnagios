@@ -19,6 +19,11 @@ server:
   # tls_key:  /etc/iann/tls.key
   # workers: 32               # concurrent checks
   # session_ttl: 12h
+  # history_retention: 400d   # how long data/history keeps the event log
+  # metrics: { public: false } # GET /metrics for Prometheus; needs an API token unless public
+  # heartbeat:                # ping a dead man's switch (healthchecks.io, Cronitor…) while healthy
+  #   url_env: IANN_HEARTBEAT_URL
+  #   every: 1m
 
 # Single sign-on with your identity provider (OpenID Connect). Off unless set;
 # the password sign-in and local users keep working. See Documentation → Single sign-on.
@@ -38,6 +43,8 @@ defaults:
   environment: prod           # for hosts/services that don't name one
   host_check: host-alive      # builtin ping; set `check: none` on a host to disable
   # connection: ssh           # for hosts with no connection of their own (default: local)
+  # flap_threshold_high: 20   # % of recent results changing state that pauses a check's alerts
+  # flap_threshold_low: 5     # ...until it falls below this (flap_detection: false turns it off)
 
 # SSH is used to run checks on remote hosts. IANN generates its own key on
 # first start (see the "SSH & Keys" page or `iann ssh-key`).
@@ -85,6 +92,11 @@ notifications:
       environments: [prod]
       states: [CRITICAL, RECOVERY]
       rollup: 0s              # page immediately
+      # renotify: 30m         # ...and again every 30 minutes until acknowledged
+      # escalate:             # still unacknowledged? tell more people
+      #   - after: 30m
+      #     to: [team-lead@example.com]
+      # period: business-hours # only inside a time period (define it under time_periods:)
       # webhooks: [ops-slack]   # …and post to Slack too
     - name: platform-team-digest
       to: [platform@example.com]

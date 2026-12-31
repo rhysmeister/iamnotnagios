@@ -15,6 +15,8 @@ module, and global settings and users have one too:
 | `iann.iann.command` | commands (Nagios plugins, scripts) |
 | `iann.iann.profile` | host profiles |
 | `iann.iann.kubernetes_cluster` | Kubernetes clusters |
+| `iann.iann.downtime` | downtimes (maintenance windows), e.g. around a patching playbook |
+| `iann.iann.time_period` | time periods (business hours, holidays) for subscriptions |
 | `iann.iann.webhook` | webhooks (Slack, Teams, PagerDuty…) |
 | `iann.iann.subscription` | alert subscriptions |
 | `iann.iann.settings` | global sections: defaults, ssh, smtp, auth, server, notifications |
@@ -42,7 +44,9 @@ and are idempotent: IANN itself says whether a change changed anything.
 ## Setup
 
 1. Create an API token for an admin user: on the IANN profile page (**API tokens**), or
-   `iann token create alice -name ansible -expires 90d`.
+   `iann token create alice -name ansible -expires 90d`. To limit it, add
+   `-scopes config:write` (every module but `user`), plus `actions:write` for `downtime`, or
+   `admin` for `user`.
 2. Install the collection: `ansible-galaxy collection install /path/to/iann/ansible/ansible_collections/iann/iann`
    (or build it with `ansible-galaxy collection build` there).
 3. Set `IANN_URL` and `IANN_TOKEN`, or the `iann_url` and `iann_token` options, for example

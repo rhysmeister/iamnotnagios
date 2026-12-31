@@ -3,7 +3,10 @@
 package engine
 
 import (
+	"cmp"
 	"context"
+	crand "crypto/rand"
+	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -12,6 +15,7 @@ import (
 	"math/rand"
 	"os"
 	"path/filepath"
+	"slices"
 	"sort"
 	"strings"
 	"sync"
@@ -19,6 +23,8 @@ import (
 
 	"github.com/iann/iann/internal/conn"
 	"github.com/iann/iann/internal/datadir"
+	"github.com/iann/iann/internal/downtime"
+	"github.com/iann/iann/internal/history"
 
 	"github.com/iann/iann/internal/checks"
 	"github.com/iann/iann/internal/config"
@@ -73,14 +79,47 @@ type State struct {
 	Acked           bool          `json:"acked"`
 	AckBy           string        `json:"ack_by,omitempty"`
 	AckComment      string        `json:"ack_comment,omitempty"`
-	AckTime         time.Time     `json:"ack_time,omitempty"`
+	AckTime         time.Time     `json:"ack_time,omitzero"`
+	AckExpires      time.Time     `json:"ack_expires,omitzero"`     // zero: until the problem recovers
+	AckNotSticky    bool          `json:"ack_not_sticky,omitempty"` // a change of severity removes the ack
+	Comments        []Comment     `json:"comments,omitempty"`
 	History         []Point       `json:"history,omitempty"`
-	Running         bool          `json:"running"`
-	HostDown        bool          `json:"host_down"`
-	Cluster         string        `json:"cluster,omitempty"`
-	Namespace       string        `json:"namespace,omitempty"`
-	K8sKind         string        `json:"k8s_kind,omitempty"`
-	Passive         bool          `json:"passive,omitempty"`
+	// spreadNext: the next check goes at a random point of its interval,
+	// so checks started together (IANN starting) don't stay in step.
+	spreadNext bool
+	Running    bool     `json:"running"`
+	HostDown   bool     `json:"host_down"`
+	Cluster    string   `json:"cluster,omitempty"`
+	Namespace  string   `json:"namespace,omitempty"`
+	K8sKind    string   `json:"k8s_kind,omitempty"`
+	Passive    bool     `json:"passive,omitempty"`
+	Freshness  float64  `json:"freshness,omitempty"` // passive: seconds without a result before it is stale
+	DependsOn  []string `json:"depends_on,omitempty"`
+	// Downtime names the downtime covering the object now ("ad hoc" for one
+	// scheduled at runtime); empty when none.
+	Downtime        string    `json:"downtime,omitempty"`
+	DowntimeComment string    `json:"downtime_comment,omitempty"`
+	DowntimeEnd     time.Time `json:"downtime_end,omitzero"`
+	// Notified: the current problem was notified. A recovery during a
+	// downtime is sent only then, and a problem still there when a downtime
+	// ends is notified only if it was not.
+	Notified bool `json:"notified,omitempty"`
+	// NotifiedAt: when the current problem was notified; repeats
+	// (renotify) count from here.
+	NotifiedAt time.Time `json:"notified_at,omitzero"`
+	// Held is why the current problem was not notified (a Suppress*
+	// reason, not acked). When that stops, it is notified (releaseHeldLocked).
+	Held string `json:"held,omitempty"`
+	// Unreachable: every parent of the host (or of the service's host) is
+	// down. DependencyDown: something in depends_on is a HARD problem.
+	// BlockedBy is the root cause: the down parent or dependency.
+	// Flapping: its recent results keep changing state; alerts pause.
+	Flapping       bool    `json:"flapping,omitempty"`
+	FlapPercent    float64 `json:"flap_percent"`
+	FlapNotified   bool    `json:"flap_notified,omitempty"` // "started flapping" was sent, so "stopped flapping" is too
+	Unreachable    bool    `json:"unreachable,omitempty"`
+	DependencyDown bool    `json:"dependency_down,omitempty"`
+	BlockedBy      string  `json:"blocked_by,omitempty"`
 }
 
 // Event is an entry in the event log.
@@ -118,6 +157,10 @@ type Notifier interface {
 }
 
 const maxHistory = 120
+
+// savedHistory is how many of those state.json keeps: enough for flap
+// detection (flapWindow), small enough that saving 20,000 checks stays fast.
+const savedHistory = 30
 const maxEvents = 5000
 
 // Engine is the IANN core.
@@ -129,6 +172,7 @@ type Engine struct {
 	Conns      *conn.Manager // every connection type, ssh through SSH
 	Notifier   Notifier
 	Kube       *kube.Manager
+	Downtimes  *downtime.Store // ad-hoc downtimes (data/downtimes.json)
 
 	mu          sync.RWMutex
 	model       *config.Model
@@ -146,10 +190,26 @@ type Engine struct {
 	reloadFlag  bool
 	saveDirty   bool
 	started     time.Time
+	activeDT    map[string]string // downtimes in effect: ID → name
 
-	work   chan string
-	subsMu sync.Mutex
-	subs   map[chan Update]struct{}
+	work chan string
+	// Health: when the scheduler last ran, workers started and busy, and
+	// the last state-save error.
+	lastTick  counter
+	checksRun counter // results processed, for /metrics and scale tests
+	// History is the append-only event and downtime log (data/history).
+	History    *history.Store
+	historyErr bool
+	// Reloads that loaded, and that failed (for /metrics).
+	reloadsOK, reloadsFailed counter
+	workers                  counter
+	busy                     counter
+	saveErr                  string
+	// NotifyHealth reports failed deliveries in a row and the last error
+	// (notify.Notifier.Failures).
+	NotifyHealth func() (int, string)
+	subsMu       sync.Mutex
+	subs         map[chan Update]struct{}
 }
 
 // New creates an engine; call Load then Start.
@@ -159,9 +219,20 @@ func New(configPath, dataDir string, ssh *sshx.Manager) *Engine {
 		cfgDir = filepath.Dir(configPath)
 	}
 	conns := conn.New(ssh)
-	return &Engine{ConfigPath: configPath, DataDir: dataDir, SSH: ssh, Runner: &checks.Runner{Conns: conns}, Conns: conns, Kube: kube.NewManager(dataDir, cfgDir),
+	var hist *history.Store
+	if dataDir != "" {
+		var err error
+		if hist, err = history.Open(dataDir); err != nil {
+			log.Printf("history: %v (events are kept in memory only)", err)
+		}
+	}
+	e := &Engine{History: hist, ConfigPath: configPath, DataDir: dataDir, SSH: ssh, Runner: &checks.Runner{Conns: conns}, Conns: conns, Kube: kube.NewManager(dataDir, cfgDir),
 		states: map[string]*State{}, dirty: map[string]bool{}, subs: map[chan Update]struct{}{}, started: time.Now(),
-		dynamic: map[string][]*config.Object{}, restored: map[string]*State{}}
+		dynamic: map[string][]*config.Object{}, restored: map[string]*State{}, Downtimes: downtime.Open(dataDir)}
+	if hist != nil {
+		e.migrateEvents()
+	}
+	return e
 }
 
 // Model returns the current model.
@@ -224,6 +295,7 @@ func (e *Engine) Reload(by string) config.Problems {
 	e.fingerprint = e.computeFingerprint(m)
 	if m == nil || probs.HasErrors() {
 		e.addEventLocked(Event{Type: "config", User: by, Message: fmt.Sprintf("configuration has %d error(s); still running the previous configuration", probs.Errors())})
+		e.reloadsFailed.Add(1)
 		e.reloadFlag = true
 		e.mu.Unlock()
 		for _, p := range probs {
@@ -248,6 +320,7 @@ func (e *Engine) Reload(by string) config.Problems {
 		msg += fmt.Sprintf(", %d warning(s)", len(probs))
 	}
 	e.addEventLocked(Event{Type: "config", User: by, Message: msg})
+	e.reloadsOK.Add(1)
 	e.reloadFlag = true
 	e.mu.Unlock()
 	if e.SSH != nil {
@@ -262,6 +335,9 @@ func (e *Engine) Reload(by string) config.Problems {
 			keep[n] = true
 		}
 		e.Kube.Retain(keep)
+	}
+	if !first {
+		e.RefreshDowntimes(time.Now()) // a downtime may have been added, changed or removed
 	}
 	log.Print(msg)
 	return probs
@@ -289,6 +365,7 @@ func (e *Engine) syncStatesLocked(first bool) {
 				spread = 10 * time.Second
 			}
 			st.NextCheck = now.Add(time.Duration(rand.Int63n(int64(spread) + 1)))
+			st.spreadNext = true
 		}
 		st.Kind, st.Name, st.Host, st.Environment = o.Kind, o.Name, o.Host, o.Environment
 		st.Groups, st.Description, st.Notes, st.NotesURL = o.Groups, o.Description, o.Notes, o.NotesURL
@@ -296,6 +373,8 @@ func (e *Engine) syncStatesLocked(first bool) {
 		st.Interval = o.Interval.Seconds()
 		st.MaxAttempts = o.MaxAttempts
 		st.Cluster, st.Namespace, st.K8sKind, st.Passive = o.Cluster, o.Namespace, o.K8sKind, o.Passive && o.Kind != "host"
+		st.Freshness = o.Freshness.Seconds()
+		st.DependsOn = o.DependsOn
 		st.Running = false
 		e.dirty[o.Key] = true
 	}
@@ -564,6 +643,7 @@ func (e *Engine) Start(ctx context.Context) {
 		workers = m.Cfg.Server.Workers
 	}
 	e.work = make(chan string, workers*4)
+	e.workers.Store(int64(workers))
 	for i := 0; i < workers; i++ {
 		go e.worker(ctx)
 	}
@@ -571,6 +651,10 @@ func (e *Engine) Start(ctx context.Context) {
 	go e.broadcaster(ctx)
 	go e.watcher(ctx)
 	go e.saver(ctx)
+	e.RefreshDowntimes(time.Now()) // before the first results, so a restart inside a downtime stays quiet
+	go e.downtimer(ctx)
+	go e.heartbeat(ctx)
+	go e.pruner(ctx)
 	e.mu.Lock()
 	e.addEventLocked(Event{Type: "system", Message: fmt.Sprintf("IANN started with %d workers", workers)})
 	e.mu.Unlock()
@@ -586,6 +670,7 @@ func (e *Engine) scheduler(ctx context.Context) {
 		case <-t.C:
 		}
 		now := time.Now()
+		e.lastTick.Store(now.UnixNano())
 		var due []string
 		e.mu.Lock()
 		if e.model == nil {
@@ -630,6 +715,10 @@ func (e *Engine) worker(ctx context.Context) {
 		if o == nil {
 			continue
 		}
+		if o.Internal == "self" {
+			e.process(o, e.selfResult())
+			continue
+		}
 		if o.Passive {
 			e.collectCluster(ctx, o.Cluster)
 			e.mu.Lock()
@@ -640,13 +729,16 @@ func (e *Engine) worker(ctx context.Context) {
 			e.mu.Unlock()
 			continue
 		}
+		e.busy.Add(1)
 		res := e.Runner.Run(ctx, m, o)
+		e.busy.Add(-1)
 		e.process(o, res)
 	}
 }
 
 // process applies a check result to the state machine.
 func (e *Engine) process(o *config.Object, r status.Result) {
+	e.checksRun.Add(1)
 	e.mu.Lock()
 	st, ok := e.states[o.Key]
 	if !ok {
@@ -656,6 +748,7 @@ func (e *Engine) process(o *config.Object, r status.Result) {
 	now := time.Now()
 	st.Running = false
 	prev, prevType := st.Status, st.StateType
+	before := prev
 	st.LastCheck = now
 	st.Output, st.LongOutput, st.Perfdata, st.Stderr = r.Output, r.LongOutput, r.Perfdata, r.Stderr
 	st.Perf = status.ParsePerfdata(r.Perfdata)
@@ -680,7 +773,7 @@ func (e *Engine) process(o *config.Object, r status.Result) {
 			}
 		}
 		st.Status, st.StateType, st.Attempt = status.OK, "HARD", 1
-		st.Acked, st.AckBy, st.AckComment = false, "", ""
+		st.Acked, st.AckBy, st.AckComment, st.AckExpires, st.AckNotSticky = false, "", "", time.Time{}, false
 	case prev == status.OK || prev == status.Pending:
 		st.LastStateChange = now
 		st.Status, st.Attempt = newSt, 1
@@ -715,35 +808,72 @@ func (e *Engine) process(o *config.Object, r status.Result) {
 		}
 	}
 
+	if st.Acked && st.AckNotSticky && isProblem(st.Status) && st.Status != before {
+		// A non-sticky ack covers one severity only.
+		st.Acked, st.AckBy, st.AckComment, st.AckExpires, st.AckNotSticky = false, "", "", time.Time{}, false
+		e.addEventLocked(Event{Type: "ack", Key: o.Key, Kind: o.Kind, Host: o.Host, Name: o.Name, Env: o.Environment, From: before, To: st.Status, Time: now,
+			Message: fmt.Sprintf("acknowledgement removed: now %s (it was not sticky)", st.Status)})
+	}
 	interval := o.Interval
 	if st.StateType == "SOFT" && st.Status != status.OK {
 		interval = o.RetryInterval
 	}
 	// small jitter keeps checks from synchronising
 	st.NextCheck = now.Add(interval + time.Duration(rand.Int63n(int64(interval)/20+1)))
+	if st.spreadNext {
+		// After the quick first round: anywhere in the interval, so the
+		// load is even from the second round on.
+		st.NextCheck = now.Add(interval/10 + time.Duration(rand.Int63n(int64(interval)*9/10+1)))
+		st.spreadNext = false
+	}
 	st.History = append(st.History, Point{T: now.Unix(), S: st.Status, D: st.DurationMs})
 	if len(st.History) > maxHistory {
 		st.History = st.History[len(st.History)-maxHistory:]
 	}
 	e.dirty[o.Key] = true
 	e.saveDirty = true
+	startFlap, stopFlap := updateFlapping(st, o.FlapDetection, o.FlapHigh, o.FlapLow)
+	if startFlap || stopFlap {
+		msg := fmt.Sprintf("started flapping: %.0f%% of its recent results changed state; alerts pause until it settles", st.FlapPercent)
+		if stopFlap {
+			msg = fmt.Sprintf("stopped flapping (%.0f%% state changes)", st.FlapPercent)
+		}
+		e.addEventLocked(Event{Type: "flapping", Key: o.Key, Kind: o.Kind, Host: o.Host, Name: o.Name, Env: o.Environment, From: st.Status, To: st.Status, Time: now, Message: msg})
+	}
 
-	var notifyEv *Event
-	var snapshot State
-	var m *config.Model
+	var send []pendingNotification
 	if ev != nil {
 		ev.Key, ev.Kind, ev.Host, ev.Name, ev.Env = o.Key, o.Kind, o.Host, o.Name, o.Environment
 		ev.From, ev.To, ev.Output = prev, st.Status, st.Output
 		ev.Time = now
-		snapshot = *st
-		snapshot.HostDown = e.hostDownLocked(o)
+		snapshot := *st
+		e.flagsLocked(o, &snapshot)
+		if startFlap {
+			// The change that starts flapping is sent, saying alerts now pause.
+			snapshot.Flapping = false
+			ev.Message = "started flapping: alerts pause until it settles"
+		}
 		notify, reason := notifyDecision(*ev, snapshot)
 		ev.Suppressed = reason
 		e.addEventLocked(*ev)
+		switch {
+		case notify:
+			markNotified(st, now)
+		case st.Status == status.OK && reason == SuppressFlapping:
+			st.Held = "" // a recovery held while flapping: still Notified, so the end of flapping sends it
+		case st.Status == status.OK:
+			st.Notified, st.Held = false, ""
+		case reason != "" && reason != SuppressAcked:
+			st.Held = reason
+		}
+		if st.Status == status.OK && ev.StateType == "HARD" {
+			e.recheckAfterRecoveryLocked(o.Key, now)
+		}
+		if notify && startFlap {
+			st.FlapNotified = true
+		}
 		if notify && e.Notifier != nil {
-			cp := e.events[len(e.events)-1]
-			notifyEv = &cp
-			m = e.model
+			send = append(send, pendingNotification{e.events[len(e.events)-1], snapshot})
 		}
 		// A host state change affects how its services are displayed.
 		if o.Kind == "host" {
@@ -754,10 +884,93 @@ func (e *Engine) process(o *config.Object, r status.Result) {
 			}
 		}
 	}
-	e.mu.Unlock()
-	if notifyEv != nil {
-		e.Notifier.Notify(*notifyEv, snapshot, m)
+	if stopFlap {
+		send = append(send, e.flapStoppedLocked(o, st, now)...)
 	}
+	m := e.model
+	e.mu.Unlock()
+	for _, p := range send {
+		e.Notifier.Notify(p.ev, p.st, m)
+	}
+}
+
+// flapStoppedLocked settles an object that stopped flapping. If "started
+// flapping" was sent, "stopped flapping" is sent with the current state;
+// otherwise a problem held back while it flapped is released.
+func (e *Engine) flapStoppedLocked(o *config.Object, st *State, now time.Time) []pendingNotification {
+	if !st.FlapNotified || st.StateType != "HARD" {
+		st.FlapNotified = false
+		return e.releaseHeldLocked(now)
+	}
+	st.FlapNotified = false
+	ev := Event{Type: "state", StateType: "HARD", Key: o.Key, Kind: o.Kind, Host: o.Host, Name: o.Name, Env: o.Environment,
+		From: e.lastNotifiedStatusLocked(o.Key), To: st.Status, Output: st.Output, Time: now, Message: "stopped flapping"}
+	snap := *st
+	e.flagsLocked(o, &snap)
+	snap.Notified = true // the "started flapping" notification is what this closes
+	notify, reason := notifyDecision(ev, snap)
+	ev.Suppressed = reason
+	e.addEventLocked(ev)
+	if notify {
+		markNotified(st, now)
+	} else if reason != "" && reason != SuppressAcked && st.Status != status.OK {
+		st.Held = reason
+	}
+	if notify && e.Notifier != nil {
+		return []pendingNotification{{e.events[len(e.events)-1], snap}}
+	}
+	return nil
+}
+
+// markNotified records that the object's current state was notified.
+func markNotified(st *State, now time.Time) {
+	st.Notified, st.Held = st.Status != status.OK, ""
+	if st.Notified {
+		st.NotifiedAt = now
+	} else {
+		st.NotifiedAt = time.Time{}
+	}
+}
+
+// NotifiedProblems returns the HARD problems that were notified and haven't
+// recovered, with their flags (acked, downtime, unreachable…) worked out:
+// the notifier repeats and escalates those that Repeatable says may be.
+func (e *Engine) NotifiedProblems() []State {
+	e.mu.RLock()
+	defer e.mu.RUnlock()
+	var out []State
+	for k, st := range e.states {
+		if !st.Notified || !hardProblem(st) {
+			continue
+		}
+		o := e.model.ObjByKey[k]
+		if o == nil {
+			continue
+		}
+		c := *st
+		e.flagsLocked(o, &c)
+		c.History = nil
+		out = append(out, c)
+	}
+	return out
+}
+
+// Repeatable reports whether a notified problem may be notified again
+// (renotify, escalation): it is not acknowledged, in a downtime, flapping,
+// unreachable or waiting for a dependency or its host.
+func Repeatable(st State) bool {
+	return !st.Acked && st.Downtime == "" && !st.Flapping && !st.Unreachable && !st.DependencyDown && !st.HostDown
+}
+
+// lastNotifiedStatusLocked is the state last notified for key.
+func (e *Engine) lastNotifiedStatusLocked(key string) status.Status {
+	for i := len(e.events) - 1; i >= 0; i-- {
+		ev := e.events[i]
+		if ev.Key == key && ev.Type == "state" && ev.StateType == "HARD" && ev.Suppressed == "" {
+			return ev.To
+		}
+	}
+	return status.OK
 }
 
 // lastHardStatusLocked finds the last hard state recorded for key.
@@ -785,6 +998,7 @@ func (e *Engine) addEventLocked(ev Event) {
 	if ev.Time.IsZero() {
 		ev.Time = time.Now()
 	}
+	e.appendHistory(history.Events, ev.Time, ev)
 	e.events = append(e.events, ev)
 	if len(e.events) > maxEvents {
 		e.events = e.events[len(e.events)-maxEvents:]
@@ -792,6 +1006,9 @@ func (e *Engine) addEventLocked(ev Event) {
 	e.newEvents = append(e.newEvents, ev)
 	e.saveDirty = true
 }
+
+// ChecksRun is how many check results IANN has processed since it started.
+func (e *Engine) ChecksRun() int64 { return e.checksRun.Load() }
 
 // AddEvent records an event (used by notifier and web actions).
 func (e *Engine) AddEvent(ev Event) {
@@ -808,6 +1025,9 @@ func (e *Engine) Recheck(keys ...string) int {
 	now := time.Now()
 	for _, k := range keys {
 		if st, ok := e.states[k]; ok {
+			if st.Passive && st.Cluster == "" {
+				continue // nothing to run: results are submitted
+			}
 			if st.Passive && st.Cluster != "" {
 				if rs := e.states[st.Cluster]; rs != nil {
 					rs.NextCheck = now
@@ -837,31 +1057,149 @@ func (e *Engine) RecheckHostPort(hostPort string) {
 	e.Recheck(keys...)
 }
 
-// Ack acknowledges a problem; notifications are suppressed until recovery.
+// AckOptions are the choices made when acknowledging a problem.
+type AckOptions struct {
+	Comment string
+	Expires time.Time // zero: until the problem recovers
+	Sticky  bool      // keep the ack when the severity changes (WARNING ↔ CRITICAL)
+}
+
+// Ack acknowledges a problem (sticky, until it recovers) or removes the
+// acknowledgement.
 func (e *Engine) Ack(key, user, comment string, ack bool) error {
+	if !ack {
+		return e.Unack(key, user)
+	}
+	return e.AckWith(key, user, AckOptions{Comment: comment, Sticky: true})
+}
+
+// AckWith acknowledges a problem: its notifications stop until it recovers,
+// the ack expires or (not sticky) its severity changes. Subscriptions with
+// states: [ACK] are told.
+func (e *Engine) AckWith(key, user string, opt AckOptions) error {
+	e.mu.Lock()
+	st, ok := e.states[key]
+	if !ok {
+		e.mu.Unlock()
+		return fmt.Errorf("unknown object %q", key)
+	}
+	if st.Status == status.OK || st.Status == status.Pending {
+		e.mu.Unlock()
+		return fmt.Errorf("%s is not in a problem state", key)
+	}
+	if !opt.Expires.IsZero() && !opt.Expires.After(time.Now()) {
+		e.mu.Unlock()
+		return fmt.Errorf("the acknowledgement would already have expired")
+	}
+	now := time.Now()
+	st.Acked, st.AckBy, st.AckComment, st.AckTime = true, user, opt.Comment, now
+	st.AckExpires, st.AckNotSticky = opt.Expires, !opt.Sticky
+	msg := "acknowledged"
+	if opt.Comment != "" {
+		msg += ": " + opt.Comment
+	}
+	if !opt.Expires.IsZero() {
+		msg += fmt.Sprintf(" (until %s)", opt.Expires.Local().Format("Mon 15:04"))
+	}
+	e.dirty[key] = true
+	ev := Event{Type: "ack", Key: key, Kind: st.Kind, Host: st.Host, Name: st.Name, Env: st.Environment, From: st.Status, To: st.Status, User: user, Message: msg, Time: now, Output: st.Output}
+	e.addEventLocked(ev)
+	snap := *st
+	if e.model != nil {
+		if o := e.model.ObjByKey[key]; o != nil {
+			e.flagsLocked(o, &snap)
+		}
+	}
+	m, n := e.model, e.Notifier
+	e.mu.Unlock()
+	if n != nil {
+		n.Notify(ev, snap, m)
+	}
+	return nil
+}
+
+// Unack removes an acknowledgement.
+func (e *Engine) Unack(key, user string) error {
 	e.mu.Lock()
 	defer e.mu.Unlock()
 	st, ok := e.states[key]
 	if !ok {
 		return fmt.Errorf("unknown object %q", key)
 	}
-	if ack && (st.Status == status.OK || st.Status == status.Pending) {
-		return fmt.Errorf("%s is not in a problem state", key)
-	}
-	st.Acked = ack
-	msg := "removed acknowledgement"
-	if ack {
-		st.AckBy, st.AckComment, st.AckTime = user, comment, time.Now()
-		msg = "acknowledged"
-		if comment != "" {
-			msg += ": " + comment
+	st.Acked, st.AckBy, st.AckComment, st.AckExpires, st.AckNotSticky = false, "", "", time.Time{}, false
+	e.dirty[key] = true
+	e.addEventLocked(Event{Type: "ack", Key: key, Kind: st.Kind, Host: st.Host, Name: st.Name, Env: st.Environment, From: st.Status, To: st.Status, User: user, Message: "removed acknowledgement"})
+	return nil
+}
+
+// expireAcksLocked removes acknowledgements whose time is up. A problem
+// nobody was told about is then held as "acked", so releaseHeldLocked
+// notifies it.
+func (e *Engine) expireAcksLocked(now time.Time) {
+	for k, st := range e.states {
+		if !st.Acked || st.AckExpires.IsZero() || now.Before(st.AckExpires) {
+			continue
 		}
-	} else {
-		st.AckBy, st.AckComment = "", ""
+		st.Acked, st.AckBy, st.AckComment, st.AckExpires, st.AckNotSticky = false, "", "", time.Time{}, false
+		if hardProblem(st) && !st.Notified {
+			st.Held = SuppressAcked
+		}
+		e.dirty[k] = true
+		e.addEventLocked(Event{Type: "ack", Key: k, Kind: st.Kind, Host: st.Host, Name: st.Name, Env: st.Environment, From: st.Status, To: st.Status, Time: now, Message: "acknowledgement expired"})
+	}
+}
+
+// Comment is a note on a host or service, kept with its state and logged.
+type Comment struct {
+	ID   string    `json:"id"`
+	Time time.Time `json:"time"`
+	User string    `json:"user"`
+	Text string    `json:"text"`
+}
+
+const maxComments = 50
+
+// AddComment adds a comment to an object.
+func (e *Engine) AddComment(key, user, text string) (Comment, error) {
+	text = strings.TrimSpace(text)
+	if text == "" {
+		return Comment{}, fmt.Errorf("the comment is empty")
+	}
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	st, ok := e.states[key]
+	if !ok {
+		return Comment{}, fmt.Errorf("unknown object %q", key)
+	}
+	b := make([]byte, 6)
+	_, _ = crand.Read(b)
+	c := Comment{ID: hex.EncodeToString(b), Time: time.Now(), User: user, Text: text}
+	st.Comments = append(st.Comments, c)
+	if len(st.Comments) > maxComments {
+		st.Comments = st.Comments[len(st.Comments)-maxComments:]
 	}
 	e.dirty[key] = true
-	e.addEventLocked(Event{Type: "ack", Key: key, Kind: st.Kind, Host: st.Host, Name: st.Name, Env: st.Environment, From: st.Status, To: st.Status, User: user, Message: msg})
-	return nil
+	e.addEventLocked(Event{Type: "comment", Key: key, Kind: st.Kind, Host: st.Host, Name: st.Name, Env: st.Environment, From: st.Status, To: st.Status, User: user, Message: text})
+	return c, nil
+}
+
+// DeleteComment removes a comment from an object.
+func (e *Engine) DeleteComment(key, id, user string) error {
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	st, ok := e.states[key]
+	if !ok {
+		return fmt.Errorf("unknown object %q", key)
+	}
+	for i, c := range st.Comments {
+		if c.ID == id {
+			st.Comments = slices.Delete(st.Comments, i, i+1)
+			e.dirty[key] = true
+			e.addEventLocked(Event{Type: "comment", Key: key, Kind: st.Kind, Host: st.Host, Name: st.Name, Env: st.Environment, From: st.Status, To: st.Status, User: user, Message: "deleted comment: " + c.Text})
+			return nil
+		}
+	}
+	return fmt.Errorf("no comment %q on %s", id, key)
 }
 
 // Snapshot is a consistent copy of the model and states.
@@ -880,7 +1218,7 @@ func (e *Engine) Snapshot(withEvents int) Snapshot {
 		c := *st
 		if e.model != nil {
 			if o := e.model.ObjByKey[k]; o != nil {
-				c.HostDown = e.hostDownLocked(o)
+				e.flagsLocked(o, &c)
 			}
 		}
 		s.States[k] = c
@@ -904,7 +1242,7 @@ func (e *Engine) States(keys []string) []State {
 		if st, ok := e.states[k]; ok {
 			c := *st
 			if o := e.model.ObjByKey[k]; o != nil {
-				c.HostDown = e.hostDownLocked(o)
+				e.flagsLocked(o, &c)
 			}
 			out = append(out, c)
 		}
@@ -998,9 +1336,12 @@ func (e *Engine) watcher(ctx context.Context) {
 }
 
 type persisted struct {
-	States map[string]*State `json:"states"`
-	Events []Event           `json:"events"`
-	NextID int64             `json:"next_id"`
+	// Version 1 tracks State.Notified and State.Held. Version 2 keeps the
+	// events in the history (data/history), not here.
+	Version int               `json:"version"`
+	States  map[string]*State `json:"states"`
+	Events  []Event           `json:"events,omitempty"` // read from version 1 and older, to move them
+	NextID  int64             `json:"next_id"`
 }
 
 func (e *Engine) statePath() string { return filepath.Join(e.DataDir, datadir.State.Name) }
@@ -1021,6 +1362,9 @@ func (e *Engine) loadState() {
 	e.mu.Lock()
 	defer e.mu.Unlock()
 	for k, st := range p.States {
+		if p.Version == 0 && hardProblem(st) && st.Held == "" {
+			st.Notified, st.NotifiedAt = true, st.LastStateChange // saved before IANN tracked it: assume the problem was notified, so its recovery is sent
+		}
 		if cur, ok := e.states[k]; ok {
 			st.Running = false
 			// keep metadata from current config
@@ -1028,27 +1372,111 @@ func (e *Engine) loadState() {
 			st.Description, st.Notes, st.NotesURL, st.CheckName, st.CommandName = cur.Description, cur.Notes, cur.NotesURL, cur.CheckName, cur.CommandName
 			st.RunOn, st.Interval, st.Src, st.MaxAttempts, st.Profile = cur.RunOn, cur.Interval, cur.Src, cur.MaxAttempts, cur.Profile
 			st.Cluster, st.Namespace, st.K8sKind, st.Passive = cur.Cluster, cur.Namespace, cur.K8sKind, cur.Passive
+			st.Freshness = cur.Freshness
+			st.DependsOn = cur.DependsOn
 			if st.NextCheck.Before(time.Now()) || st.NextCheck.Sub(time.Now()) > time.Duration(st.Interval*float64(time.Second)) {
-				st.NextCheck = cur.NextCheck
+				st.NextCheck, st.spreadNext = cur.NextCheck, true // overdue after a stop: the quick first round, then spread out
 			}
 			e.states[k] = st
-		} else if st.Passive {
+		} else if st.Passive && st.Cluster != "" {
 			// A discovered Kubernetes object: keep its history until the
 			// first collection rediscovers it.
 			st.Running = false
 			e.restored[k] = st
 		}
 	}
-	e.events = p.Events
-	e.nextEventID = p.NextID
+	e.nextEventID = max(e.nextEventID, p.NextID) // events may have been recorded since New
+	if e.History == nil {
+		e.events = append(p.Events, e.events...)
+		return
+	}
+	e.loadRecentEventsLocked() // events in an older state.json were moved by New (migrateEvents)
+}
+
+// migrateEvents runs in New, before any event is recorded: it moves the
+// events of a state.json written before the history existed into the
+// history (skipping those already there, if a start was interrupted), and
+// sets the next event id past every id in use.
+func (e *Engine) migrateEvents() {
+	var newest Event
+	_ = e.History.Scan(history.Events, time.Time{}, time.Time{}, true, func(l []byte) bool {
+		_ = json.Unmarshal(l, &newest)
+		return false
+	})
+	e.nextEventID = newest.ID
+	b, err := datadir.Read(e.DataDir, datadir.State)
+	if err != nil {
+		return
+	}
+	var p persisted
+	if json.Unmarshal(b, &p) != nil {
+		return
+	}
+	e.nextEventID = max(e.nextEventID, p.NextID)
+	if len(p.Events) == 0 {
+		return
+	}
+	have := map[int64]bool{}
+	_ = e.History.Scan(history.Events, p.Events[0].Time, time.Time{}, false, func(l []byte) bool {
+		var ev Event
+		if json.Unmarshal(l, &ev) == nil {
+			have[ev.ID] = true
+		}
+		return true
+	})
+	n := 0
+	for _, ev := range p.Events {
+		e.nextEventID = max(e.nextEventID, ev.ID)
+		if !have[ev.ID] {
+			e.appendHistory(history.Events, ev.Time, ev)
+			n++
+		}
+	}
+	if n > 0 {
+		log.Printf("state: moved %d events to %s", n, filepath.Join(e.DataDir, history.Dir))
+	}
+}
+
+// loadRecentEventsLocked fills the in-memory event log (the newest
+// maxEvents) from the history.
+func (e *Engine) loadRecentEventsLocked() {
+	var evs []Event
+	_ = e.History.Scan(history.Events, time.Time{}, time.Time{}, true, func(l []byte) bool {
+		var ev Event
+		if json.Unmarshal(l, &ev) == nil {
+			evs = append(evs, ev)
+		}
+		return len(evs) < maxEvents
+	})
+	slices.Reverse(evs)
+	slices.SortStableFunc(evs, func(a, b Event) int { return cmp.Compare(a.ID, b.ID) }) // a migrated day has older ids after newer ones
+	e.events = evs
+	for _, ev := range evs {
+		e.nextEventID = max(e.nextEventID, ev.ID) // state.json may be older than the history
+	}
+}
+
+// appendHistory writes v to a history stream, logging the first failure.
+func (e *Engine) appendHistory(stream string, t time.Time, v any) {
+	b, err := json.Marshal(v)
+	if err == nil {
+		err = e.History.Append(stream, t, b)
+	}
+	if err != nil && !e.historyErr {
+		log.Printf("history: %v", err)
+		e.historyErr = true
+	}
 }
 
 // Save persists state and events to disk.
 func (e *Engine) Save() {
 	e.mu.Lock()
-	p := persisted{States: map[string]*State{}, Events: e.events, NextID: e.nextEventID}
+	p := persisted{Version: 2, States: map[string]*State{}, NextID: e.nextEventID}
 	for k, st := range e.states {
 		c := *st
+		if len(c.History) > savedHistory {
+			c.History = c.History[len(c.History)-savedHistory:]
+		}
 		p.States[k] = &c
 	}
 	e.saveDirty = false
@@ -1058,7 +1486,14 @@ func (e *Engine) Save() {
 		log.Printf("state: %v", err)
 		return
 	}
-	if err := datadir.Write(e.DataDir, datadir.State, json.RawMessage(b)); err != nil {
+	err = datadir.Write(e.DataDir, datadir.State, json.RawMessage(b))
+	e.mu.Lock()
+	e.saveErr = ""
+	if err != nil {
+		e.saveErr = err.Error()
+	}
+	e.mu.Unlock()
+	if err != nil {
 		log.Printf("state: write: %v", err)
 	}
 }
@@ -1091,6 +1526,12 @@ func (e *Engine) RunOnce(ctx context.Context, key string) (status.Result, *confi
 	o := m.ObjByKey[key]
 	if o == nil {
 		return status.Result{}, nil, fmt.Errorf("unknown object %q", key)
+	}
+	if o.Internal == "self" {
+		return e.selfResult(), o, nil
+	}
+	if o.Passive && o.Cluster == "" {
+		return status.Result{}, o, fmt.Errorf("%s is passive: IANN runs nothing for it; results are submitted (POST /api/v1/results or iann submit)", key)
 	}
 	if o.Passive {
 		c := m.Kube[o.Cluster]

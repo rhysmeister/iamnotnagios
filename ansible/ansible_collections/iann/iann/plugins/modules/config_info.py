@@ -24,7 +24,20 @@ options:
     description:
       - The kind of object to list. Leave out for a summary of every kind and section.
     type: str
-    choices: [environments, commands, checks, profiles, hosts, host_groups, services, service_groups, kubernetes, webhooks, subscriptions]
+    choices:
+      - environments
+      - commands
+      - checks
+      - profiles
+      - hosts
+      - host_groups
+      - services
+      - service_groups
+      - kubernetes
+      - downtimes
+      - time_periods
+      - webhooks
+      - subscriptions
   name:
     description:
       - One object of O(kind) to read.
@@ -77,7 +90,7 @@ from ansible_collections.iann.iann.plugins.module_utils.iann import IANN, IANNEr
 from ansible.module_utils.six.moves.urllib.parse import quote
 
 KINDS = ["environments", "commands", "checks", "profiles", "hosts", "host_groups", "services",
-         "service_groups", "kubernetes", "webhooks", "subscriptions"]
+         "service_groups", "kubernetes", "downtimes", "time_periods", "webhooks", "subscriptions"]
 SECTIONS = ["server", "auth", "defaults", "ssh", "docker", "kubectl", "winrm", "smtp", "notifications"]
 
 

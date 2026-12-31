@@ -72,6 +72,10 @@ options:
     description:
       - "Check: reusable settings"
     type: str
+  flap_detection:
+    description:
+      - "Check: reusable settings"
+    type: bool
 """
 
 EXAMPLES = r"""
@@ -107,6 +111,7 @@ FIELDS = dict(
     timeout=dict(type="str"),
     run_on=dict(type="str"),
     description=dict(type="str"),
+    flap_detection=dict(type="bool"),
 )
 
 

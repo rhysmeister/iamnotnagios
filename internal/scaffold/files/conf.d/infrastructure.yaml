@@ -73,6 +73,14 @@ services:
     args: { name: example.com }
     groups: [public-websites]
 
+  # Passive: IANN runs nothing; a job submits the result with
+  # "iann submit localhost/nightly-backup OK 'done'" or POST /api/v1/results
+  # (a token with the results:write scope is enough). No result for 26h → CRITICAL.
+  # - name: nightly-backup
+  #   hosts: [localhost]
+  #   passive: true
+  #   freshness: 26h
+
 service_groups:
   - name: capacity
     description: Disk, CPU and memory headroom
@@ -80,3 +88,18 @@ service_groups:
     description: Customer facing endpoints
   - name: certificates
     description: TLS certificate expiry
+
+# Dependencies: give a host "parents: [core-sw1]" (the switch or router it is
+# reached through) and a service "depends_on: [db01/postgres]". When the parent
+# or dependency fails, only it alerts; the rest is marked as a consequence.
+
+# Downtimes: planned maintenance. Matching hosts and services are still
+# checked and shown, but problems are not notified until the window ends.
+# Schedule one-off downtimes from the UI (Schedule downtime) or with
+# "iann downtime add web01 -for 2h".
+# downtimes:
+#   - name: patch-tuesday
+#     host_groups: [web]               # these hosts and their services
+#     schedule: "tue 22:00-02:00"      # recurring; or start: / end: for one-off
+#     timezone: Europe/London
+#     comment: Monthly patching

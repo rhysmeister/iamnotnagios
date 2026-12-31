@@ -6,6 +6,7 @@ action_groups:
     - command
     - config_info
     - config_object
+    - downtime
     - environment
     - host
     - host_group
@@ -15,5 +16,6 @@ action_groups:
     - service_group
     - settings
     - subscription
+    - time_period
     - user
     - webhook

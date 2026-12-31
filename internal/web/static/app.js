@@ -56,8 +56,11 @@ const I = {
   x: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round"><path d="M18 6 6 18M6 6l12 12"/></svg>',
   q: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round"><path d="M9.1 9a3 3 0 0 1 5.8 1c0 2-3 3-3 3M12 17h.01"/></svg>',
   play: '<svg viewBox="0 0 24 24" fill="currentColor"><path d="M7 4v16l13-8z"/></svg>',
+  report: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M3 3v18h18"/><path d="M7 15v2M11 10v7M15 6v11M19 12v5"/></svg>',
+  shield: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z"/><path d="M9 12l2 2 4-4"/></svg>',
   clock: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round"><circle cx="12" cy="12" r="9"/><path d="M12 7v5l3 2"/></svg>',
   book: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M2 4h6a4 4 0 0 1 4 4v13a3 3 0 0 0-3-3H2z"/><path d="M22 4h-6a4 4 0 0 0-4 4v13a3 3 0 0 1 3-3h7z"/></svg>',
+  wrench: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M14.7 6.3a1 1 0 0 0 0 1.4l1.6 1.6a1 1 0 0 0 1.4 0l3.8-3.8a6 6 0 0 1-7.9 7.9l-6.9 6.9a2.1 2.1 0 0 1-3-3l6.9-6.9a6 6 0 0 1 7.9-7.9z"/></svg>',
   copy: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="9" y="9" width="13" height="13" rx="2"/><path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1"/></svg>',
 };
 const STATE_ICON = { OK: I.check, WARNING: I.alert, CRITICAL: I.x, UNKNOWN: I.q, PENDING: I.clock };
@@ -65,7 +68,7 @@ const STATE_ICON = { OK: I.check, WARNING: I.alert, CRITICAL: I.x, UNKNOWN: I.q,
 // ───────────────────────────────────────────────────────────── state
 const S = {
   me: null, perms: new Set(), title: 'IANN',
-  data: null, states: new Map(), events: [],
+  data: null, states: new Map(), events: [], hist: new Map(), // hist: recent results of the objects opened
   env: localStorage.getItem('iann.env') || '',
   f: {}, sel: new Set(), test: {}, cache: {},
   connected: false, sse: null, view: null, route: '',
@@ -130,11 +133,19 @@ const objLink = (key) => '#/object/' + enc(key);
 const pill = (st, extra = '') => `<span class="pill s-${st} ${extra}">${st}</span>`;
 const dot = (st) => `<span class="dot s-${st}"></span>`;
 const envTag = (e) => `<span class="tag env" style="--env:${esc(envColor(e))}">${esc(e)}</span>`;
+// blocked: the problem is explained by something else (host down,
+// unreachable, a dependency) whose own alert covers it.
+const blocked = (s) => !!(s.host_down || s.unreachable || s.dependency_down);
 function stateTags(s) {
   let t = '';
+  if (s.passive && !s.cluster) t += ` <span class="tag" title="${esc(`Passive: IANN runs nothing, results are submitted${s.freshness ? `; stale after ${dur(s.freshness)} without one` : ''}.`)}">⇣ passive</span>`;
   if (s.state_type === 'SOFT' && isProblem(s)) t += ` <span class="tag soft" title="Not yet confirmed: attempt ${s.attempt} of ${s.max_attempts}">soft ${s.attempt}/${s.max_attempts}</span>`;
-  if (s.acked) t += ` <span class="tag" title="${esc(s.ack_comment || '')}">✓ ack'd by ${esc(s.ack_by)}</span>`;
-  if (s.host_down) t += ' <span class="tag" title="The host itself is down; alerts for this service are suppressed">host down</span>';
+  if (s.acked) t += ` <span class="tag" title="${esc((s.ack_comment || '') + (s.ack_expires ? ` (until ${dateTime(s.ack_expires)})` : '') + (s.ack_not_sticky ? ' · ends if the severity changes' : ''))}">✓ ack'd by ${esc(s.ack_by)}${s.ack_expires ? ' ⏱' : ''}</span>`;
+  if (s.downtime) t += ` <span class="tag" title="${esc(`In downtime ${s.downtime}${s.downtime_end ? ' until ' + dateTime(s.downtime_end) : ''}${s.downtime_comment ? ': ' + s.downtime_comment : ''}. Problems are not notified.`)}">🔧 downtime</span>`;
+  if (s.flapping) t += ` <span class="tag warn" title="${esc(`Flapping: ${Math.round(s.flap_percent)}% of its recent results changed state. Alerts pause until it settles.`)}">⇅ flapping</span>`;
+  if (s.unreachable) t += ` <span class="tag" title="${esc(`Unreachable: ${s.blocked_by} is down, so this can't be reached. Its alert covers this one.`)}">unreachable · ${esc(s.blocked_by)} down</span>`;
+  else if (s.dependency_down) t += ` <span class="tag" title="${esc(`Depends on ${s.blocked_by}, which is failing. Its alert covers this one.`)}">depends on ${esc(s.blocked_by)}</span>`;
+  else if (s.host_down) t += ' <span class="tag" title="The host itself is down; alerts for this service are suppressed">host down</span>';
   if (s.error_kind) t += ` <span class="tag err">${esc(s.error_kind)}</span>`;
   if (s.running) t += ' <span class="tag">running…</span>';
   return t;
@@ -308,13 +319,15 @@ function renderShell() {
 function renderChrome() {
   if (!$('#nav')) return;
   const all = [...S.states.values()];
-  const probs = all.filter((s) => isProblem(s) && inEnv(s.environment) && !s.acked && s.state_type === 'HARD' && !s.host_down);
+  const probs = all.filter((s) => isProblem(s) && inEnv(s.environment) && !s.acked && !s.downtime && s.state_type === 'HARD' && !blocked(s));
   const crit = probs.filter((s) => s.status === 'CRITICAL').length;
   const pb = probs.length ? `<span class="badge ${crit ? '' : 'warn'}">${probs.length}</span>` : '';
   const cfg = (S.data && S.data.config) || {};
   const cfgB = cfg.errors ? `<span class="badge">${cfg.errors}</span>` : '';
   const k8sProbs = probs.filter((s) => s.cluster).length;
   const k8sB = k8sProbs ? `<span class="badge ${probs.some((s) => s.cluster && s.status === 'CRITICAL') ? '' : 'warn'}">${k8sProbs}</span>` : '';
+  const inDT = new Set(all.filter((s) => s.downtime && inEnv(s.environment)).map((s) => s.downtime + '|' + (s.downtime_end || ''))).size;
+  const dtB = inDT ? `<span class="badge info" title="Downtimes in effect">${inDT}</span>` : '';
   const sshB = S.data && S.data.ssh_pending ? `<span class="badge warn">${S.data.ssh_pending}</span>` : '';
   $('#nav').innerHTML = [
     '<div class="lbl">Monitor</div>',
@@ -326,11 +339,14 @@ function renderChrome() {
     navItem('#/servicegroups', I.servicegroup, 'Service groups'),
     navItem('#/k8s', K8S_ICON, 'Kubernetes', k8sB),
     navItem('#/events', I.events, 'Events'),
+    navItem('#/downtimes', I.wrench, 'Downtimes', dtB),
+    navItem('#/reports', I.report, 'Reports'),
     '<div class="sep"></div><div class="lbl">Manage</div>',
     can('test_ssh') ? navItem('#/ssh', I.key, 'SSH & Keys', sshB) : '',
     can('view_config') ? navItem('#/config', I.config, 'Configuration', cfgB) : '',
     navItem('#/notifications', I.mail, 'Notifications'),
     can('manage_users') ? navItem('#/users', I.users, 'Users') : '',
+    can('manage_users') ? navItem('#/audit', I.shield, 'Audit log') : '',
     '<div class="sep"></div>',
     navItem('#/docs', I.book, 'Documentation'),
   ].join('');
@@ -399,10 +415,13 @@ const routes = [
   [/^#\/servicegroups$/, () => viewGroups('service')],
   [/^#\/servicegroup\/(.+)$/, (m) => viewGroup('service', decodeURIComponent(m[1]))],
   [/^#\/events$/, () => viewEvents()],
+  [/^#\/downtimes$/, () => viewDowntimes()],
+  [/^#\/reports$/, () => viewReports()],
   [/^#\/ssh$/, () => viewSSH()],
   [/^#\/config$/, () => viewConfig()],
   [/^#\/notifications$/, () => viewNotifications()],
   [/^#\/users$/, () => viewUsers()],
+  [/^#\/audit$/, () => viewAudit()],
   [/^#\/profile$/, () => viewProfile()],
   [/^#\/docs(?:\/([\w-]+))?$/, (m) => viewDocs(m[1])],
   [/^#\/k8s\/?$/, () => viewK8s()],
@@ -460,7 +479,7 @@ function viewOverview() {
       const checked = states.length - c.PENDING;
       const pct = checked ? Math.round((c.OK / checked) * 100) : 100;
       const probs = states.filter(isProblem);
-      const unhandled = probs.filter((s) => !s.acked && s.state_type === 'HARD' && !s.host_down);
+      const unhandled = probs.filter((s) => !s.acked && !s.downtime && s.state_type === 'HARD' && !blocked(s));
       const hostsDown = states.filter((s) => s.kind === 'host' && s.status === 'CRITICAL' && s.state_type === 'HARD');
       const worstNow = unhandled.reduce((a, s) => worst(a, s.status), 'OK');
       const glow = { OK: 'color-mix(in srgb, var(--ok) 16%, transparent)', WARNING: 'color-mix(in srgb, var(--warn) 16%, transparent)', CRITICAL: 'color-mix(in srgb, var(--crit) 18%, transparent)', UNKNOWN: 'color-mix(in srgb, var(--unk) 16%, transparent)' }[worstNow];
@@ -486,7 +505,7 @@ function viewOverview() {
         const es = states.filter((s) => s.environment === e.name);
         const ec = counts(es);
         const ew = es.reduce((a, s) => worst(a, s.status), es.length ? 'OK' : 'PENDING');
-        const ep = es.filter((s) => isProblem(s) && !s.host_down).sort(probSort);
+        const ep = es.filter((s) => isProblem(s) && !blocked(s)).sort(probSort);
         const hostsN = D.hosts.filter((h) => h.environment === e.name).length;
         return `<div class="card env-card" style="--env:${esc(e.color)}" data-env="${esc(e.name)}">
           <div class="top"><div><div class="name">${esc(e.name)}</div><div class="desc">${esc(e.description || '')}</div></div><span class="st">${pill(ew)}</span></div>
@@ -516,18 +535,23 @@ function viewOverview() {
   };
 }
 function probSort(a, b) {
-  return (!!a.acked - !!b.acked) || (!!a.host_down - !!b.host_down) || ((a.state_type === 'SOFT') - (b.state_type === 'SOFT')) || (RANK[b.status] - RANK[a.status]) ||
+  return ((!!a.acked || !!a.downtime) - (!!b.acked || !!b.downtime)) || (blocked(a) - blocked(b)) || ((a.state_type === 'SOFT') - (b.state_type === 'SOFT')) || (RANK[b.status] - RANK[a.status]) ||
     (a.kind === 'host' ? -1 : 0) - (b.kind === 'host' ? -1 : 0) || (new Date(a.last_state_change) - new Date(b.last_state_change));
 }
 function problemList(probs, limit, selectable) {
   if (!probs.length) return emptyBox('✓', 'No problems. Everything is running smoothly.', true);
   const sorted = probs.slice().sort(probSort);
-  // Group services under their down host.
-  const downHosts = new Set(sorted.filter((p) => p.kind === 'host' && p.status === 'CRITICAL').map((p) => p.key));
+  // Group problems under their root cause: services under their down host,
+  // unreachable hosts and services under the parent that is down, and
+  // services under the dependency that is failing.
+  const listed = new Set(sorted.map((p) => p.key));
+  const causeOf = (p) => ((p.unreachable || p.dependency_down) && listed.has(p.blocked_by) ? p.blocked_by
+    : p.kind === 'service' && p.host_down && listed.has(p.host) ? p.host : '');
   const children = {};
   const top = [];
   for (const p of sorted) {
-    if (p.kind === 'service' && p.host_down && downHosts.has(p.host)) (children[p.host] = children[p.host] || []).push(p);
+    const c = causeOf(p);
+    if (c) (children[c] = children[c] || []).push(p);
     else top.push(p);
   }
   const shown = limit ? top.slice(0, limit) : top;
@@ -536,7 +560,7 @@ function problemList(probs, limit, selectable) {
       <div style="min-width:0"><div class="ttl">${p.kind === 'host' ? `${I.host.replace('<svg', '<svg width="14" height="14"')} ${esc(p.key)} <span class="h">host</span>` : (p.host ? `${esc(p.name)} <span class="h">on ${esc(p.host)}</span>` : `${esc(p.name)}`)} ${envTag(p.environment)}${stateTags(p)}</div>
         <div class="o">${esc(p.output)}</div>${p.hint && !child ? `<div class="hint-line">💡 ${esc(p.hint)}</div>` : ''}</div>
       <div class="meta"><b>${since(p.last_state_change)}</b>checked ${ago(p.last_check)}</div></div>`;
-  let html = shown.map((p) => row(p) + (children[p.key] ? `<div class="prob child" style="cursor:default;--c:transparent"><div></div><div class="dim small">↳ ${children[p.key].length} service(s) on ${esc(p.key)} are failing because the host is down (alerts suppressed): ${children[p.key].map((c) => `<a href="${objLink(c.key)}">${esc(c.name)}</a>`).join(', ')}</div><div></div></div>` : '')).join('');
+  let html = shown.map((p) => row(p) + (children[p.key] ? `<div class="prob child" style="cursor:default;--c:transparent"><div></div><div class="dim small">↳ ${children[p.key].length} more failing because ${esc(p.key)} is ${p.kind === 'host' ? 'down' : 'failing'} (alerts suppressed): ${children[p.key].map((c) => `<a href="${objLink(c.key)}">${esc(c.key)}</a>`).join(', ')}</div><div></div></div>` : '')).join('');
   if (limit && top.length > limit) html += `<div class="prob" data-go="#/problems" style="--c:transparent"><div></div><div class="muted">+ ${top.length - limit} more problems…</div><div></div></div>`;
   return `<div class="plist">${html}</div>`;
 }
@@ -564,6 +588,11 @@ function serviceGroupBars() {
 // Why a HARD state change was not notified (engine.Suppress* reasons).
 const SUPPRESSED = {
   acked: ['acknowledged', 'Not notified: the problem was acknowledged'],
+  downtime: ['downtime', 'Not notified: the object is in a downtime'],
+  flapping: ['flapping', 'Not notified: its results keep changing state; alerts pause until it settles'],
+  unreachable: ['unreachable', 'Not notified: every parent is down, and their alert covers it'],
+  dependency: ['dependency down', 'Not notified: something it depends on is down, and that alert covers it'],
+  not_notified: ['never notified', 'Not notified: a recovery of a problem nobody was told about'],
   host_down: ['host down', 'Not notified: the host is down and its own alert covers this service'],
 };
 function suppressedTag(r) {
@@ -576,9 +605,9 @@ function timeline(evs) {
   return `<div class="tl">${evs.map((e) => {
     const st = e.type === 'state' || e.type === 'ack' ? e.to : '';
     let txt;
-    if (e.type === 'state') txt = `<b>${esc(e.key)}</b> ${e.from !== e.to ? `<span class="dim">${e.from} →</span> ` : ''}${pill(e.to)} ${e.state_type === 'SOFT' ? '<span class="tag soft">soft</span>' : ''}${suppressedTag(e.suppressed)}`;
+    if (e.type === 'state') txt = `<b>${esc(e.key)}</b> ${e.from !== e.to ? `<span class="dim">${e.from} →</span> ` : ''}${pill(e.to)} ${e.state_type === 'SOFT' ? '<span class="tag soft">soft</span>' : ''}${suppressedTag(e.suppressed)}${e.message ? ` <span class="dim">${esc(e.message)}</span>` : ''}`;
     else if (e.type === 'ack') txt = `<b>${esc(e.key)}</b> ${esc(e.message)} <span class="dim">by ${esc(e.user)}</span>`;
-    else txt = `<span class="tag">${esc(e.type)}</span> ${esc(e.message)}${e.user ? ` <span class="dim">· ${esc(e.user)}</span>` : ''}`;
+    else txt = `<span class="tag">${esc(e.type)}</span> ${e.key ? `<b>${esc(e.key)}</b> ` : ''}${esc(e.message)}${e.user ? ` <span class="dim">· ${esc(e.user)}</span>` : ''}`;
     return `<div class="tl-item ${st ? 's-' + st : ''}" ${e.key ? `data-go="${objLink(e.key)}" style="cursor:pointer"` : ''}><div class="t" title="${esc(dateTime(e.time))}">${clock(e.time)}</div><div class="d"></div><div class="x">${txt}${e.output ? `<div class="o">${esc(e.output)}</div>` : ''}</div></div>`;
   }).join('')}</div>`;
 }
@@ -587,27 +616,40 @@ function timeline(evs) {
 function seg(name, options, cur) {
   return `<div class="seg">${options.map(([v, l, n]) => `<button data-f="${name}" data-v="${esc(v)}" class="${cur === v ? 'on' : ''}">${l}${n !== undefined ? ` <span class="n">${n}</span>` : ''}</button>`).join('')}</div>`;
 }
+// bulkActions are the buttons that act on the ticked rows (S.sel), for
+// the roles that may use them.
+function bulkActions() {
+  return (can('ack') ? '<button class="btn sm" data-bulk="ack">Acknowledge selected</button><button class="btn sm" data-bulk="unack">Remove ack</button><button class="btn sm" data-bulk="comment">Comment</button>' : '')
+    + (can('downtime') ? '<button class="btn sm" data-bulk="downtime">Schedule downtime</button>' : '')
+    + (can('recheck') ? `<button class="btn sm" data-bulk="recheck">${I.refresh.replace('<svg', '<svg width="13" height="13"')} Recheck</button>` : '');
+}
+const canBulk = () => can('ack') || can('recheck') || can('downtime');
+// selectAll is the "select all" box for the rows a page shows (S.cache.selKeys).
+function selectAll(keys) {
+  S.cache.selKeys = keys;
+  return keys.length && canBulk() ? `<label class="small muted row" style="gap:6px"><input type="checkbox" data-selall ${keys.every((k) => S.sel.has(k)) ? 'checked' : ''}> select all ${keys.length}</label>` : '';
+}
+const selBox = (key) => (canBulk() ? `<td style="width:26px" class="sel-cell"><input type="checkbox" data-selkey="${esc(key)}" ${S.sel.has(key) ? 'checked' : ''}></td>` : '');
 function viewProblems() {
   S.f.pstate = S.f.pstate || ''; S.f.phandled = S.f.phandled || 'unhandled';
-  const actions = (can('ack') ? `<button class="btn sm" data-bulk="ack">Acknowledge selected</button><button class="btn sm" data-bulk="unack">Remove ack</button>` : '') + (can('recheck') ? `<button class="btn sm" data-bulk="recheck">${I.refresh.replace('<svg', '<svg width="14" height="14"')} Recheck selected</button>` : '');
+  const actions = bulkActions();
   return {
     head: pageHead('Problems', 'Everything that is not OK, worst first. Click a row for details, output and hints.', actions),
     body() {
       let probs = visStates().filter(isProblem);
       const all = probs.length;
       const c = counts(probs);
-      const unh = probs.filter((s) => !s.acked && s.state_type === 'HARD' && !s.host_down).length;
+      const unh = probs.filter((s) => !s.acked && !s.downtime && s.state_type === 'HARD' && !blocked(s)).length;
       if (S.f.pstate) probs = probs.filter((s) => s.status === S.f.pstate);
-      if (S.f.phandled === 'unhandled') probs = probs.filter((s) => !s.acked && !s.host_down);
+      if (S.f.phandled === 'unhandled') probs = probs.filter((s) => !s.acked && !s.downtime && !blocked(s));
       if (S.f.pq) { const t = S.f.pq.toLowerCase(); probs = probs.filter((s) => (s.key + ' ' + s.output).toLowerCase().includes(t)); }
       return `<div class="filters">
         ${seg('pstate', [['', 'All', all], ['CRITICAL', 'Critical', c.CRITICAL], ['WARNING', 'Warning', c.WARNING], ['UNKNOWN', 'Unknown', c.UNKNOWN]], S.f.pstate)}
         ${seg('phandled', [['unhandled', 'Unhandled', unh], ['all', 'Include acknowledged']], S.f.phandled)}
         <input type="search" placeholder="Filter…" data-f="pq" value="${esc(S.f.pq || '')}">
-        ${probs.length ? `<label class="small muted row" style="gap:6px"><input type="checkbox" data-selall ${probs.every((p) => S.sel.has(p.key)) ? 'checked' : ''}> select all</label>` : ''}
-      </div><div class="card">${problemList(probs, 0, can('ack') || can('recheck'))}</div>`;
+        ${selectAll(probs.map((p) => p.key))}
+      </div><div class="card">${problemList(probs, 0, canBulk())}</div>`;
     },
-    mount() { S.cache.problemKeys = () => { let p = visStates().filter(isProblem); if (S.f.pstate) p = p.filter((s) => s.status === S.f.pstate); return p.map((s) => s.key); }; },
   };
 }
 
@@ -627,7 +669,7 @@ function applySort(list, view, getters, def) {
 function viewHosts() {
   S.f.hstate = S.f.hstate || '';
   return {
-    head: pageHead('Hosts', 'Every machine IANN knows about, with the health of everything running on it.', can('manage_hosts') ? `<a class="btn primary" href="#/hosts/add">${I.host.replace('<svg', '<svg width="15" height="15"')} Add hosts</a>` : ''),
+    head: pageHead('Hosts', 'Every machine IANN knows about, with the health of everything running on it. Tick hosts to act on them and their services.', bulkActions() + (can('manage_hosts') ? `<a class="btn primary" href="#/hosts/add">${I.host.replace('<svg', '<svg width="15" height="15"')} Add hosts</a>` : '')),
     body() {
       let hosts = visHosts();
       const rows = hosts.map((h) => ({ h, st: hostRollup(h.name), hs: S.states.get(h.name), svcs: D.svcByHost.get(h.name) || [] }));
@@ -642,16 +684,16 @@ function viewHosts() {
       const hiddenNote = nHidden ? `<div class="hint" style="margin:0 0 10px">${nHidden} more host${nHidden === 1 ? ' is' : 's are'} in other environments, hidden by the environment filter <b>${esc(S.env)}</b>. <span class="chip" data-env="">Show all environments</span></div>` : '';
       return `<div class="filters">${seg('hstate', [['', 'All', rows.length], ['problems', 'With problems', nProb]], S.f.hstate)}
         <select data-f="hgroup"><option value="">All groups</option>${groups.map((g) => `<option ${S.f.hgroup === g ? 'selected' : ''}>${esc(g)}</option>`).join('')}</select>
-        <input type="search" placeholder="Filter hosts…" data-f="hq" value="${esc(S.f.hq || '')}"></div>${hiddenNote}
-        <div class="card table-wrap"><table class="tbl"><thead><tr>${sortTh('h', 'state', '')}${sortTh('h', 'name', 'Host')}${sortTh('h', 'address', 'Address')}${sortTh('h', 'env', 'Env')}<th>Groups</th><th>Services</th><th>Host check</th><th>Checked</th></tr></thead><tbody>
+        <input type="search" placeholder="Filter hosts…" data-f="hq" value="${esc(S.f.hq || '')}">${selectAll(list.map((r) => r.h.name))}</div>${hiddenNote}
+        <div class="card table-wrap"><table class="tbl"><thead><tr>${canBulk() ? '<th></th>' : ''}${sortTh('h', 'state', '')}${sortTh('h', 'name', 'Host')}${sortTh('h', 'address', 'Address')}${sortTh('h', 'env', 'Env')}<th>Groups</th><th>Services</th><th>Host check</th><th>Checked</th></tr></thead><tbody>
         ${list.map(({ h, st, hs, svcs }) => { const sc = counts(svcs); return `<tr class="click st-row s-${st}" data-go="#/host/${enc(h.name)}">
-          <td style="width:30px">${dot(st)}</td>
+          ${selBox(h.name)}<td style="width:30px">${dot(st)}</td>
           <td><div class="name">${esc(h.name)}</div><div class="dim small ellipsis" style="max-width:260px">${esc(h.description || '')}</div></td>
           <td class="mono dim">${esc(h.address)}</td><td>${envTag(h.environment)}</td>
           <td><div class="inline-list">${h.groups.map((g) => `<span class="tag">${esc(g)}</span>`).join('')}</div></td>
           <td style="min-width:150px">${svcs.length ? `${sbar(sc)}<div class="dim small" style="margin-top:3px">${svcs.length} services${sc.CRITICAL ? ` · <span style="color:var(--crit)">${sc.CRITICAL} crit</span>` : ''}${sc.WARNING ? ` · <span style="color:var(--warn)">${sc.WARNING} warn</span>` : ''}${sc.UNKNOWN ? ` · <span style="color:var(--unk)">${sc.UNKNOWN} unk</span>` : ''}</div>` : '<span class="dim small">none</span>'}</td>
           <td class="out">${hs ? `${pill(hs.status)} ${esc(hs.output)}` : '<span class="dim">no host check</span>'}</td>
-          <td class="dim small nowrap">${hs ? ago(hs.last_check) : ''}</td></tr>`; }).join('') || `<tr><td colspan="8">${emptyBox('∅', 'No hosts match')}</td></tr>`}
+          <td class="dim small nowrap">${hs ? ago(hs.last_check) : ''}</td></tr>`; }).join('') || `<tr><td colspan="9">${emptyBox('∅', 'No hosts match')}</td></tr>`}
         </tbody></table></div>`;
     },
   };
@@ -674,7 +716,7 @@ function viewHost(name) {
         <div><h2>${esc(name)} ${envTag(h.environment)} ${h.groups.map((g) => `<a class="tag" href="#/hostgroup/${enc(g)}">${esc(g)}</a>`).join(' ')}</h2>
         <div class="muted">${esc(h.address)}${h.description ? ' · ' + esc(h.description) : ''}</div>
         <div class="row small" style="margin-top:8px;gap:16px">${hs ? `<span>Host check: ${pill(hs.status)} <span class="mono dim">${esc(hs.output)}</span></span>` : '<span class="dim">No host check configured</span>'}</div></div>
-        <div class="row">${h.kube ? `<a class="btn primary" href="#/k8s/${enc(name)}">${K8S_ICON.replace('<svg', '<svg width="15" height="15"')} Cluster view</a>` : ''}${can('recheck') ? `<button class="btn" data-act="recheck-host" data-host="${esc(name)}">${I.refresh.replace('<svg', '<svg width="15" height="15"')} Recheck all</button>` : ''}${h.notes_url ? `<a class="btn" href="${esc(h.notes_url)}" target="_blank" rel="noopener">Runbook ↗</a>` : ''}</div></div>
+        <div class="row">${h.kube ? `<a class="btn primary" href="#/k8s/${enc(name)}">${K8S_ICON.replace('<svg', '<svg width="15" height="15"')} Cluster view</a>` : ''}${can('recheck') ? `<button class="btn" data-act="recheck-host" data-host="${esc(name)}">${I.refresh.replace('<svg', '<svg width="15" height="15"')} Recheck all</button>` : ''}${can('downtime') ? `<button class="btn" data-act="downtime-host" data-host="${esc(name)}">${I.wrench.replace('<svg', '<svg width="14" height="14"')} Schedule downtime</button>` : ''}${h.notes_url ? `<a class="btn" href="${esc(h.notes_url)}" target="_blank" rel="noopener">Runbook ↗</a>` : ''}</div></div>
       ${sshErr ? errorPanel(sshErr, true) : ''}
       <div class="grid g-main mt"><div class="grid" style="align-content:start">
         <div class="card"><div class="card-h"><h3>Services</h3>${sbar(sc)}<div class="tools dim small">${svcs.length} checks</div></div>
@@ -687,6 +729,8 @@ function viewHost(name) {
         <div class="card"><div class="card-h"><h3>Details</h3></div><div class="card-b"><dl class="kv">
           <dt>Address</dt><dd class="mono">${esc(h.address)}</dd><dt>Environment</dt><dd>${envTag(h.environment)}</dd>
           <dt>Connection</dt><dd>${connLabel(h)}</dd>
+          ${h.parents && h.parents.length ? `<dt>Parents</dt><dd>${h.parents.map((p) => { const ps = S.states.get(p); return `<a href="#/host/${enc(p)}">${esc(p)}</a> ${ps ? pill(ps.status, 'sm') : ''}`; }).join('<br>')}</dd>` : ''}
+          ${h.children && h.children.length ? `<dt>Reaches</dt><dd>${h.children.map((c) => `<a href="#/host/${enc(c)}">${esc(c)}</a>`).join(', ')}</dd>` : ''}
           ${h.tags && h.tags.length ? `<dt>Tags</dt><dd>${h.tags.map((t) => `<span class="tag">${esc(t)}</span>`).join(' ')}</dd>` : ''}
           ${h.notes ? `<dt>Notes</dt><dd>${esc(h.notes)}</dd>` : ''}
           <dt>Defined at</dt><dd>${srcLink(h.src)}${h.registered ? ' <span class="tag">host wizard</span>' : ''}</dd></dl>
@@ -708,7 +752,7 @@ function srcLink(src) {
 function viewServices() {
   S.f.sstate = S.f.sstate || '';
   return {
-    head: pageHead('Services', 'Every service check – attached to hosts or standalone (like public websites).', can('edit_config') ? '<a class="btn primary" href="#/new/service">+ New service</a>' : ''),
+    head: pageHead('Services', 'Every service check – attached to hosts or standalone (like public websites).', bulkActions() + (can('edit_config') ? '<a class="btn primary" href="#/new/service">+ New service</a>' : '')),
     mount() {
       // Services added in the UI, including any that match no host yet.
       if (can('edit_config')) api('GET', '/api/objects').then((r) => { S.cache.uiServices = (r.objects.services || []).map((x) => x.name); refresh(); }).catch(() => {});
@@ -729,13 +773,13 @@ function viewServices() {
       const groups = [...new Set(all.flatMap((s) => s.groups || []))].sort();
       return `${uiCard}<div class="filters">${seg('sstate', [['', 'All', all.length], ['CRITICAL', 'Critical', c.CRITICAL], ['WARNING', 'Warning', c.WARNING], ['UNKNOWN', 'Unknown', c.UNKNOWN], ['OK', 'OK', c.OK], ['PENDING', 'Pending', c.PENDING]], S.f.sstate)}
         <select data-f="sgroup"><option value="">All service groups</option>${groups.map((g) => `<option ${S.f.sgroup === g ? 'selected' : ''}>${esc(g)}</option>`).join('')}</select>
-        <input type="search" placeholder="Filter services…" data-f="sq" value="${esc(S.f.sq || '')}"></div>
-        <div class="card table-wrap"><table class="tbl"><thead><tr>${sortTh('s', 'state', 'State')}${sortTh('s', 'name', 'Service')}${sortTh('s', 'host', 'Host')}${sortTh('s', 'env', 'Env')}<th>Output</th>${sortTh('s', 'changed', 'For')}${sortTh('s', 'ms', 'Took')}<th>Checked</th></tr></thead><tbody>
-        ${list.slice(0, 1000).map((s) => `<tr class="click st-row s-${s.status}" data-go="${objLink(s.key)}"><td style="width:100px">${pill(s.status)}</td>
+        <input type="search" placeholder="Filter services…" data-f="sq" value="${esc(S.f.sq || '')}">${selectAll(list.slice(0, 1000).map((s) => s.key))}</div>
+        <div class="card table-wrap"><table class="tbl"><thead><tr>${canBulk() ? '<th></th>' : ''}${sortTh('s', 'state', 'State')}${sortTh('s', 'name', 'Service')}${sortTh('s', 'host', 'Host')}${sortTh('s', 'env', 'Env')}<th>Output</th>${sortTh('s', 'changed', 'For')}${sortTh('s', 'ms', 'Took')}<th>Checked</th></tr></thead><tbody>
+        ${list.slice(0, 1000).map((s) => `<tr class="click st-row s-${s.status}" data-go="${objLink(s.key)}">${selBox(s.key)}<td style="width:100px">${pill(s.status)}</td>
           <td><div class="name">${esc(s.name)}</div><div>${stateTags(s)}</div></td>
           <td>${s.host ? `<a href="#/host/${enc(s.host)}">${esc(s.host)}</a>` : '<span class="dim small">standalone</span>'}</td><td>${envTag(s.environment)}</td>
           <td class="out" title="${esc(s.output)}">${esc(s.output)}</td><td class="dim small nowrap">${since(s.last_state_change)}</td>
-          <td class="dim small nowrap">${s.duration_ms ? s.duration_ms.toFixed(0) + 'ms' : ''}</td><td class="dim small nowrap">${ago(s.last_check)}</td></tr>`).join('') || `<tr><td colspan="8">${emptyBox('∅', 'No services match')}</td></tr>`}
+          <td class="dim small nowrap">${s.duration_ms ? s.duration_ms.toFixed(0) + 'ms' : ''}</td><td class="dim small nowrap">${ago(s.last_check)}</td></tr>`).join('') || `<tr><td colspan="9">${emptyBox('∅', 'No services match')}</td></tr>`}
         </tbody></table>${list.length > 1000 ? `<div class="empty">Showing 1000 of ${list.length}; refine the filter.</div>` : ''}</div>`;
     },
   };
@@ -764,22 +808,74 @@ function perfBlock(perf) {
     return `<div class="m"><div class="l" title="${esc(p.label)}">${esc(p.label)}</div><div class="v">${+p.value.toFixed(2)}<span class="dim small"> ${esc(p.uom || '')}</span></div>${bar}${p.warn || p.crit ? `<div class="dim small">warn ${esc(p.warn || '–')} · crit ${esc(p.crit || '–')}</div>` : ''}</div>`;
   }).join('')}</div>`;
 }
+// Ping URLs of a passive service, for its page.
+function loadPings(key) {
+  api('GET', '/api/v1/ping-urls?key=' + enc(key)).then((list) => { S.cache.pings = { key, list }; refresh(); }).catch(() => {});
+}
+function pingRow(key) {
+  const list = S.cache.pings && S.cache.pings.key === key ? S.cache.pings.list : null;
+  if (!list) return '<span class="dim">…</span>';
+  const mk = can('recheck') ? `<button class="btn sm" data-act="ping-create" data-key="${esc(key)}">${list.length ? 'New URL' : 'Create ping URL'}</button>` : '';
+  if (!list.length) return `<span class="dim">none</span> ${mk}`;
+  const p = list[0];
+  return `<span class="small">made ${dateTime(p.created)} by ${esc(p.created_by)} · last used ${p.last_used ? dateTime(p.last_used) : 'never'}</span> ${mk}${can('recheck') ? ` <button class="btn sm danger" data-act="ping-remove" data-key="${esc(key)}" data-id="${esc(p.id)}">Remove</button>` : ''}`;
+}
+// STATIC_STATE_FIELDS come from the configuration: live updates leave them
+// out and carry every other field (a missing one is empty). Same list as
+// staticStateFields in internal/web/live.go.
+const STATIC_STATE_FIELDS = ['kind', 'name', 'host', 'environment', 'groups', 'description', 'notes', 'notes_url', 'check', 'command', 'run_on', 'interval', 'src', 'profile', 'max_attempts', 'history', 'cluster', 'namespace', 'k8s_kind', 'passive', 'freshness', 'depends_on'];
+// timelineCard shows an object's HARD states over 24h, 7 or 30 days, from
+// the history (GET /api/timeline).
+const TL_RANGES = [['24h', '24h'], ['7d', '7 days'], ['30d', '30 days']];
+function timelineCard(s) {
+  const range = S.f.trange || '24h';
+  const sig = `${s.key}|${range}|${s.last_hard_change}|${s.downtime || ''}`;
+  const c = S.cache.tl;
+  if (!c || c.sig !== sig) {
+    if (S.cache.tlLoading !== sig) {
+      S.cache.tlLoading = sig;
+      api('GET', `/api/timeline?key=${enc(s.key)}&since=${range}`).then((d) => { S.cache.tl = { sig, d }; refresh(); }).catch(() => {});
+    }
+  }
+  const d = c && c.sig.startsWith(s.key + '|' + range + '|') ? c.d : null;
+  let bar = spinner, sum = '';
+  if (d) {
+    const t0 = new Date(d.from).getTime(), span = Math.max(1, new Date(d.to).getTime() - t0);
+    const tot = {}; let down = 0, known = 0;
+    bar = `<div class="tl-bar">${d.segments.map((g) => {
+      const a = new Date(g.from).getTime(), b = new Date(g.to).getTime(), ms = b - a;
+      if (g.downtime) down += ms; else if (g.status !== 'PENDING') { tot[g.status] = (tot[g.status] || 0) + ms; known += ms; }
+      return `<span class="s-${g.status}${g.downtime ? ' tl-dt' : ''}" style="left:${((a - t0) / span * 100).toFixed(3)}%;width:${(ms / span * 100).toFixed(3)}%" title="${g.status}${g.downtime ? ' · in downtime' : ''} · ${dateTime(g.from)} – ${dateTime(g.to)} (${dur(Math.round(ms / 1000))})"></span>`;
+    }).join('')}</div><div class="tl-axis dim small"><span>${dateTime(d.from)}</span><span>now</span></div>`;
+    sum = ['OK', 'WARNING', 'CRITICAL', 'UNKNOWN'].filter((k) => tot[k]).map((k) => `<span class="s-${k}"><span class="dot"></span> ${k} ${(tot[k] / known * 100).toFixed(tot[k] === known ? 0 : 2)}%</span>`).join(' ')
+      + (down ? ` <span class="dim">· ${dur(Math.round(down / 1000))} in downtime (not counted)</span>` : '')
+      + (!known && !down ? '<span class="dim">No results in this period</span>' : '');
+  }
+  return `<div class="card"><div class="card-h"><h3>Timeline</h3>${seg('trange', TL_RANGES, range)}</div><div class="card-b">${bar}<div class="tl-sum small">${sum}</div></div></div>`;
+}
 function viewObject(key) {
   return {
     head: '',
-    mount() { api('GET', '/api/events?limit=100&key=' + enc(key)).then((evs) => { S.cache.objEvents = { key, evs }; refresh(); }).catch(() => {}); },
+    mount() {
+      api('GET', '/api/events?limit=100&key=' + enc(key)).then((evs) => { S.cache.objEvents = { key, evs }; refresh(); }).catch(() => {});
+      api('GET', '/api/state?key=' + enc(key)).then((st) => { S.hist.set(key, st.history || []); refresh(); }).catch(() => {});
+      const s = S.states.get(key);
+      if (s && s.passive && !s.cluster) loadPings(key);
+    },
     body() {
       const s = S.states.get(key);
       if (!s) return emptyBox('?', `Unknown check ${esc(key)}`);
       const t = S.test[key];
-      const hist = s.history || [];
+      const hist = S.hist.get(key) || [];
       const evs = (S.cache.objEvents && S.cache.objEvents.key === key ? S.cache.objEvents.evs : []).concat(S.events.filter((e) => e.key === key && !(S.cache.objEvents && S.cache.objEvents.evs.some((x) => x.id === e.id)))).slice(-40).reverse();
       const crumbs = s.cluster ? `<a href="#/k8s">Kubernetes</a> / <a href="#/k8s/${enc(s.cluster)}">${esc(s.cluster)}</a> / ${s.kind === 'host' ? 'cluster check' : esc(s.name)}` : s.kind === 'host' ? `<a href="#/hosts">Hosts</a> / <a href="#/host/${enc(s.host)}">${esc(s.host)}</a> / host check` : s.host ? `<a href="#/hosts">Hosts</a> / <a href="#/host/${enc(s.host)}">${esc(s.host)}</a> / ${esc(s.name)}` : `<a href="#/services">Services</a> / ${esc(s.name)}`;
+      const passive = s.passive && !s.cluster;
       const acts = [
-        can('recheck') ? `<button class="btn" data-act="recheck" data-key="${esc(key)}">${I.refresh.replace('<svg', '<svg width="15" height="15"')} Recheck</button>` : '',
-        can('recheck') ? `<button class="btn" data-act="test" data-key="${esc(key)}">${I.play.replace('<svg', '<svg width="13" height="13"')} Run now & show output</button>` : '',
+        can('recheck') && !passive ? `<button class="btn" data-act="recheck" data-key="${esc(key)}">${I.refresh.replace('<svg', '<svg width="15" height="15"')} Recheck</button>` : '',
+        can('recheck') && !passive ? `<button class="btn" data-act="test" data-key="${esc(key)}">${I.play.replace('<svg', '<svg width="13" height="13"')} Run now & show output</button>` : '',
         can('ack') && isProblem(s) && !s.acked ? `<button class="btn" data-act="ack" data-key="${esc(key)}">Acknowledge</button>` : '',
         can('ack') && s.acked ? `<button class="btn" data-act="unack" data-key="${esc(key)}">Remove ack</button>` : '',
+        can('downtime') ? `<button class="btn" data-act="downtime" data-key="${esc(key)}">${I.wrench.replace('<svg', '<svg width="14" height="14"')} Schedule downtime</button>` : '',
         s.notes_url ? `<a class="btn" href="${esc(s.notes_url)}" target="_blank" rel="noopener">Runbook ↗</a>` : '',
         s.kind === 'service' && !s.cluster ? objectEditButtons('service', s.name, s.src) : '',
       ].join('');
@@ -787,7 +883,7 @@ function viewObject(key) {
       <div class="card detail-hero s-${s.status}"><div class="big-state">${STATE_ICON[s.status]}</div>
         <div style="min-width:0"><h2>${esc(s.kind === 'host' ? s.host + ' (host check)' : s.name)} ${pill(s.status, 'solid')} ${envTag(s.environment)}${stateTags(s)}</h2>
         <div class="o">${esc(s.output)}</div>
-        <div class="dim small" style="margin-top:6px">${s.status === 'PENDING' ? 'Waiting for first result' : `${s.status} for ${since(s.last_state_change)} · last checked ${ago(s.last_check)} · next ${ago(s.next_check)}`}${s.acked ? ` · acknowledged by ${esc(s.ack_by)}${s.ack_comment ? ': “' + esc(s.ack_comment) + '”' : ''}` : ''}</div></div>
+        <div class="dim small" style="margin-top:6px">${s.status === 'PENDING' ? 'Waiting for first result' : `${s.status} for ${since(s.last_state_change)} · ${passive ? `last result ${ago(s.last_check)}${s.freshness && s.last_check ? ` · stale ${ago(new Date(new Date(s.last_check).getTime() + s.freshness * 1000).toISOString())}` : ''}` : `last checked ${ago(s.last_check)} · next ${ago(s.next_check)}`}`}${s.acked ? ` · acknowledged by ${esc(s.ack_by)}${s.ack_comment ? ': “' + esc(s.ack_comment) + '”' : ''}${s.ack_expires ? ` until ${dateTime(s.ack_expires)}` : ''}${s.ack_not_sticky ? ' (until the severity changes)' : ''}` : ''}</div></div>
         <div class="row" style="justify-content:flex-end;max-width:360px">${acts}</div></div>
       ${isProblem(s) || s.error_kind ? `<div class="mt">${errorPanel(s)}</div>` : ''}
       ${t ? testPanel(t) : ''}
@@ -795,21 +891,27 @@ function viewObject(key) {
         ${s.long_output ? `<div class="card"><div class="card-h"><h3>Full output</h3></div><div class="card-b"><pre class="pre">${esc(s.long_output)}</pre></div></div>` : ''}
         ${s.stderr ? `<div class="card"><div class="card-h"><h3>stderr</h3><span class="dim small">diagnostic output from the command</span></div><div class="card-b"><pre class="pre" style="color:var(--err-text)">${esc(s.stderr)}</pre></div></div>` : ''}
         ${s.perf && s.perf.length ? `<div class="card"><div class="card-h"><h3>Metrics</h3></div><div class="card-b">${perfBlock(s.perf)}</div></div>` : ''}
-        <div class="card"><div class="card-h"><h3>State history</h3><span class="dim small">last ${hist.length} checks</span></div><div class="card-b">
+        ${timelineCard(s)}
+        <div class="card"><div class="card-h"><h3>Recent checks</h3><span class="dim small">last ${hist.length} results</span></div><div class="card-b">
           <div class="history">${hist.map((p) => `<span class="s-${p.s}" title="${esc(p.s)} · ${new Date(p.t * 1000).toLocaleString()} · ${p.d.toFixed(0)}ms"></span>`).join('') || '<span class="dim small">No history yet</span>'}</div>
           <div class="sec-title" style="margin-top:16px">Check duration (ms)</div>${sparkline(hist)}</div></div>
         <div class="card"><div class="card-h"><h3>Events</h3></div><div class="card-b flush" style="max-height:380px;overflow:auto">${timeline(evs)}</div></div>
       </div><div class="grid" style="align-content:start">
+        ${commentsCard(s)}
         <div class="card"><div class="card-h"><h3>How it runs</h3></div><div class="card-b"><dl class="kv">
           <dt>Check</dt><dd><b>${esc(s.check)}</b>${s.command !== s.check ? ` <span class="dim">→ command ${esc(s.command)}</span>` : ''}</dd>
           <dt>Runs on</dt><dd>${esc(s.ran_on || s.run_on)}</dd>
           <dt>Command line</dt><dd class="mono small">${esc(s.command_line || '—')}</dd>
           <dt>Exit code</dt><dd class="mono">${s.status === 'PENDING' ? '—' : s.exit_code}</dd>
           <dt>Duration</dt><dd>${s.duration_ms ? s.duration_ms.toFixed(1) + ' ms' : '—'}</dd>
-          <dt>Interval</dt><dd>every ${dur(s.interval)} · ${s.max_attempts} attempt${s.max_attempts > 1 ? 's' : ''} before alerting</dd>
+          ${passive ? `<dt>Results</dt><dd>submitted: <span class="mono small">POST /api/v1/results</span> or <span class="mono small">iann submit ${esc(key)} OK "…"</span> · ${s.freshness ? `stale after <b>${dur(s.freshness)}</b> without one` : 'no freshness: never stale'} · ${s.max_attempts} result${s.max_attempts > 1 ? 's' : ''} before alerting <a class="small" href="#/docs/passive">passive checks</a></dd>`
+    : `<dt>Interval</dt><dd>every ${dur(s.interval)} · ${s.max_attempts} attempt${s.max_attempts > 1 ? 's' : ''} before alerting</dd>`}
+          ${passive ? `<dt>Ping URL</dt><dd>${pingRow(key)}</dd>` : ''}
           <dt>State type</dt><dd>${s.state_type} ${s.state_type === 'SOFT' ? `(attempt ${s.attempt}/${s.max_attempts})` : ''}</dd>
+          <dt>State changes</dt><dd>${Math.round(s.flap_percent || 0)}% of recent results${s.flapping ? ' · <b>flapping</b>, alerts paused' : ''} <a class="small" href="#/docs/flapping">flap detection</a></dd>
           <dt>Last change</dt><dd>${dateTime(s.last_state_change)}</dd>
           ${s.host ? `<dt>Host</dt><dd><a href="#/host/${enc(s.host)}">${esc(s.host)}</a></dd>` : ''}
+          ${s.depends_on && s.depends_on.length ? `<dt>Depends on</dt><dd>${s.depends_on.map((k) => { const d = S.states.get(k); return `<a href="${objLink(k)}" class="mono small">${esc(k)}</a> ${d ? pill(d.status, 'sm') : ''}`; }).join('<br>')}</dd>` : ''}
           ${s.groups && s.groups.length ? `<dt>Groups</dt><dd>${s.groups.map((g) => `<a class="tag" href="#/${s.kind === 'host' ? 'hostgroup' : 'servicegroup'}/${enc(g)}">${esc(g)}</a>`).join(' ')}</dd>` : ''}
           ${s.description ? `<dt>Description</dt><dd>${esc(s.description)}</dd>` : ''}
           ${s.notes ? `<dt>Notes</dt><dd>${esc(s.notes)}</dd>` : ''}
@@ -878,7 +980,123 @@ function viewGroup(kind, name) {
       }
       const c = counts(sts);
       return crumbs + `<div class="card detail-hero s-${groupWorst(sts)}" style="grid-template-columns:auto 1fr"><div>${donut(c, 96, String(sts.length), isHost ? 'HOSTS' : 'CHECKS')}</div><div><h2>${esc(name)}</h2><div class="muted">${esc(g.description || '')}</div><div style="margin-top:10px;max-width:420px">${sbar(c, true)}</div><div class="small dim" style="margin-top:6px">Defined at ${srcLink(g.src)}${uiDefined(g.src) ? ' <span class="tag">web UI</span>' : ''}</div>
-        ${objectEditButtons(kind + 'group', name, g.src) ? `<div class="row" style="margin-top:10px">${objectEditButtons(kind + 'group', name, g.src)}</div>` : ''}</div></div><div class="mt">${rows}</div>`;
+        ${(() => {
+          // Downtime for the group's members you can see (hosts with their services, or the services).
+          const dt = can('downtime') && sts.length ? `<button class="btn sm" data-act="downtime-group" data-kind="${kind}" data-name="${esc(name)}">${I.wrench.replace('<svg', '<svg width="13" height="13"')} Schedule downtime</button>` : '';
+          const ed = objectEditButtons(kind + 'group', name, g.src);
+          return dt || ed ? `<div class="row" style="margin-top:10px">${dt}${ed || ''}</div>` : '';
+        })()}</div></div><div class="mt">${rows}</div>`;
+    },
+  };
+}
+
+// ───────────────────────────────────────────────────────────── downtimes
+function viewDowntimes() {
+  const load = () => api('GET', '/api/downtimes').then((d) => { S.cache.downtimes = d; refresh(); }).catch(() => {});
+  return {
+    head: pageHead('Downtimes', 'Planned maintenance: problems are checked and shown, but not notified.'),
+    mount() {
+      load(); clearInterval(S.cache.dtTimer);
+      S.cache.dtTimer = setInterval(() => { if (S.route !== '#/downtimes') clearInterval(S.cache.dtTimer); else load(); }, 15000);
+    },
+    body() {
+      const list = S.cache.downtimes;
+      if (!list) return `<div class="card"><div class="card-b">${spinner}</div></div>`;
+      const intro = `<p class="muted small">Schedule one from a host, a service, a group or the Problems page (<b>Schedule downtime</b>), with <code>iann downtime add</code> or <code>POST /api/downtimes</code>. Recurring windows go in the configuration under <code>downtimes:</code>. See <a href="#/docs/downtime">Documentation → Downtime</a>.</p>`;
+      if (!list.length) return intro + `<div class="card">${emptyBox('🔧', 'No downtimes in effect or scheduled')}</div>`;
+      const row = (d) => {
+        const what = d.source === 'config' ? `${d.objects} object${d.objects === 1 ? '' : 's'}` : d.keys.map((k) => `<a href="${objLink(k)}" class="mono small">${esc(k)}</a>`).join(', ') + (d.objects > d.keys.length ? ` <span class="dim small">(${d.objects} with services)</span>` : '');
+        const when = `${dateTime(d.start)} → ${dateTime(d.end)}${d.schedule ? `<div class="dim small mono">${d.schedule.map(esc).join(' · ')}</div>` : ''}`;
+        const src = d.source === 'config' ? srcLink(d.src) : `<span class="small">ad hoc${d.author ? ' · ' + esc(d.author) : ''}</span>`;
+        const act = d.source === 'adhoc' && can('downtime') ? `<button class="btn sm danger" data-act="remove-downtime" data-id="${esc(d.id)}">End now</button>` : '';
+        return `<tr><td>${d.active ? '<span class="tag warn">in effect</span>' : '<span class="tag">upcoming</span>'}</td><td><b>${esc(d.name)}</b>${d.comment ? `<div class="dim small">${esc(d.comment)}</div>` : ''}</td><td>${what}</td><td class="small">${when}</td><td>${src}</td><td style="text-align:right">${act}</td></tr>`;
+      };
+      return intro + `<div class="card"><div class="table-wrap"><table class="tbl"><thead><tr><th></th><th>Downtime</th><th>Covers</th><th>Window</th><th>Source</th><th></th></tr></thead><tbody>${list.map(row).join('')}</tbody></table></div></div>`;
+    },
+  };
+}
+
+// ───────────────────────────────────────────────────────────── audit
+const AUDIT_GROUPS = [['', 'All'], ['login', 'Sign-ins'], ['config.', 'Configuration'], ['ack', 'Acks'], ['downtime.', 'Downtimes'], ['recheck', 'Rechecks'], ['user.', 'Users'], ['token.', 'Tokens'], ['ssh.', 'SSH keys']];
+// viewReports is the availability report: the share of time in each HARD
+// state, per object or group, over a period (GET /api/v1/reports/availability).
+const REPORT_RANGES = [['7d', 'Last 7 days'], ['30d', 'Last 30 days'], ['month', 'This month'], ['lastmonth', 'Last month'], ['90d', 'Last 90 days']];
+const REPORT_BY = [['object', 'Hosts & services'], ['host_group', 'Host groups'], ['service_group', 'Service groups'], ['environment', 'Environments']];
+function reportQuery() {
+  const p = new URLSearchParams({ by: S.f.rby || 'object' });
+  const r = S.f.rrange || '30d', now = new Date();
+  if (r === 'month') p.set('since', new Date(now.getFullYear(), now.getMonth(), 1).toISOString());
+  else if (r === 'lastmonth') { p.set('since', new Date(now.getFullYear(), now.getMonth() - 1, 1).toISOString()); p.set('until', new Date(now.getFullYear(), now.getMonth(), 1).toISOString()); }
+  else p.set('since', r);
+  if (S.f.rkind) p.set('kind', S.f.rkind);
+  return p;
+}
+function viewReports() {
+  const pctCell = (v, cls) => `<td class="num">${v ? `<span class="s-${cls}" style="color:var(--c)">${v.toFixed(Number.isInteger(v) ? 0 : 2)}%</span>` : '<span class="dim">–</span>'}</td>`;
+  return {
+    head: pageHead('Reports', 'Availability: the share of time each check spent in each HARD state. Time in downtime and time without results are shown apart and not counted.'),
+    body() {
+      const q = reportQuery(), sig = q.toString();
+      // Months move with the clock; a cached report is fine for a minute.
+      if (!S.cache.rep || S.cache.rep.sig !== sig || Date.now() - S.cache.rep.at > 60000) {
+        if (S.cache.repLoading !== sig) {
+          S.cache.repLoading = sig;
+          api('GET', '/api/v1/reports/availability?' + sig).then((d) => { S.cache.rep = { sig, d, at: Date.now() }; S.cache.repLoading = null; refresh(); })
+            .catch((e) => { S.cache.repLoading = null; toast(esc(e.message), 'err'); });
+        }
+      }
+      const rep = S.cache.rep && S.cache.rep.sig === sig ? S.cache.rep.d : null;
+      const by = S.f.rby || 'object';
+      const filters = `<div class="filters">${seg('rrange', REPORT_RANGES, S.f.rrange || '30d')}${seg('rby', REPORT_BY, by)}
+        ${seg('rkind', [['', 'All'], ['host', 'Host checks'], ['service', 'Services']], S.f.rkind || '')}
+        <input type="search" placeholder="Filter…" data-f="rq" value="${esc(S.f.rq || '')}">
+        <a class="btn sm" href="/api/v1/reports/availability?${esc(sig)}&format=csv" download>Download CSV</a></div>`;
+      if (!rep) return filters + `<div class="card"><div class="card-b">${spinner}</div></div>`;
+      const link = (r) => by === 'object' ? `<a href="#/object/${enc(r.name)}">${esc(r.name)}</a>` : by === 'host_group' ? `<a href="#/hostgroup/${enc(r.name)}">${esc(r.name)}</a>` : by === 'service_group' ? `<a href="#/servicegroup/${enc(r.name)}">${esc(r.name)}</a>` : esc(r.name || '(none)');
+      const rows = rep.rows.filter((r) => !S.f.rq || r.name.toLowerCase().includes(S.f.rq.toLowerCase()));
+      const counted = (r) => r.ok + r.warning + r.critical + r.unknown;
+      const head = `<tr><th>${REPORT_BY.find((b) => b[0] === by)[1].replace(/s$/, '').replace('Hosts & service', 'Check')}</th>${by === 'object' ? '<th>Environment</th>' : '<th class="num">Checks</th>'}<th style="width:22%">Availability</th><th class="num">OK</th><th class="num">Warning</th><th class="num">Critical</th><th class="num">Unknown</th><th class="num">Downtime</th><th class="num">No data</th></tr>`;
+      const body = rows.map((r) => `<tr><td>${link(r)}</td>${by === 'object' ? `<td>${esc(r.environment || '')}</td>` : `<td class="num">${r.objects}</td>`}
+        <td>${counted(r) ? `<div class="avail"><div class="avail-bar"><span class="s-OK" style="width:${r.ok_pct}%"></span><span class="s-WARNING" style="width:${r.warning_pct}%"></span><span class="s-UNKNOWN" style="width:${r.unknown_pct}%"></span><span class="s-CRITICAL" style="width:${r.critical_pct}%"></span></div><b>${r.availability.toFixed(Number.isInteger(r.availability) ? 0 : 2)}%</b></div>` : '<span class="dim">no data</span>'}</td>
+        ${pctCell(r.ok_pct, 'OK')}${pctCell(r.warning_pct, 'WARNING')}${pctCell(r.critical_pct, 'CRITICAL')}${pctCell(r.unknown_pct, 'UNKNOWN')}
+        <td class="num">${r.downtime ? dur(r.downtime) : '<span class="dim">–</span>'}</td><td class="num">${r.no_data ? dur(r.no_data) : '<span class="dim">–</span>'}</td></tr>`).join('');
+      return filters + `<div class="card"><div class="card-h"><h3>${dateTime(rep.from)} – ${dateTime(rep.to)}</h3><span class="dim small">${rows.length} row${rows.length === 1 ? '' : 's'} · worst first · availability is the share of counted time in OK</span></div>
+        <div class="card-b flush">${rows.length ? `<div class="table-wrap"><table class="tbl"><thead>${head}</thead><tbody>${body}</tbody></table></div>` : emptyBox('📊', 'Nothing to report')}</div></div>`;
+    },
+  };
+}
+function viewAudit() {
+  S.f.asince = S.f.asince || '7d';
+  S.f.aact = S.f.aact || '';
+  const load = () => {
+    const since = S.f.asince;
+    S.cache.auditSince = since;
+    api('GET', '/api/v1/audit?limit=5000' + (since !== 'all' ? '&since=' + enc(since) : ''))
+      .then((d) => { if (S.f.asince === since) { S.cache.audit = d; refresh(); } }).catch((e) => toast(esc(e.message), 'err'));
+  };
+  return {
+    head: pageHead('Audit log', 'Who did what, from where: sign-ins, configuration changes, acks, downtimes, rechecks, users, tokens and SSH host keys.'),
+    mount() { S.cache.audit = null; load(); },
+    body() {
+      if (S.cache.auditSince !== S.f.asince) { S.cache.audit = null; load(); }
+      let list = S.cache.audit;
+      const filters = `<div class="filters">${seg('aact', AUDIT_GROUPS, S.f.aact)}
+        ${seg('asince', [['24h', '24h'], ['7d', '7 days'], ['30d', '30 days'], ['all', 'All']], S.f.asince)}
+        ${seg('afail', [['', 'Any result'], ['1', 'Failed only']], S.f.afail || '')}
+        <input type="search" placeholder="User, IP, target…" data-f="aq" value="${esc(S.f.aq || '')}"></div>`;
+      const intro = `<p class="muted small">Kept in <code>data/audit.log</code> (JSON lines, rotated at 10 MiB, 5 files kept) and served by <code>GET /api/v1/audit</code>. See <a href="#/docs/audit">Documentation → Audit log</a>.</p>`;
+      if (!list) return intro + filters + `<div class="card"><div class="card-b">${spinner}</div></div>`;
+      const a = S.f.aact;
+      if (a) list = list.filter((e) => e.action === a || (a.endsWith('.') && e.action.startsWith(a)));
+      if (S.f.afail) list = list.filter((e) => !e.ok);
+      if (S.f.aq) { const t = S.f.aq.toLowerCase(); list = list.filter((e) => JSON.stringify(e).toLowerCase().includes(t)); }
+      if (!list.length) return intro + filters + `<div class="card">${emptyBox('🛡', 'Nothing recorded that matches')}</div>`;
+      const row = (e) => `<tr><td class="small nowrap">${dateTime(e.time)}</td><td>${e.user ? `<b>${esc(e.user)}</b>` : '<span class="dim">–</span>'}<div class="dim small mono">${esc(e.auth || '')}</div></td>
+        <td class="mono small">${esc(e.ip || '')}</td><td><span class="tag">${esc(e.action)}</span></td><td class="mono small">${esc(e.target || '')}</td>
+        <td class="small">${esc(e.detail || '')}</td><td>${e.ok ? '<span class="tag ok">ok</span>' : `<span class="tag crit">${e.status || 'failed'}</span>`}</td></tr>`;
+      const shown = list.slice(0, 1000);
+      return intro + filters + `<div class="card"><div class="table-wrap"><table class="tbl"><thead><tr><th>Time</th><th>User</th><th>From</th><th>Action</th><th>Target</th><th>Detail</th><th>Result</th></tr></thead><tbody>${shown.map(row).join('')}</tbody></table></div>
+        ${list.length > shown.length ? `<div class="card-b dim small">Showing the newest ${shown.length} of ${list.length}. Narrow the filters, or use <code>GET /api/v1/audit</code>.</div>` : ''}</div>`;
     },
   };
 }
@@ -886,22 +1104,58 @@ function viewGroup(kind, name) {
 // ───────────────────────────────────────────────────────────── events
 function viewEvents() {
   S.f.etype = S.f.etype || '';
+  // The filters run on the server, over the whole history; live events are
+  // added on top with the same rules.
+  const params = () => {
+    const p = new URLSearchParams({ limit: '500' });
+    if (S.f.etype === 'problems') p.set('problems', '1');
+    else if (S.f.etype === 'suppressed') p.set('suppressed', '1');
+    else if (S.f.etype) p.set('type', S.f.etype);
+    if (S.f.eq) p.set('q', S.f.eq);
+    if (S.f.esince && S.f.esince !== 'all') p.set('since', S.f.esince);
+    return p;
+  };
+  const load = (older) => {
+    const p = params();
+    const sig = p.toString();
+    const cur = S.cache.evq && S.cache.evq.sig === sig ? S.cache.evq : null;
+    if (older && cur && cur.list.length) p.set('before', String(cur.list[0].id));
+    S.cache.evqLoading = sig;
+    api('GET', '/api/events?' + p.toString()).then((evs) => {
+      if (S.cache.evqLoading !== sig) return; // the filters changed meanwhile
+      const list = older && cur ? evs.concat(cur.list) : evs;
+      S.cache.evq = { sig, list, more: evs.length >= 500 };
+      refresh();
+    }).catch((e) => toast(esc(e.message), 'err'));
+  };
+  const match = (e) => {
+    if (S.f.etype === 'problems') return e.type === 'state' && e.to !== 'OK';
+    if (S.f.etype === 'suppressed') return !!e.suppressed;
+    if (S.f.etype && e.type !== S.f.etype) return false;
+    return !S.f.eq || JSON.stringify(e).toLowerCase().includes(S.f.eq.toLowerCase());
+  };
   return {
-    head: pageHead('Events', 'State changes, acknowledgements, notifications, configuration and SSH activity.'),
-    mount() { api('GET', '/api/events?limit=2000').then((evs) => { S.cache.allEvents = evs; refresh(); }).catch(() => {}); },
+    head: pageHead('Events', 'State changes, acknowledgements, notifications, configuration and SSH activity, from the whole history.'),
+    mount() { S.cache.evq = null; load(false); },
     body() {
-      const base = S.cache.allEvents || S.events;
-      const seen = new Set(base.map((e) => e.id));
-      let evs = base.concat(S.events.filter((e) => !seen.has(e.id)));
-      evs = evs.filter((e) => !e.environment || inEnv(e.environment));
-      if (S.f.etype === 'problems') evs = evs.filter((e) => e.type === 'state' && e.to !== 'OK');
-      else if (S.f.etype === 'suppressed') evs = evs.filter((e) => e.suppressed);
-      else if (S.f.etype) evs = evs.filter((e) => e.type === S.f.etype);
-      if (S.f.eq) { const t = S.f.eq.toLowerCase(); evs = evs.filter((e) => JSON.stringify(e).toLowerCase().includes(t)); }
-      return `<div class="filters">${seg('etype', [['', 'All'], ['state', 'State changes'], ['problems', 'Problems only'], ['notification', 'Notifications'], ['suppressed', 'Not notified'], ['ack', 'Acks'], ['config', 'Config'], ['ssh', 'SSH'], ['system', 'System']], S.f.etype)}
-        <input type="search" placeholder="Filter events…" data-f="eq" value="${esc(S.f.eq || '')}"></div>
-        <div class="card">${timeline(evs.slice(-500).reverse())}</div>`;
+      const sig = params().toString();
+      if (!S.cache.evq || S.cache.evq.sig !== sig) {
+        clearTimeout(S.cache.evqTimer);
+        S.cache.evqTimer = setTimeout(() => load(false), S.f.eq ? 300 : 0); // wait for typing to stop
+      }
+      const q = S.cache.evq && S.cache.evq.sig === sig ? S.cache.evq : null;
+      const filters = `<div class="filters">${seg('etype', [['', 'All'], ['state', 'State changes'], ['problems', 'Problems only'], ['notification', 'Notifications'], ['suppressed', 'Not notified'], ['ack', 'Acks'], ['comment', 'Comments'], ['downtime', 'Downtimes'], ['flapping', 'Flapping'], ['config', 'Config'], ['ssh', 'SSH'], ['system', 'System']], S.f.etype)}
+        ${seg('esince', [['all', 'All time'], ['24h', '24h'], ['7d', '7 days'], ['30d', '30 days']], S.f.esince || 'all')}
+        <input type="search" placeholder="Filter events…" data-f="eq" value="${esc(S.f.eq || '')}"></div>`;
+      if (!q) return filters + `<div class="card"><div class="card-b">${spinner}</div></div>`;
+      const seen = new Set(q.list.map((e) => e.id));
+      const newest = q.list.length ? q.list[q.list.length - 1].id : 0;
+      const live = S.events.filter((e) => e.id > newest && !seen.has(e.id) && match(e));
+      const evs = q.list.concat(live).filter((e) => !e.environment || inEnv(e.environment));
+      const more = q.more ? `<div class="card-b" style="text-align:center"><button class="btn sm" data-act="events-older">Load older</button></div>` : `<div class="card-b dim small" style="text-align:center">Start of the history${S.f.esince && S.f.esince !== 'all' ? ' for this period' : ''}</div>`;
+      return filters + `<div class="card">${evs.length ? timeline(evs.slice().reverse()) : emptyBox('📜', 'No events match')}${more}</div>`;
     },
+    older() { load(true); },
   };
 }
 
@@ -1016,7 +1270,7 @@ async function openFile(path, line, sev) {
 }
 
 // ───────────────────────────────────────────────────────────── notifications
-const SUB_STATES = ['CRITICAL', 'WARNING', 'UNKNOWN', 'RECOVERY'];
+const SUB_STATES = ['CRITICAL', 'WARNING', 'UNKNOWN', 'RECOVERY', 'ACK'];
 function viewNotifications() {
   return { live: false, head: pageHead('Notifications', 'Alerts are sent for HARD state changes, by email and to webhooks such as Slack or Teams. Subscribe to environments, hosts, groups or services and optionally roll alerts up into digests.'), mount: loadNotifications };
 }
@@ -1034,9 +1288,9 @@ async function loadNotifications() {
       ${S.me.email ? `<div class="muted small" style="margin-bottom:12px">Alerts go to <b>${esc(S.me.email)}</b>. <a href="#/profile">Change</a></div>` : '<div class="err-box">Set your email address in your <a href="#/profile">profile</a> to receive alerts.</div>'}
       <div id="subs">${mine.length ? mine.map((x, i) => subCard(x, i)).join('') : emptyBox('✉', 'No subscriptions yet. Add one to get emailed when things break.')}</div>
       <div class="row end"><button class="btn primary" data-act="save-subs">Save subscriptions</button></div></div></div>
-    ${cfg ? `<div class="card mt"><div class="card-h"><h3>Configured subscriptions</h3><span class="dim small">from YAML</span></div><div class="table-wrap"><table class="tbl"><thead><tr><th>Name</th><th>Sends to</th><th>Matches</th><th>States</th><th>Rollup</th></tr></thead><tbody>
-      ${(cfg.subscriptions || []).map((s) => `<tr><td class="name">${esc(s.name)}</td><td class="small">${sendsTo(s)}</td><td class="small muted">${subMatch(s)}</td><td class="small">${esc((s.states || []).join(', ') || 'all')}</td><td class="small">${normDur(s.rollup) === '0s' ? 'immediate' : esc(s.rollup)}</td></tr>`).join('') || `<tr><td colspan="5">${emptyBox('∅', 'none')}</td></tr>`}
-      ${(cfg.user_subscriptions || []).map((s) => `<tr><td class="name">${esc(s.name)} <span class="tag">user</span></td><td class="small">${esc((s.to || []).join(', '))}</td><td class="small muted">${subMatch(s)}</td><td class="small">${esc((s.states || []).join(', ') || 'all')}</td><td class="small">${normDur(s.rollup) === '0s' ? 'immediate' : esc(s.rollup)}</td></tr>`).join('')}
+    ${cfg ? `<div class="card mt"><div class="card-h"><h3>Configured subscriptions</h3><span class="dim small">from YAML</span></div><div class="table-wrap"><table class="tbl"><thead><tr><th>Name</th><th>Sends to</th><th>Matches</th><th>States</th><th>Rollup</th><th>Repeat</th></tr></thead><tbody>
+      ${(cfg.subscriptions || []).map((s) => `<tr><td class="name">${esc(s.name)}</td><td class="small">${sendsTo(s)}${(s.escalate || []).map((t) => `<div class="dim" title="Escalation: told if still unacknowledged">⤴ after ${esc(t.after)}: ${sendsTo(t)}</div>`).join('')}</td><td class="small muted">${subMatch(s)}${s.period ? `<div>🕘 ${esc(s.period)}${s.catch_up ? ' · catch up' : ''}</div>` : ''}</td><td class="small">${esc((s.states || []).join(', ') || 'all')}</td><td class="small">${normDur(s.rollup) === '0s' ? 'immediate' : esc(s.rollup)}</td><td class="small">${!s.renotify || normDur(s.renotify) === '0s' ? '<span class="dim">never</span>' : 'every ' + esc(s.renotify)}</td></tr>`).join('') || `<tr><td colspan="6">${emptyBox('∅', 'none')}</td></tr>`}
+      ${(cfg.user_subscriptions || []).map((s) => `<tr><td class="name">${esc(s.name)} <span class="tag">user</span></td><td class="small">${esc((s.to || []).join(', '))}</td><td class="small muted">${subMatch(s)}${s.period ? `<div>🕘 ${esc(s.period)}${s.catch_up ? ' · catch up' : ''}</div>` : ''}</td><td class="small">${esc((s.states || []).join(', ') || 'all')}</td><td class="small">${normDur(s.rollup) === '0s' ? 'immediate' : esc(s.rollup)}</td><td class="small">${!s.renotify || normDur(s.renotify) === '0s' ? '<span class="dim">never</span>' : 'every ' + esc(s.renotify)}</td></tr>`).join('')}
       </tbody></table></div></div>` : ''}
   </div><div>
     ${cfg ? `<div class="card"><div class="card-h"><h3>Email delivery</h3></div><div class="card-b">
@@ -1070,7 +1324,8 @@ function readSubs() {
       if (el.type === 'checkbox') { if (el.checked) s[k].push(el.value); } else if (['hosts', 'host_groups', 'services', 'service_groups'].includes(k)) s[k] = el.value.split(',').map((x) => x.trim()).filter(Boolean);
       else s[k] = el.value;
     }
-    if (s.states.length === SUB_STATES.length) s.states = [];
+    // All but ACK is the default (no states); ACK must be listed to get acks.
+    if (s.states.length === SUB_STATES.length - 1 && !s.states.includes('ACK')) s.states = [];
     return s;
   });
 }
@@ -1121,25 +1376,30 @@ function userForm(u) {
     } });
 }
 
+// TOKEN_SCOPES are the scopes a token can be limited to (auth.Scopes).
+const TOKEN_SCOPES = [['read', 'Read states, events and configuration, and /metrics'], ['results:write', 'Submit passive check results, nothing else'], ['actions:write', 'Acknowledge, comment, recheck, downtimes (and read)'], ['config:write', 'Change and reload the configuration (and read)'], ['admin', 'Everything you may do']];
 // API tokens on the profile page.
 async function loadTokens() {
   const box = $('#tokens'); if (!box) return;
   let list;
   try { list = await api('GET', '/api/me/tokens'); } catch (e) { box.innerHTML = `<div class="err-box">${esc(e.message)}</div>`; return; }
   const day = (t) => (t ? new Date(t).toLocaleDateString() : '');
-  box.innerHTML = `${list.length ? `<table class="tbl"><thead><tr><th>Name</th><th>Created</th><th>Expires</th><th>Last used</th><th></th></tr></thead><tbody>${list.map((t) => `<tr>
-      <td><b>${esc(t.name)}</b> <span class="dim mono small">${esc(t.id)}</span></td><td>${day(t.created)}</td>
+  const scopes = (t) => (t.scopes && t.scopes.length ? t.scopes.map((s) => `<span class="tag kind">${esc(s)}</span>`).join(' ') : '<span class="dim small">all</span>');
+  box.innerHTML = `${list.length ? `<table class="tbl"><thead><tr><th>Name</th><th>Scopes</th><th>Created</th><th>Expires</th><th>Last used</th><th></th></tr></thead><tbody>${list.map((t) => `<tr>
+      <td><b>${esc(t.name)}</b> <span class="dim mono small">${esc(t.id)}</span></td><td>${scopes(t)}</td><td>${day(t.created)}</td>
       <td>${t.expires ? (new Date(t.expires) < new Date() ? '<span class="tag err">expired</span>' : day(t.expires)) : 'never'}</td><td>${t.last_used ? day(t.last_used) : '<span class="dim">never</span>'}</td>
       <td style="text-align:right"><button class="btn sm danger" data-revoke-token="${esc(t.id)}" data-n="${esc(t.name)}">Revoke</button></td></tr>`).join('')}</tbody></table>` : '<div class="dim small">No tokens yet.</div>'}
     <form id="tokform" class="row mt" style="gap:8px;flex-wrap:wrap;align-items:flex-end">
       <label class="field" style="margin:0;flex:1;min-width:160px"><span>Name</span><input name="name" placeholder="ansible" required maxlength="64"></label>
       <label class="field" style="margin:0"><span>Expires</span><select name="expires"><option value="30d">in 30 days</option><option value="90d" selected>in 90 days</option><option value="1y">in a year</option><option value="never">never</option></select></label>
-      <button class="btn primary">Create token</button></form>`;
+      <button class="btn primary">Create token</button>
+      <div class="chk-list" style="flex-basis:100%;align-items:center"><span class="dim small">Limit it to</span>${TOKEN_SCOPES.map(([v, l]) => `<label title="${esc(l)}"><input type="checkbox" name="scopes" value="${v}"><span class="mono">${v}</span></label>`).join('')}
+        <span class="dim small">None ticked: everything you may do. See <a href="#/docs/api">scopes</a>.</span></div></form>`;
   $('#tokform').onsubmit = async (e) => {
     e.preventDefault();
     const f = new FormData(e.target);
     try {
-      const r = await api('POST', '/api/me/tokens', { name: f.get('name'), expires: f.get('expires') });
+      const r = await api('POST', '/api/me/tokens', { name: f.get('name'), expires: f.get('expires'), scopes: f.getAll('scopes') });
       modal({ title: 'API token created', body: `<p>Copy it now: it is shown only once.</p><div class="keybox"><code id="newtok">${esc(r.token)}</code><button class="btn" data-act="copy" data-target="newtok">Copy</button></div><p class="dim small">Use it as <span class="mono">Authorization: Bearer …</span>, or as <span class="mono">IANN_TOKEN</span> for the iann.iann Ansible collection.</p>`, foot: '<button class="btn primary" data-close>Done</button>' });
       loadTokens();
     } catch (x) { toast(esc(x.message), 'err'); }
@@ -1218,6 +1478,49 @@ async function doAction(el) {
       }
       case 'close-test': delete S.test[key]; refresh(); break;
       case 'ack': ackDialog([key]); break;
+      case 'add-comment': {
+        const text = ($('#cmt') || {}).value || '';
+        if (!text.trim()) break;
+        api('POST', '/api/action', { action: 'comment', keys: [key], comment: text }).then((r) => { if (r.errors && r.errors.length) toast(esc(r.errors.join('; ')), 'err'); else toast('Comment added', 'ok'); }).catch((e) => toast(esc(e.message), 'err'));
+        break;
+      }
+      case 'delete-comment':
+        api('POST', '/api/action', { action: 'delete_comment', keys: [key], id: el.dataset.id }).catch((e) => toast(esc(e.message), 'err'));
+        break;
+      case 'downtime': downtimeDialog([key]); break;
+      case 'downtime-host': downtimeDialog([el.dataset.host], true); break;
+      case 'downtime-group': {
+        const host = el.dataset.kind === 'host';
+        const g = ((host ? S.data.host_groups : S.data.service_groups) || []).find((x) => x.name === el.dataset.name);
+        if (!g) break;
+        const keys = host ? g.members.filter((h) => D.hostMap.has(h) && inEnv(D.hostMap.get(h).environment))
+          : g.members.filter((k) => { const st = S.states.get(k); return st && inEnv(st.environment); });
+        if (keys.length) downtimeDialog(keys, host);
+        break;
+      }
+      case 'ping-create': {
+        const had = (S.cache.pings && S.cache.pings.key === el.dataset.key ? S.cache.pings.list : []).length;
+        if (had && !(await confirmBox('Make a new ping URL?', 'The current URL stops working at once: update whatever uses it.', 'Make a new one', true))) break;
+        const r = await api('POST', '/api/v1/ping-urls', { key: el.dataset.key });
+        modal({ title: 'Ping URL', body: `<p>Copy it now: it is shown only once. Anyone with it can report results for <b>${esc(el.dataset.key)}</b>, and nothing else.</p>
+          <div class="keybox"><code id="pingurl">${esc(r.url)}</code><button class="btn" data-act="copy" data-target="pingurl">Copy</button></div>
+          <p class="dim small">OK: <span class="mono">curl -fsS URL</span> · failed: <span class="mono">URL/fail</span> · a state: <span class="mono">URL/0</span>…<span class="mono">/3</span> · POST a body to send output. See <a href="#/docs/passive">Passive checks</a>.</p>`, foot: '<button class="btn primary" data-close>Done</button>' });
+        loadPings(el.dataset.key);
+        break;
+      }
+      case 'ping-remove':
+        if (await confirmBox('Remove the ping URL?', 'Whatever uses it can no longer report.', 'Remove', true)) {
+          await api('DELETE', '/api/v1/ping-urls/' + enc(el.dataset.id)); toast('Ping URL removed', 'ok'); loadPings(el.dataset.key);
+        }
+        break;
+      case 'events-older':
+        if (S.view && S.view.older) S.view.older();
+        break;
+      case 'remove-downtime':
+        if (await confirmBox('End this downtime now?', 'Problems on its hosts and services alert again. Any problem nobody was told about is notified now.', 'End downtime', true)) {
+          await api('DELETE', '/api/downtimes/' + enc(el.dataset.id)); toast('Downtime ended', 'ok'); S.cache.downtimes = null; refresh();
+        }
+        break;
       case 'unack': await api('POST', '/api/action', { action: 'unack', keys: [key] }); toast('Acknowledgement removed', 'ok'); break;
       case 'diagnose': diagnose(el.dataset.host); break;
       case 'install-key': installKey(el.dataset.host); break;
@@ -1256,6 +1559,8 @@ function subCard(s, i) {
   return `<div class="sub-card" data-sub="${i}">
     <div class="row"><label class="field grow" style="margin:0"><span>Name</span><input data-k="name" value="${esc(s.name || '')}" placeholder="e.g. prod database alerts"></label>
       <label class="field" style="margin:0;width:160px"><span>Roll up</span><select data-k="rollup">${[['0s', 'Immediately'], ['5m0s', 'Every 5 minutes'], ['15m0s', 'Every 15 minutes'], ['30m0s', 'Every 30 minutes'], ['1h0m0s', 'Hourly'], ['24h0m0s', 'Daily digest']].map(([v, l]) => `<option value="${v}" ${normDur(s.rollup) === v ? 'selected' : ''}>${l}</option>`).join('')}</select></label>
+      ${(S.data.time_periods || []).length ? `<label class="field" style="margin:0;width:170px" title="Quiet hours: send only inside this time period"><span>When</span><select data-k="period"><option value="">Any time</option>${S.data.time_periods.map((p) => `<option value="${esc(p)}" ${s.period === p ? 'selected' : ''}>${esc(p)}</option>`).join('')}</select></label>` : ''}
+      <label class="field" style="margin:0;width:170px" title="Send a problem again until someone acknowledges it or it recovers"><span>Repeat</span><select data-k="renotify">${[['0s', 'Never'], ['15m0s', 'Every 15 minutes'], ['30m0s', 'Every 30 minutes'], ['1h0m0s', 'Hourly'], ['4h0m0s', 'Every 4 hours']].map(([v, l]) => `<option value="${v}" ${normDur(s.renotify || '0s') === v ? 'selected' : ''}>${l}</option>`).join('')}</select></label>
       <button class="btn sm danger" data-act="del-sub" data-i="${i}" style="align-self:flex-end">Remove</button></div>
     <div class="sec-title" style="margin-top:12px">Environments</div><div class="chk-list">${envs.map((e) => `<label><input type="checkbox" data-k="environments" value="${esc(e)}" ${(s.environments || []).includes(e) ? 'checked' : ''}> ${esc(e)}</label>`).join('')}<span class="dim small">(none = all)</span></div>
     <div class="grid g2" style="margin-top:12px;gap:12px">
@@ -1263,25 +1568,75 @@ function subCard(s, i) {
       <label class="field" style="margin:0"><span>Host groups</span><input data-k="host_groups" value="${esc((s.host_groups || []).join(', '))}" placeholder="databases"></label>
       <label class="field" style="margin:0"><span>Services</span><input data-k="services" value="${esc((s.services || []).join(', '))}" placeholder="disk, http*"></label>
       <label class="field" style="margin:0"><span>Service groups</span><input data-k="service_groups" value="${esc((s.service_groups || []).join(', '))}" placeholder="frontend"></label></div>
-    <div class="sec-title" style="margin-top:12px">States</div><div class="chk-list">${SUB_STATES.map((x) => `<label><input type="checkbox" data-k="states" value="${x}" ${!s.states || !s.states.length || s.states.includes(x) ? 'checked' : ''}> ${x}</label>`).join('')}</div></div>`;
+    <div class="sec-title" style="margin-top:12px">States</div><div class="chk-list">${SUB_STATES.map((x) => `<label><input type="checkbox" data-k="states" value="${x}" ${(!s.states || !s.states.length) && x !== 'ACK' || (s.states || []).includes(x) ? 'checked' : ''}> ${x}</label>`).join('')}</div></div>`;
 }
 function rerenderSubs(subs) {
   S.cache.mySubs = subs;
   const holder = $('#subs');
   if (holder) holder.innerHTML = subs.length ? subs.map((x, i) => subCard(x, i)).join('') : emptyBox('✉', 'No subscriptions yet.');
 }
+// commentsCard lists an object's comments, with a form to add one.
+function commentsCard(s) {
+  const cs = (s.comments || []).slice().reverse();
+  const mine = can('ack');
+  if (!cs.length && !mine) return '';
+  return `<div class="card"><div class="card-h"><h3>Comments</h3><div class="tools dim small">${cs.length || ''}</div></div><div class="card-b">
+    ${cs.map((c) => `<div class="comment"><div class="small"><b>${esc(c.user)}</b> <span class="dim" title="${esc(dateTime(c.time))}">${ago(c.time)}</span>${mine ? ` <button class="btn sm ghost" data-act="delete-comment" data-key="${esc(s.key)}" data-id="${esc(c.id)}" title="Delete">✕</button>` : ''}</div><div>${esc(c.text)}</div></div>`).join('') || '<div class="dim small">No comments yet.</div>'}
+    ${mine ? `<div class="row mt" style="gap:6px"><input id="cmt" placeholder="Add a comment for the team…" style="flex:1"><button class="btn sm" data-act="add-comment" data-key="${esc(s.key)}">Add</button></div>` : ''}</div></div>`;
+}
+function commentDialog(keys) {
+  if (!keys.length) { toast('None of the ticked rows has a check to comment on', 'info'); return; }
+  modal({ title: `Comment on ${keys.length > 1 ? keys.length + ' checks' : esc(keys[0])}`,
+    body: '<label class="field"><span>Comment</span><input id="cmtc" placeholder="e.g. Moved to the new rack"></label><div class="hint">Comments stay with each check and appear in the event log.</div>',
+    foot: '<button class="btn" data-close>Cancel</button><button class="btn primary" id="cmto">Add comment</button>',
+    onMount: (m) => {
+      const go = async () => {
+        const text = $('#cmtc', m).value;
+        if (!text.trim()) return;
+        const r = await api('POST', '/api/action', { action: 'comment', keys, comment: text }).catch((e) => ({ errors: [e.message] }));
+        closeModal(); S.sel.clear();
+        if (r.errors && r.errors.length) toast(esc(r.errors.join('; ')), 'err'); else toast(`Comment added to ${keys.length}`, 'ok');
+      };
+      $('#cmto', m).onclick = go; $('#cmtc', m).onkeydown = (e) => { if (e.key === 'Enter') go(); };
+    } });
+}
 function ackDialog(keys) {
+  if (!keys.length) { toast('None of the ticked rows is a problem to acknowledge', 'info'); return; }
   modal({ title: `Acknowledge ${keys.length > 1 ? keys.length + ' problems' : esc(keys[0])}`,
-    body: '<label class="field"><span>Comment</span><input id="ackc" placeholder="e.g. Investigating – disk cleanup in progress"></label><div class="hint">Acknowledged problems stop alerting until they recover. Others will see who is handling it.</div>',
+    body: `<label class="field"><span>Comment</span><input id="ackc" placeholder="e.g. Investigating – disk cleanup in progress"></label>
+      <label class="field"><span>For</span><select id="acke">${[['', 'Until it recovers'], ['1h', '1 hour'], ['4h', '4 hours'], ['8h', '8 hours'], ['1d', '1 day']].map(([v, l]) => `<option value="${v}">${l}</option>`).join('')}</select></label>
+      <label class="small muted row" style="gap:6px"><input type="checkbox" id="acks" checked> Keep it if the severity changes (WARNING ↔ CRITICAL)</label>
+      <div class="hint">Acknowledged problems stop alerting until they recover or the time is up. Others will see who is handling it. Subscriptions with the ACK state are told.</div>`,
     foot: '<button class="btn" data-close>Cancel</button><button class="btn primary" id="acko">Acknowledge</button>',
     onMount: (m) => {
       const go = async () => {
-        const r = await api('POST', '/api/action', { action: 'ack', keys, comment: $('#ackc', m).value }).catch((e) => ({ errors: [e.message] }));
+        const r = await api('POST', '/api/action', { action: 'ack', keys, comment: $('#ackc', m).value, expires: $('#acke', m).value, sticky: $('#acks', m).checked }).catch((e) => ({ errors: [e.message] }));
         closeModal(); S.sel.clear();
         if (r.errors && r.errors.length) toast(esc(r.errors.join('; ')), 'err'); else toast('Acknowledged', 'ok');
       };
       $('#acko', m).onclick = go; $('#ackc', m).onkeydown = (e) => { if (e.key === 'Enter') go(); };
     } });
+}
+function downtimeDialog(keys, isHost) {
+  const one = keys.length === 1;
+  const hostKeys = keys.filter((k) => !k.includes('/'));
+  modal({ title: `Schedule downtime for ${one ? esc(keys[0]) : keys.length + ' objects'}`,
+    body: `<label class="field"><span>For</span><select id="dtf">${[['30m', '30 minutes'], ['1h', '1 hour'], ['2h', '2 hours'], ['4h', '4 hours'], ['8h', '8 hours'], ['1d', '1 day'], ['until', 'Until…']].map(([v, l]) => `<option value="${v}" ${v === '2h' ? 'selected' : ''}>${l}</option>`).join('')}</select></label>
+      <label class="field" id="dtu-f" hidden><span>Until (local time)</span><input id="dtu" type="datetime-local"></label>
+      <label class="field"><span>Comment</span><input id="dtc" placeholder="e.g. Kernel update and reboot"></label>
+      ${hostKeys.length ? `<label class="small muted row" style="gap:6px"><input type="checkbox" id="dts" checked> Include the host${hostKeys.length > 1 ? 's\'' : '\'s'} services</label>` : ''}
+      <div class="hint">Problems during a downtime are still checked and shown, but not notified. A problem still there when the downtime ends is notified then. Recurring downtimes are set in the configuration (<a href="#/docs/downtime">Downtime</a>).</div>`,
+    foot: '<button class="btn" data-close>Cancel</button><button class="btn primary" id="dto">Schedule</button>',
+    onMount: (m) => {
+      $('#dtf', m).onchange = () => { $('#dtu-f', m).hidden = $('#dtf', m).value !== 'until'; };
+      const go = async () => {
+        const f = $('#dtf', m).value; const body = { keys, comment: $('#dtc', m).value, include_services: $('#dts', m) ? $('#dts', m).checked : true };
+        if (f === 'until') { if (!$('#dtu', m).value) { toast('Choose when the downtime ends', 'err'); return; } body.end = new Date($('#dtu', m).value).toISOString(); } else body.duration = f;
+        try { await api('POST', '/api/downtimes', body); closeModal(); S.sel.clear(); S.cache.downtimes = null; toast('Downtime scheduled', 'ok'); refresh(); } catch (e) { toast(esc(e.message), 'err'); }
+      };
+      $('#dto', m).onclick = go; $('#dtc', m).onkeydown = (e) => { if (e.key === 'Enter') go(); };
+    } });
+  void isHost;
 }
 // CONN_NAMES are the connection types as shown in the UI.
 const CONN_NAMES = { ssh: 'SSH', docker: 'Docker', kubectl: 'kubectl', winrm: 'WinRM', local: 'local' };
@@ -1333,7 +1688,7 @@ document.addEventListener('click', (e) => {
   if (t.closest('input[type=checkbox]')) {
     const cb = t.closest('input[type=checkbox]');
     if (cb.dataset.selkey) { e.stopPropagation(); cb.checked ? S.sel.add(cb.dataset.selkey) : S.sel.delete(cb.dataset.selkey); return; }
-    if (cb.hasAttribute('data-selall')) { const keys = S.cache.problemKeys ? S.cache.problemKeys() : []; keys.forEach((k) => (cb.checked ? S.sel.add(k) : S.sel.delete(k))); refresh(); return; }
+    if (cb.hasAttribute('data-selall')) { (S.cache.selKeys || []).forEach((k) => (cb.checked ? S.sel.add(k) : S.sel.delete(k))); refresh(); return; }
     return;
   }
   const act = t.closest('[data-act]');
@@ -1341,8 +1696,12 @@ document.addEventListener('click', (e) => {
   const bulk = t.closest('[data-bulk]');
   if (bulk) {
     const keys = [...S.sel];
-    if (!keys.length) { toast('Select problems first (tick the boxes)', 'info'); return; }
-    if (bulk.dataset.bulk === 'ack') ackDialog(keys);
+    if (!keys.length) { toast('Tick the rows to act on first', 'info'); return; }
+    const withServices = () => [...new Set(keys.flatMap((k) => [k, ...(D.svcByHost.get(k) || []).map((s) => s.key)]))].filter((k) => S.states.has(k));
+    if (bulk.dataset.bulk === 'ack') ackDialog(keys.filter((k) => S.states.has(k) && isProblem(S.states.get(k))));
+    else if (bulk.dataset.bulk === 'comment') commentDialog(keys.filter((k) => S.states.has(k)));
+    else if (bulk.dataset.bulk === 'recheck') api('POST', '/api/action', { action: 'recheck', keys: withServices() }).then((r) => { toast(`Recheck scheduled for ${r.scheduled}`, 'ok'); S.sel.clear(); refresh(); }).catch((x) => toast(esc(x.message), 'err'));
+    else if (bulk.dataset.bulk === 'downtime') downtimeDialog(keys);
     else api('POST', '/api/action', { action: bulk.dataset.bulk, keys }).then(() => { toast(`${bulk.dataset.bulk === 'recheck' ? 'Recheck scheduled' : 'Done'} for ${keys.length}`, 'ok'); S.sel.clear(); refresh(); }).catch((x) => toast(esc(x.message), 'err'));
     return;
   }
@@ -1410,7 +1769,24 @@ function connect() {
   es.onerror = () => { S.connected = false; renderChrome(); };
   es.addEventListener('states', (ev) => {
     const list = JSON.parse(ev.data);
-    for (const s of list) S.states.set(s.key, s);
+    for (let s of list) {
+      if (s.live) {
+        // Only the fields that change: merge. A key we don't know means new
+        // objects (a reload or a cluster's discovery): load a new snapshot.
+        const old = S.states.get(s.key);
+        if (!old) { clearTimeout(S.snapTimer); S.snapTimer = setTimeout(() => reloadSnapshot().then(refresh).catch(() => {}), 1000); continue; }
+        const base = {};
+        for (const f of STATIC_STATE_FIELDS) if (f in old) base[f] = old[f];
+        s = Object.assign(base, s);
+      }
+      S.states.set(s.key, s);
+      // Recent results are loaded per object (GET /api/state); add new ones here.
+      const h = S.hist.get(s.key), t = Math.floor(new Date(s.last_check).getTime() / 1000);
+      if (h && t > 0 && (!h.length || h[h.length - 1].t < t)) {
+        h.push({ t, s: s.status, d: s.duration_ms || 0 });
+        if (h.length > 120) h.splice(0, h.length - 120);
+      }
+    }
     refresh();
   });
   es.addEventListener('events', (ev) => {

@@ -48,6 +48,11 @@ options:
       - "Host groups only: profiles applied to every member"
     type: list
     elements: str
+  parents:
+    description:
+      - "Host groups only: parents of every member, added to the host's own"
+    type: list
+    elements: str
 """
 
 EXAMPLES = r"""
@@ -76,6 +81,7 @@ FIELDS = dict(
     description=dict(type="str"),
     members=dict(type="list", elements="str"),
     profiles=dict(type="list", elements="str"),
+    parents=dict(type="list", elements="str"),
 )
 
 

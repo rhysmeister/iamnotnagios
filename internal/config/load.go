@@ -182,6 +182,9 @@ func LoadWith(path string, extra ...string) (*Config, []string, Problems) {
 			if n.DefaultRollup != 0 {
 				merged.Notifications.DefaultRollup = n.DefaultRollup
 			}
+			if n.DefaultRenotify != 0 {
+				merged.Notifications.DefaultRenotify = n.DefaultRenotify
+			}
 			merged.Notifications.Subscriptions = append(merged.Notifications.Subscriptions, n.Subscriptions...)
 			merged.Notifications.Webhooks = append(merged.Notifications.Webhooks, n.Webhooks...)
 		}
@@ -191,6 +194,8 @@ func LoadWith(path string, extra ...string) (*Config, []string, Problems) {
 		merged.Services = append(merged.Services, fc.Services...)
 		merged.ServiceGroups = append(merged.ServiceGroups, fc.ServiceGroups...)
 		merged.Kubernetes = append(merged.Kubernetes, fc.Kubernetes...)
+		merged.Downtimes = append(merged.Downtimes, fc.Downtimes...)
+		merged.TimePeriods = append(merged.TimePeriods, fc.TimePeriods...)
 		for name, c := range fc.Commands {
 			if prev, ok := merged.Commands[name]; ok {
 				probs = append(probs, dupProblem("command", name, c.Src, prev.Src))
@@ -319,6 +324,18 @@ func loadFile(f string) (*Config, map[string]int, Problems) {
 					cfg.Kubernetes[j].Src = Source{f, item.Line}
 				}
 			}
+		case "downtimes":
+			for j, item := range seqItems(v) {
+				if j < len(cfg.Downtimes) && cfg.Downtimes[j] != nil {
+					cfg.Downtimes[j].Src = Source{f, item.Line}
+				}
+			}
+		case "time_periods":
+			for j, item := range seqItems(v) {
+				if j < len(cfg.TimePeriods) && cfg.TimePeriods[j] != nil {
+					cfg.TimePeriods[j].Src = Source{f, item.Line}
+				}
+			}
 		case "commands":
 			for name, line := range mapKeys(v) {
 				if c := cfg.Commands[name]; c != nil {
@@ -356,6 +373,7 @@ func loadFile(f string) (*Config, map[string]int, Problems) {
 						if n < len(cfg.Notifications.Subscriptions) && cfg.Notifications.Subscriptions[n] != nil {
 							cfg.Notifications.Subscriptions[n].Src = Source{f, item.Line}
 							_, cfg.Notifications.Subscriptions[n].RollupSet = mapKeys(item)["rollup"]
+							_, cfg.Notifications.Subscriptions[n].RenotifySet = mapKeys(item)["renotify"]
 						}
 					}
 				}

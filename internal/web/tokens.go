@@ -2,6 +2,8 @@ package web
 
 import (
 	"net/http"
+	"strings"
+	"time"
 
 	"github.com/iann/iann/internal/auth"
 	"github.com/iann/iann/internal/engine"
@@ -21,8 +23,9 @@ func (s *Server) createToken(w http.ResponseWriter, r *http.Request, u *auth.Use
 		return
 	}
 	var req struct {
-		Name    string `json:"name"`
-		Expires string `json:"expires"`
+		Name    string   `json:"name"`
+		Expires string   `json:"expires"`
+		Scopes  []string `json:"scopes"` // none: everything you may do
 	}
 	if err := readJSON(r, &req); err != nil {
 		httpErr(w, http.StatusBadRequest, "bad request")
@@ -33,12 +36,17 @@ func (s *Server) createToken(w http.ResponseWriter, r *http.Request, u *auth.Use
 		httpErr(w, http.StatusBadRequest, err.Error())
 		return
 	}
-	secret, t, err := s.Users.CreateToken(u.Username, req.Name, ttl)
+	secret, t, err := s.Users.CreateScopedToken(u.Username, req.Name, ttl, req.Scopes)
 	if err != nil {
 		httpErr(w, http.StatusBadRequest, err.Error())
 		return
 	}
 	s.Engine.AddEvent(engine.Event{Type: "system", User: u.Username, Message: "created API token " + t.Name})
+	scopes := "all"
+	if len(t.Scopes) > 0 {
+		scopes = strings.Join(t.Scopes, ",")
+	}
+	auditAs(r, "", t.Name, "scopes "+scopes+"; expires "+map[bool]string{true: "never", false: t.Expires.Format(time.RFC3339)}[t.Expires.IsZero()])
 	writeJSON(w, map[string]any{"token": secret, "info": t})
 }
 

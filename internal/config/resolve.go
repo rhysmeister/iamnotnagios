@@ -27,7 +27,7 @@ var Builtins = map[string]string{
 	"dns":        "DNS resolution (args: name, server, expect, type)",
 	"ssh":        "SSH login test using IANN's credentials (alias of connection)",
 	"connection": "Logs in through the host's connection (ssh, docker, kubectl or winrm) and runs a trivial command",
-	"dummy":      "Fixed result for testing (args: state, output)",
+	"dummy":      "Fixed or random result for testing (args: state, output, delay, problem_pct)",
 	"disk":       "Disk space via df (args: path ('all' = every local filesystem), exclude, warn, crit) - percent used",
 	"inodes":     "Inode usage via df -i (args: path ('all' = every local filesystem), exclude, warn, crit) - percent used",
 	"load":       "Load average (args: warn, crit as 'l1,l5,l15', per_cpu: true)",
@@ -112,6 +112,11 @@ type Model struct {
 	HostConn      map[string]*ConnTarget // hosts with a connection (not local)
 	Kube          map[string]*KubeCluster
 	KubeOrder     []string
+	Downtimes     []*Downtime
+	TimePeriods   map[string]*TimePeriod
+	Parents       map[string][]string // host → the hosts it is reached through
+	Children      map[string][]string // host → hosts that have it as a parent
+	Dependents    map[string][]string // object key → keys of services that depend on it
 	Problems      Problems
 }
 
@@ -140,29 +145,36 @@ func (t *SSHTarget) HostPort() string {
 
 // Object is a schedulable check: a host check or a service instance.
 type Object struct {
-	Key           string            `json:"key"`
-	Kind          string            `json:"kind"` // host | service
-	Name          string            `json:"name"`
-	Host          string            `json:"host,omitempty"`
-	Environment   string            `json:"environment"`
-	Groups        []string          `json:"groups,omitempty"`
-	Description   string            `json:"description,omitempty"`
-	Notes         string            `json:"notes,omitempty"`
-	NotesURL      string            `json:"notes_url,omitempty"`
-	CheckName     string            `json:"check"`
-	CommandName   string            `json:"command"`
-	Command       *Command          `json:"-"`
-	Args          Args              `json:"-"`
-	Interval      time.Duration     `json:"interval"`
-	RetryInterval time.Duration     `json:"retry_interval"`
-	Timeout       time.Duration     `json:"timeout"`
-	MaxAttempts   int               `json:"max_attempts"`
-	RunOn         string            `json:"run_on"`            // local | remote
-	Passive       bool              `json:"passive,omitempty"` // results are submitted by a collector (Kubernetes)
-	Cluster       string            `json:"cluster,omitempty"`
-	K8sKind       string            `json:"k8s_kind,omitempty"`
-	Namespace     string            `json:"namespace,omitempty"`
-	Profile       string            `json:"profile,omitempty"` // created by this host profile
+	Key           string        `json:"key"`
+	Kind          string        `json:"kind"` // host | service
+	Name          string        `json:"name"`
+	Host          string        `json:"host,omitempty"`
+	Environment   string        `json:"environment"`
+	Groups        []string      `json:"groups,omitempty"`
+	Description   string        `json:"description,omitempty"`
+	Notes         string        `json:"notes,omitempty"`
+	NotesURL      string        `json:"notes_url,omitempty"`
+	CheckName     string        `json:"check"`
+	CommandName   string        `json:"command"`
+	Command       *Command      `json:"-"`
+	Args          Args          `json:"-"`
+	Interval      time.Duration `json:"interval"`
+	RetryInterval time.Duration `json:"retry_interval"`
+	Timeout       time.Duration `json:"timeout"`
+	MaxAttempts   int           `json:"max_attempts"`
+	RunOn         string        `json:"run_on"`              // local | remote
+	Passive       bool          `json:"passive,omitempty"`   // results are submitted by a collector (Kubernetes)
+	Internal      string        `json:"internal,omitempty"`  // "self": the built-in iann-health service
+	Freshness     time.Duration `json:"freshness,omitempty"` // passive: no result for this long is CRITICAL
+	Cluster       string        `json:"cluster,omitempty"`
+	K8sKind       string        `json:"k8s_kind,omitempty"`
+	Namespace     string        `json:"namespace,omitempty"`
+	Profile       string        `json:"profile,omitempty"`    // created by this host profile
+	DependsOn     []string      `json:"depends_on,omitempty"` // keys of the objects this one depends on (resolved)
+	FlapDetection bool          `json:"flap_detection"`
+	FlapHigh      float64       `json:"flap_high"` // % of state changes that starts flapping
+	FlapLow       float64       `json:"flap_low"`  // % below which flapping stops
+	dependsRaw    []string
 	Macros        map[string]string `json:"-"`
 	Src           Source            `json:"src"`
 }
@@ -185,10 +197,14 @@ func Resolve(cfg *Config, files []string) *Model {
 	r.checks()
 	r.hosts()
 	r.kubernetes()
+	r.selfCheck()
 	r.hostGroups()
 	r.services()
 	r.applyProfiles()
 	r.serviceGroups()
+	r.dependencies()
+	r.downtimes()
+	r.timePeriods()
 	r.webhooks()
 	r.subscriptions()
 	r.auth()
@@ -233,6 +249,16 @@ func (r *resolver) applyDefaults() {
 	}
 	if d.HostCheck == "" {
 		d.HostCheck = DefaultHostCheck
+	}
+	if d.FlapThresholdHigh == 0 {
+		d.FlapThresholdHigh = 20
+	}
+	if d.FlapThresholdLow == 0 {
+		d.FlapThresholdLow = 5
+	}
+	if d.FlapThresholdLow < 0 || d.FlapThresholdHigh > 100 || d.FlapThresholdLow >= d.FlapThresholdHigh {
+		r.errf(Source{}, "defaults", "use 0 < flap_threshold_low < flap_threshold_high <= 100 (e.g. 5 and 20)", "invalid flap thresholds: low %g, high %g", d.FlapThresholdLow, d.FlapThresholdHigh)
+		d.FlapThresholdHigh, d.FlapThresholdLow = 20, 5
 	}
 	s := &r.cfg.Server
 	if s.Listen == "" {
@@ -496,6 +522,25 @@ func (r *resolver) hosts() {
 func (r *resolver) bindCheck(o *Object, ref string, args Args, svc *Service, src Source, obj string) bool {
 	d := r.cfg.Defaults
 	o.Interval, o.RetryInterval, o.Timeout, o.MaxAttempts = d.Interval.D(), d.RetryInterval.D(), d.Timeout.D(), d.MaxAttempts
+	o.FlapDetection, o.FlapHigh, o.FlapLow = d.FlapDetection == nil || *d.FlapDetection, d.FlapThresholdHigh, d.FlapThresholdLow
+	if svc != nil && svc.Passive {
+		// Nothing to run. A submitted result counts at once unless the
+		// service asks for more attempts.
+		o.Passive, o.Freshness = true, svc.Freshness.D()
+		o.Command, o.CommandName, o.CheckName = &Command{Name: PassiveCommand, Description: "results are submitted"}, PassiveCommand, PassiveCommand
+		o.MaxAttempts = 1
+		if svc.MaxAttempts != 0 {
+			o.MaxAttempts = svc.MaxAttempts
+		}
+		if o.Freshness > 0 {
+			o.Interval, o.RetryInterval = o.Freshness, o.Freshness
+		}
+		if svc.FlapDetection != nil {
+			o.FlapDetection = *svc.FlapDetection
+		}
+		o.RunOn = PassiveRunOn
+		return true
+	}
 	runOn := ""
 	var cmdName string
 	baseArgs := Args{}
@@ -517,6 +562,9 @@ func (r *resolver) bindCheck(o *Object, ref string, args Args, svc *Service, src
 		}
 		if o.Description == "" {
 			o.Description = c.Description
+		}
+		if c.FlapDetection != nil {
+			o.FlapDetection = *c.FlapDetection
 		}
 		runOn = c.RunOn
 	} else if _, ok := r.cfg.Commands[ref]; ok {
@@ -554,6 +602,9 @@ func (r *resolver) bindCheck(o *Object, ref string, args Args, svc *Service, src
 		if svc.RunOn != "" {
 			runOn = svc.RunOn
 		}
+		if svc.FlapDetection != nil {
+			o.FlapDetection = *svc.FlapDetection
+		}
 	}
 	o.RunOn = runOn
 	return true
@@ -569,6 +620,7 @@ func (r *resolver) addObject(o *Object, h *Host, svc *Service) {
 	}
 	hasConn := conn != nil
 	switch {
+	case o.RunOn == PassiveRunOn:
 	case isNet:
 		o.RunOn = "local"
 	case o.RunOn == "remote":
@@ -614,6 +666,7 @@ func (r *resolver) addObject(o *Object, h *Host, svc *Service) {
 		mac["HOSTDESC"] = h.Description
 	}
 	if svc != nil {
+		o.dependsRaw = svc.DependsOn
 		for k, v := range svc.Vars {
 			mac[strings.ToUpper(k)] = v
 		}
@@ -877,8 +930,23 @@ func (r *resolver) services() {
 		if ref == "" {
 			ref = s.Command
 		}
+		if s.Freshness != 0 && !s.Passive {
+			r.errf(s.Src, obj, "add 'passive: true', or remove freshness", "freshness is for passive services")
+			continue
+		}
+		if s.Passive {
+			if ref != "" || s.RunOn != "" || len(s.Args.List)+len(s.Args.Map) > 0 {
+				r.errf(s.Src, obj, "remove check, command, args and run_on: results are submitted to a passive service", "a passive service runs nothing")
+				continue
+			}
+			if s.Freshness < 0 || (s.Freshness != 0 && s.Freshness.D() < 10*time.Second) {
+				r.errf(s.Src, obj, "", "freshness %s is too short (at least 10s)", s.Freshness.D())
+				continue
+			}
+			ref = PassiveCommand
+		}
 		if ref == "" {
-			r.errf(s.Src, obj, "add 'check: <name>' or 'command: <name>'", "service has no check or command")
+			r.errf(s.Src, obj, "add 'check: <name>' or 'command: <name>' (or 'passive: true' to submit results)", "service has no check or command")
 			continue
 		}
 		if s.Check != "" && s.Command != "" {
@@ -891,7 +959,7 @@ func (r *resolver) services() {
 		}
 		_, isCheck := r.cfg.Checks[ref]
 		_, isCmd := r.cfg.Commands[ref]
-		badRef := !isCheck && !isCmd
+		badRef := !isCheck && !isCmd && !s.Passive
 		if badRef {
 			r.errf(s.Src, obj, r.suggest(ref, r.checkOrCommandNames()), "unknown check or command %q", ref)
 		}
@@ -1229,11 +1297,40 @@ func (r *resolver) subscriptions() {
 				r.errf(s.Src, obj, "", "invalid email address %q", addr)
 			}
 		}
+		var prev time.Duration
+		for n, esc := range s.Escalate {
+			if esc == nil {
+				continue
+			}
+			tier := fmt.Sprintf("escalate[%d]", n)
+			if esc.After.D() <= 0 {
+				r.errf(s.Src, obj, "e.g. 'after: 30m': how long the problem has been unacknowledged", "%s needs 'after'", tier)
+			} else if esc.After.D() <= prev {
+				r.errf(s.Src, obj, "list the tiers in order, each later than the one before", "%s: after %s is not later than the tier before (%s)", tier, esc.After.D(), prev)
+			}
+			prev = max(prev, esc.After.D())
+			if len(esc.To) == 0 && len(esc.Webhooks) == 0 {
+				r.errf(s.Src, obj, "add 'to:' or 'webhooks:' to the tier", "%s has no recipients", tier)
+			}
+			if len(esc.To) > 0 {
+				emailSubs = true
+			}
+			for _, addr := range esc.To {
+				if !strings.Contains(addr, "@") {
+					r.errf(s.Src, obj, "", "%s: invalid email address %q", tier, addr)
+				}
+			}
+			for _, w := range esc.Webhooks {
+				if !hooks[w] {
+					r.errf(s.Src, obj, r.suggest(w, hookNames), "%s: unknown webhook %q (define it under notifications.webhooks)", tier, w)
+				}
+			}
+		}
 		for _, st := range s.States {
 			switch strings.ToUpper(st) {
-			case "OK", "RECOVERY", "WARNING", "CRITICAL", "UNKNOWN":
+			case "OK", "RECOVERY", "WARNING", "CRITICAL", "UNKNOWN", "ACK":
 			default:
-				r.errf(s.Src, obj, "use WARNING, CRITICAL, UNKNOWN, RECOVERY", "invalid state %q", st)
+				r.errf(s.Src, obj, "use WARNING, CRITICAL, UNKNOWN, RECOVERY, ACK", "invalid state %q", st)
 			}
 		}
 		for _, e := range s.Environments {
@@ -1243,6 +1340,18 @@ func (r *resolver) subscriptions() {
 		}
 		if s.Rollup == 0 && !s.RollupSet {
 			s.Rollup = r.cfg.Notifications.DefaultRollup
+		}
+		if s.Renotify == 0 && !s.RenotifySet {
+			s.Renotify = r.cfg.Notifications.DefaultRenotify
+		}
+		if s.Period != "" && r.m.TimePeriods[s.Period] == nil {
+			r.errf(s.Src, obj, r.suggest(s.Period, r.timePeriodNames()), "unknown time period %q (define it under time_periods)", s.Period)
+		}
+		if s.CatchUp && s.Period == "" {
+			r.warnf(s.Src, obj, "catch_up works with 'period:'", "catch_up has no effect without a period")
+		}
+		if s.Renotify < 0 || (s.Renotify > 0 && s.Renotify.D() < time.Minute) {
+			r.errf(s.Src, obj, "use at least 1m, or 0s for no repeats", "renotify %s is too short", s.Renotify.D())
 		}
 	}
 	if emailSubs && r.cfg.Notifications.SMTP.Host == "" {

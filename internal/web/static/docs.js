@@ -243,7 +243,7 @@
 
   const dNotify = svg(960, 300, `
     ${box(10, 115, 140, 70, 'HARD change', ['or recovery'], C.crit)}
-    ${box(180, 115, 150, 70, 'Suppress?', ['ack’d · host down'], C.mute)}
+    ${box(180, 105, 150, 90, 'Suppress?', ['ack’d · downtime', 'flapping · host down', 'unreachable · dependency'], C.mute)}
     ${box(360, 115, 170, 70, 'Match subscriptions', ['all criteria AND', 'values OR + globs'], C.vio)}
     ${line(150, 150, 178, 150, { flow: true })}${line(330, 150, 358, 150, { flow: true })}
     ${box(570, 35, 170, 70, 'Immediately', ['rollup: 0s'], C.ok)}
@@ -253,7 +253,7 @@
     ${box(790, 160, 160, 105, '⚡ Webhooks', ['webhooks: [names]', 'Slack · Teams · Discord', 'Google Chat · Mattermost', 'any JSON API'], C.pink)}
     ${line(740, 70, 788, 70, { col: 'acc' })}${arrow('M740 80 C765 80 765 200 788 200', { col: 'pink' })}
     ${arrow('M740 220 C765 220 765 85 788 85', { col: 'acc' })}${line(740, 230, 788, 230, { col: 'pink' })}
-    ${label(255, 215, 'not notified: the event', 'd-note')}${label(255, 231, 'shows the reason', 'd-note')}${arrow('M255 187 L255 201', { dashed: true })}`,
+    ${label(255, 215, 'not notified: the event', 'd-note')}${label(255, 231, 'shows the reason', 'd-note')}${arrow('M255 197 L255 203', { dashed: true })}`,
   'Every HARD change goes through suppression and subscription matching, then is sent at once or rolled up, by email and to webhooks.');
 
   const dRollup = svg(960, 170, `
@@ -263,6 +263,152 @@
     ${dot(460, 80, C.crit, 12)}${label(460, 128, 'web03 CRIT', 'd-note')}${dot(610, 80, C.ok, 12)}${label(610, 128, 'web02 OK', 'd-note')}
     ${box(770, 50, 160, 60, '1 digest', ['2 CRITICAL, 1 RECOVERY'], C.warn)}${line(720, 80, 768, 80, { col: 'warn' })}`,
   'Roll-ups collapse many changes into one digest that shows the latest state of each check.');
+
+  const dDowntime = svg(960, 210, `
+    <path class="d-arrow" d="M30 92 L650 92" style="stroke:var(--text3)"/>
+    <rect x="180" y="58" width="470" height="68" rx="14" class="d-window"/>${label(415, 46, 'downtime patch-tuesday · tue 22:00 → 02:00')}
+    ${dot(90, 92, C.crit, 11)}${label(90, 146, 'db01 CRITICAL', 'd-note')}${label(90, 162, 'notified', 'd-note')}
+    ${dot(260, 92, C.crit, 11)}${label(260, 146, 'web01 CRITICAL', 'd-note')}${label(260, 162, 'not notified', 'd-note')}
+    ${dot(400, 92, C.warn, 11)}${label(400, 146, 'web02 WARNING', 'd-note')}${label(400, 162, 'not notified', 'd-note')}
+    ${dot(540, 92, C.ok, 11)}${label(540, 146, 'web02 OK', 'd-note')}${label(540, 162, 'not notified', 'd-note')}
+    ${box(700, 58, 220, 68, 'Downtime ends', ['web01 still CRITICAL → notified'], C.crit)}${line(650, 92, 698, 92, { col: 'crit' })}`,
+  'Problems in a downtime are checked and shown, but not notified. A problem still there when it ends is notified then. db01 is not covered, so it alerts as usual.');
+
+  const dEscalate = svg(960, 200, `
+    <path class="d-arrow" d="M40 80 L900 80" style="stroke:var(--text3)"/>
+    ${label(60, 112, '0', 'd-note')}${label(300, 112, '30m', 'd-note')}${label(540, 112, '1h', 'd-note')}${label(860, 112, '2h', 'd-note')}
+    ${dot(60, 80, C.crit, 11)}${label(40, 50, 'CRITICAL → oncall (pagerduty)', 'd-lbl', 'start')}
+    ${dot(300, 80, C.warn, 11)}${label(300, 50, 'tier 1 → team lead')}
+    ${dot(540, 80, C.crit, 8)}${label(540, 50, 'repeat #2 → oncall + team lead', 'd-note')}
+    ${dot(860, 80, C.vio, 11)}${label(860, 50, 'tier 2 → ops managers')}
+    ${box(250, 136, 460, 50, 'Acknowledged or recovered?', ['no more repeats or tiers; a recovery goes to everyone who was told'], C.ok)}`,
+  'renotify: 1h with two tiers. Tiers count from the first notification, and only while nobody has acknowledged the problem.');
+
+  const dPeriod = svg(960, 230, `
+    ${label(120, 30, 'Mon')}<path class="d-arrow" d="M66 160 L174 160" style="stroke:var(--text3)"/><rect x="70" y="80" width="100" height="50" rx="8" class="d-window"/>${label(240, 30, 'Tue')}<path class="d-arrow" d="M186 160 L294 160" style="stroke:var(--text3)"/><rect x="190" y="80" width="100" height="50" rx="8" class="d-window"/>${label(360, 30, 'Wed')}<path class="d-arrow" d="M306 160 L414 160" style="stroke:var(--text3)"/><rect x="310" y="80" width="100" height="50" rx="8" class="d-window"/>${label(480, 30, 'Thu')}<path class="d-arrow" d="M426 160 L534 160" style="stroke:var(--text3)"/>${label(600, 30, 'Fri')}<path class="d-arrow" d="M546 160 L654 160" style="stroke:var(--text3)"/><rect x="550" y="80" width="100" height="50" rx="8" class="d-window"/>${label(720, 30, 'Sat')}<path class="d-arrow" d="M666 160 L774 160" style="stroke:var(--text3)"/>${label(840, 30, 'Sun')}<path class="d-arrow" d="M786 160 L894 160" style="stroke:var(--text3)"/>
+    ${label(480, 58, 'business-hours: mon-fri 08:00-18:00', 'd-note')}${label(480, 180, 'Thursday is in uk-bank-holidays, which business-hours excludes', 'd-note')}
+    ${dot(240, 150, C.crit, 9)}${label(250, 205, 'Tue 22:00 CRITICAL: not sent', 'd-note', 'end')}
+    ${arrow('M249 146 C300 130 320 96 352 86', { col: 'crit', dashed: true })}${dot(360, 82, C.crit, 9)}${label(350, 205, 'Wed 08:00: sent (catch_up)', 'd-note', 'start')}`,
+  'A subscription with period: business-hours sends only inside it. With catch_up: true, problems still open when the period begins are sent then.');
+
+  const dAck = svg(960, 220, `
+    ${box(20, 80, 160, 66, 'HARD problem', ['notified'], C.crit)}
+    ${box(250, 80, 190, 66, 'Acknowledged', ['by alice · “on it”', 'no repeats or escalation'], C.acc)}
+    ${line(180, 113, 248, 113, { flow: true })}
+    ${box(560, 10, 380, 50, 'Recovers', ['the ack ends; the recovery is sent'], C.ok)}
+    ${box(560, 70, 380, 50, 'The time is up (for: 4h)', ['ack expired; repeats resume, or it is notified now'], C.warn)}
+    ${box(560, 130, 380, 50, 'Severity changes, not sticky', ['the ack ends; the new severity is notified'], C.warn)}
+    ${box(560, 190, 380, 26, 'Removed by an operator', [], C.mute)}
+    ${arrow('M440 100 C500 100 500 35 558 35', { col: 'ok' })}${line(440, 108, 558, 95, { col: 'warn' })}
+    ${arrow('M440 120 C500 120 500 155 558 155', { col: 'warn' })}${arrow('M440 130 C480 140 500 203 558 203', {})}`,
+  'An acknowledgement lasts until the problem recovers, unless it expires, the severity changes on a non-sticky ack, or someone removes it.');
+
+  const dSelf = svg(960, 250, `
+    ${box(360, 95, 220, 70, 'IANN', ['scheduler · workers', 'notifier · state'], C.acc)}
+    ${box(20, 20, 250, 66, 'iann-health service', ['a check like any other: alerts', 'through your subscriptions'], C.ok)}
+    ${box(20, 170, 250, 66, 'GET /api/health', ['200 or 503 with reasons', 'for load balancers and probes'], C.vio)}
+    ${box(680, 20, 260, 66, 'Heartbeat', ['every: 1m, only while healthy'], C.warn)}
+    ${box(680, 170, 260, 66, "Dead man's switch", ['healthchecks.io · Cronitor', 'PagerDuty / Opsgenie heartbeat'], C.crit)}
+    ${arrow('M360 115 C320 115 310 55 272 55', { col: 'ok', flow: true })}${arrow('M360 145 C320 145 310 203 272 203', { col: 'vio', flow: true })}
+    ${arrow('M580 115 C620 115 630 55 678 55', { col: 'warn', flow: true })}${line(810, 86, 810, 168, { col: 'crit', dashed: true })}
+    ${label(880, 132, 'no ping? it alerts', 'd-note')}`,
+  'IANN watches itself three ways: a service that alerts like any check, a health endpoint for whatever sits in front of it, and a heartbeat that stops when IANN stops.');
+
+  const dMetrics = svg(960, 200, `
+    ${box(20, 60, 230, 80, 'IANN', ['GET /metrics', 'states · perfdata · internals'], C.acc)}
+    ${box(365, 60, 230, 80, 'Prometheus', ['scrapes every 30s', 'with an API token'], C.warn)}
+    ${box(710, 60, 230, 80, 'Grafana', ['contrib/grafana/', 'iann-dashboard.json'], C.ok)}
+    ${arrow('M363 100 L252 100', { col: 'warn', flow: true })}${label(308, 88, 'pull', 'd-note')}
+    ${arrow('M708 100 L597 100', { col: 'ok', flow: true })}${label(652, 88, 'PromQL', 'd-note')}
+    ${label(135, 170, 'no history kept in IANN', 'd-note')}${label(480, 170, 'history and alert rules', 'd-note')}${label(825, 170, 'graphs, from perfdata', 'd-note')}`,
+  'Prometheus pulls from IANN; Grafana reads from Prometheus. IANN keeps no time series of its own.');
+
+  const dAudit = svg(960, 260, `
+    ${box(20, 20, 220, 56, 'Web UI', ['session'], C.acc)}
+    ${box(20, 100, 220, 56, 'API · Ansible · scripts', ['token:NAME'], C.vio)}
+    ${box(20, 180, 220, 56, 'Sign-in', ['password · oidc'], C.warn)}
+    ${box(360, 90, 230, 76, 'Every change', ['who · how · from where', 'what · result'], C.ok)}
+    ${box(710, 20, 230, 56, 'data/audit.log', ['JSON lines · 10 MiB × 5'], C.acc)}
+    ${box(710, 100, 230, 56, 'Audit log page', ['admins · filters'], C.ok)}
+    ${box(710, 180, 230, 56, 'GET /api/v1/audit', ['or tail the file to a SIEM'], C.vio)}
+    ${arrow('M242 48 C300 48 300 112 358 112', { col: 'acc', flow: true })}${arrow('M242 128 L358 128', { col: 'vio', flow: true })}${arrow('M242 208 C300 208 300 144 358 144', { col: 'warn', flow: true })}
+    ${arrow('M592 112 C650 112 650 48 708 48', { col: 'ok', flow: true })}${line(825, 76, 825, 98, { col: 'acc' })}${line(825, 156, 825, 178, { col: 'acc' })}`,
+  'Everything that changes something is recorded, whichever way it came in, with the outcome. Reading is not.');
+
+  const dPassive = svg(960, 250, `
+    ${box(20, 20, 230, 60, 'Cron job · backup', ['iann submit … or curl its ping URL'], C.acc)}
+    ${box(20, 100, 230, 60, 'Any script', ['POST /api/v1/results'], C.vio)}
+    ${box(20, 180, 230, 50, 'Token or ping URL', ['results:write · one service'], C.warn)}
+    ${box(360, 60, 240, 90, 'db01/nightly-backup', ['passive: true', 'freshness: 26h'], C.ok)}
+    ${box(710, 20, 230, 60, 'Result → state', ['SOFT/HARD, notifications,', 'acks, downtime: as any check'], C.ok)}
+    ${box(710, 120, 230, 70, 'No result in 26h', ['CRITICAL (stale):', '"no result received for 26h"'], C.crit)}
+    ${arrow('M252 50 C305 50 305 90 358 90', { col: 'acc', flow: true })}${arrow('M252 130 C305 130 305 120 358 120', { col: 'vio', flow: true })}${line(135, 160, 135, 178, { col: 'warn', dashed: true })}
+    ${arrow('M602 90 C655 90 655 50 708 50', { col: 'ok', flow: true })}${arrow('M602 125 C655 125 655 155 708 155', { col: 'crit', dashed: true })}
+    ${label(480, 185, 'IANN runs nothing', 'd-note')}`,
+  'A passive service is fed from outside. Freshness turns silence into an alert: a job that stopped running is a problem too.');
+
+  const dHistory = svg(960, 220, `
+    ${box(20, 70, 200, 70, 'Engine', ['state changes · acks', 'notifications · config'], C.acc)}
+    ${box(320, 20, 300, 60, 'data/history/events-2026-12-31.jsonl', ['one file a day, appended'], C.ok)}
+    ${box(320, 120, 300, 60, 'data/history/downtime-….jsonl', ['objects entering and leaving downtime'], C.ok)}
+    ${box(720, 20, 220, 60, 'Events page · /api/events', ['filters over the whole history'], C.vio)}
+    ${box(720, 120, 220, 60, 'Older than 400d', ['deleted (history_retention)'], C.crit)}
+    ${arrow('M222 95 C270 95 270 50 318 50', { col: 'acc', flow: true })}${arrow('M222 115 C270 115 270 150 318 150', { col: 'acc', flow: true })}
+    ${arrow('M622 50 L718 50', { col: 'vio', flow: true })}${arrow('M622 150 L718 150', { col: 'crit', dashed: true })}`,
+  'Every event is appended to a file for its day. Nothing is rewritten; old days are deleted after the retention period.');
+
+  const seg = (sx, w, col, t, o = '') => `<rect x="${sx}" y="40" width="${w}" height="34" rx="3" fill="${col}" ${o}/>${t ? label(sx + w / 2, 96, t, 'd-lbl') : ''}`;
+  const dReport = svg(960, 270, `
+    ${label(20, 62, 'web01/http', 'd-lbl', 'start')}
+    ${seg(140, 120, C.ok, 'OK 2h')}${seg(260, 30, C.crit, '30m')}${seg(290, 120, C.mute, 'downtime 2h', 'opacity=".55" stroke-dasharray="5 4" stroke="var(--text3)"')}${seg(410, 330, C.ok, 'OK 5h30m')}
+    ${label(140, 30, '10 hours ago', 'd-lbl', 'start')}${label(740, 30, 'now', 'd-lbl', 'end')}
+    ${arrow('M440 112 C440 150 300 140 300 172', { col: 'acc', flow: true })}${arrow('M560 112 C560 150 700 140 700 172', { col: 'mute', dashed: true })}
+    ${box(140, 174, 320, 76, 'Counted: 8h (out of downtime, with results)', ['OK 7h30m = availability 93.75%', 'CRITICAL 30m = 6.25%'], C.acc)}
+    ${box(560, 174, 300, 76, 'Shown apart, not counted', ['downtime 2h', 'no data (before the history, never checked)'], C.mute)}`,
+  'Availability is the share of counted time in OK. Downtime and time without results are reported separately.');
+
+  const dBackup = svg(960, 230, `
+    ${box(20, 20, 250, 80, 'Configuration directory', ['iann.yaml, conf.d/*.yaml', 'theme CSS, keys inside it'], C.acc)}
+    ${box(20, 120, 250, 90, 'Data directory', ['users, tokens, state, downtimes', 'history/, audit.log, ssh/ (key, trust)', 'not sessions.json'], C.vio)}
+    ${box(360, 65, 230, 100, 'iann backup', ['iann-backup-HOST-DATE.tar.gz', 'manifest.json first', 'mode 0600'], C.ok)}
+    ${box(680, 65, 260, 100, 'iann restore -to DIR', ['checks versions and targets', 'before writing anything', 'then: iann validate, iann serve'], C.warn)}
+    ${arrow('M272 60 C315 60 315 100 358 100', { col: 'acc', flow: true })}${arrow('M272 165 C315 165 315 130 358 130', { col: 'vio', flow: true })}
+    ${arrow('M592 115 L678 115', { col: 'ok', flow: true })}`,
+  'One file holds everything IANN needs to start again elsewhere. Files the configuration names outside its directory are listed, not copied.');
+
+  const dScale = svg(960, 210, `
+    ${box(20, 60, 190, 90, 'Scheduler', ['every 250 ms: due checks', 'into the queue'], C.acc)}
+    ${box(280, 60, 190, 90, 'Queue', ['workers × 4 slots', 'full: checks wait'], C.warn)}
+    ${box(540, 60, 190, 90, 'server.workers', ['each runs one check', 'at a time'], C.ok)}
+    ${box(800, 30, 140, 60, 'state.json', ['every 30 s'], C.vio)}
+    ${box(800, 120, 140, 60, 'Browsers', ['changes, 2×/s'], C.vio)}
+    ${arrow('M212 105 L278 105', { col: 'acc', flow: true })}${arrow('M472 105 L538 105', { col: 'warn', flow: true })}
+    ${arrow('M732 90 C765 90 765 60 798 60', { col: 'vio' })}${arrow('M732 120 C765 120 765 150 798 150', { col: 'vio', flow: true })}`,
+  'Throughput is workers ÷ check time. When the queue stays full, checks start late: raise server.workers.');
+
+  const dFlap = svg(960, 250, `
+    <rect x="330" y="22" width="320" height="168" rx="12" class="d-window"/>${label(490, 44, 'flapping: state changes are not notified')}
+    <path class="d-arrow" d="M60 190 L900 190" style="stroke:var(--text3)"/>
+    <path class="d-arrow dashed" d="M60 126 L900 126" style="stroke:${C.warn}"/>${label(66, 120, 'high 20% → starts', 'd-note', 'start')}
+    <path class="d-arrow dashed" d="M60 174 L900 174" style="stroke:${C.ok}"/>${label(66, 168, 'low 5% → stops', 'd-note', 'start')}
+    <path class="d-arrow" d="M60 188 C150 186 220 170 330 126 S430 50 480 62 S600 150 650 174 S800 188 900 188" style="stroke:${C.acc}"/>
+    ${dot(330, 126, C.warn, 9)}${label(330, 214, '"started flapping"', 'd-note')}${label(330, 230, 'notified once', 'd-note')}
+    ${dot(650, 174, C.ok, 9)}${label(650, 214, '"stopped flapping"', 'd-note')}${label(650, 230, 'notified with the current state', 'd-note')}
+    ${label(900, 210, 'time →', 'd-note', 'end')}${label(66, 40, '% of recent results that changed state', 'd-note', 'start')}`,
+  'Flapping starts when the share of state changes reaches the high threshold and stops only below the low one, so a check near the line doesn\'t switch on and off.');
+
+  const dDeps = svg(960, 300, `
+    ${box(20, 115, 150, 66, 'core-sw1', ['CRITICAL · alerts'], C.crit)}
+    ${box(250, 40, 170, 66, 'rack-sw', ['parents: [core-sw1]'], C.mute, { dashed: true })}
+    ${box(250, 190, 170, 66, 'db01', ['parents: [core-sw1]'], C.mute, { dashed: true })}
+    ${box(500, 40, 170, 66, 'web01', ['parents: [rack-sw]'], C.mute, { dashed: true })}
+    ${box(500, 190, 170, 66, 'db01/postgres', ['service on db01'], C.mute, { dashed: true })}
+    ${box(750, 190, 190, 66, 'web01/app', ['depends_on: [db01/postgres]'], C.mute, { dashed: true })}
+    ${arrow('M170 140 C210 140 210 73 248 73', { col: 'crit' })}${arrow('M170 156 C210 156 210 223 248 223', { col: 'crit' })}
+    ${line(420, 73, 498, 73, { col: 'crit' })}${line(420, 223, 498, 223, { dashed: true })}${line(670, 223, 748, 223, { dashed: true })}
+    ${label(460, 62, 'unreachable', 'd-note')}${label(710, 212, 'dependency', 'd-note')}
+    ${label(480, 290, 'Dashed: failing too, but not notified. Their events say why, and the Problems page lists them under core-sw1.', 'd-note')}`,
+  'When core-sw1 goes down only it alerts. Everything reached through it is unreachable, and a service that depends on one of those waits for it.');
 
   const dReload = svg(960, 240, `
     ${box(20, 85, 170, 66, 'You save a file', ['conf.d/web.yaml'], C.vio)}
@@ -418,7 +564,24 @@ docker logs iann           # first start prints the admin password
       ${dStateMachine}
       ${dTimeline}
       <p>Severity order for “worst of” roll-ups: <b>CRITICAL &gt; UNKNOWN &gt; WARNING &gt; PENDING &gt; OK</b>. Timeouts count as CRITICAL. Exit codes other than 0–3 count as UNKNOWN and come with a hint.</p>
-      ${callout('info', '<b>Acknowledge</b> a problem to show who is handling it. It stops alerting until it recovers. If a <b>host is down</b>, its services are grouped under it and don\'t alert separately. Both are marked <b>not notified</b> in the event log (see <a href="#/docs/notifications">Notifications</a>).')}` },
+      ${callout('info', '<b>Acknowledge</b> a problem to show who is handling it. It stops alerting until it recovers, or for a time you choose (see <a href="#/docs/acknowledging">Acknowledgements</a>). If a <b>host is down</b>, its services are grouped under it and don\'t alert separately; the same goes for hosts behind a failed switch and services whose <a href="#/docs/dependencies">dependencies</a> fail. They are marked <b>not notified</b> in the event log (see <a href="#/docs/notifications">Notifications</a>).')}` },
+    { id: 'acknowledging', title: 'Acknowledgements & comments', html: `
+      <p><b>Acknowledge</b> a problem to tell everyone you are on it: its alerts, repeats and escalation stop, and the problem shows <span class="tag">✓ ack'd by alice</span>. Operators and admins can acknowledge from a check's page, or tick several on the Problems, Hosts or Services page and use the buttons at the top (acknowledge, comment, schedule downtime, recheck).</p>
+      ${dAck}
+      ${table(['Option', 'Means'], [
+        ['Comment', 'Shown with the ack, in the event log and in ACK notifications'],
+        ['For', '<i>Until it recovers</i> (the default), or 1h, 4h, 8h, 1d. When the time is up the ack ends (<i>acknowledgement expired</i>): repeats and escalation resume, and a problem nobody was told about is notified then (<i>still CRITICAL after its acknowledgement expired</i>)'],
+        ['Keep it if the severity changes', 'On (sticky, the default): the ack covers WARNING and CRITICAL alike. Off: a change from WARNING to CRITICAL (or back) ends the ack, and the new severity is notified'],
+      ])}
+      <p><b>Tell the team who took it.</b> Subscriptions that list <code>ACK</code> in <code>states</code> are sent <i>ACKNOWLEDGED: db01 by alice</i> with the comment. Webhook alerts have <code>state: ACKNOWLEDGED</code>, <code>by</code> and <code>comment</code>, and the PagerDuty example in <a href="#/docs/notifications">Notifications</a> acknowledges the incident. Escalation tiers already told about the problem hear it too. Subscriptions without <code>states</code> don't get acks: list <code>ACK</code> to opt in.</p>
+      ${code(`
+notifications:
+  subscriptions:
+    - name: oncall-channel
+      webhooks: [ops-slack]
+      states: [CRITICAL, RECOVERY, ACK]   # who took it, as well as the problem
+`)}
+      <p><b>Comments</b> are notes on a host or service that don't depend on a problem, such as <i>replaced the PSU</i> or <i>owned by the payments team</i>. Operators and admins add them in the <b>Comments</b> card of a check's page. They are kept with the check across recoveries (the 50 newest), shown to everyone who can see it, and logged (<b>Comments</b> on the Events page). Through the API: <code>POST /api/action</code> with <code>{"action": "comment", "keys": ["web01"], "comment": "…"}</code>, or <code>"ack"</code> with <code>"expires": "4h"</code> and <code>"sticky": false</code>.</p>` },
     { id: 'config', title: 'Configuration model', html: `
       <p>Configuration is YAML. Put it all in <code>iann.yaml</code>, or split it across files with <code>include: [conf.d/*.yaml]</code>. A directory works too. Lists and maps from all files are merged. The <code>server</code>, <code>defaults</code> and <code>ssh</code> sections may appear in only one file.</p>
       ${dModel}
@@ -567,7 +730,7 @@ host_groups:
         ['<code>tls</code>', 'server', 'host, port, warn_days, crit_days, server_name'],
         ['<code>dns</code>', 'server', 'name, server, expect (comma-separated IPs)'],
         ['<code>connection</code>', 'server', 'logs in through the host\'s <a href="#/docs/connections">connection</a> and runs a trivial command; <code>ssh</code> is another name for it'],
-        ['<code>dummy</code>', 'server', 'state (OK/WARNING/CRITICAL/UNKNOWN/random), output'],
+        ['<code>dummy</code>', 'server', 'state (OK/WARNING/CRITICAL/UNKNOWN/random), output; delay (e.g. <code>200ms</code>, up to 1m: simulates a slow check); with <code>random</code>: problem_pct (how often it is not OK; 14), warn_output, crit_output'],
         ['<code>disk</code>', 'host', 'path (comma-separated, or <code>all</code> for every local filesystem), exclude (globs, with <code>all</code>), warn, crit (% used; 80 / 90)'],
         ['<code>inodes</code>', 'host', 'like disk, for inodes (df -i). Filesystems without an inode limit are skipped.'],
         ['<code>load</code>', 'host', 'warn, crit as "l1,l5,l15"; per_cpu (default true)'],
@@ -856,21 +1019,44 @@ notifications:
       environments: [prod]
       states: [CRITICAL, RECOVERY]
       rollup: 0s               # page immediately
+      renotify: 30m            # and again every 30 minutes until someone acks it
     - name: db-team
       to: [dba@example.com]
       host_groups: [databases]
       services: ["postgres*", "*/disk"]
       rollup: 15m
 `)}
-      <p>Match criteria: <code>environments</code>, <code>hosts</code>, <code>host_groups</code>, <code>services</code>, <code>service_groups</code>, <code>namespaces</code> (Kubernetes), <code>states</code> (WARNING, CRITICAL, UNKNOWN, RECOVERY). Every user can also manage their own subscriptions under <b>Notifications</b>. These go to their profile email and are limited to the environments they can see.</p>
+      <p>Match criteria: <code>environments</code>, <code>hosts</code>, <code>host_groups</code>, <code>services</code>, <code>service_groups</code>, <code>namespaces</code> (Kubernetes), <code>states</code> (WARNING, CRITICAL, UNKNOWN, RECOVERY, and ACK for <a href="#/docs/acknowledging">acknowledgements</a>, which only go to subscriptions that list it). Every user can also manage their own subscriptions under <b>Notifications</b>. These go to their profile email and are limited to the environments they can see.</p>
       <p><b>Roll-up:</b> <code>rollup: 5m</code> collects a subscription's alerts and sends one digest when the window closes. <code>rollup: 0s</code> sends every alert as soon as it happens. Leave <code>rollup</code> out to use <code>notifications.default_rollup</code>. Digests still waiting are sent when IANN shuts down.</p>
+      <h3>Escalation</h3>
+      <p>When nobody responds, tell more people. Each tier of <code>escalate</code> adds recipients once the problem has been notified for <code>after</code> and is still not acknowledged.</p>
+      ${dEscalate}
+      ${code(`
+notifications:
+  subscriptions:
+    - name: oncall
+      webhooks: [pagerduty]
+      renotify: 1h
+      escalate:
+        - after: 30m                 # still unacknowledged after 30 minutes
+          to: [team-lead@example.com]
+        - after: 2h
+          webhooks: [ops-managers-teams]
+`)}
+      <p>A tier gets the problem once when it is reached, with <i>unacknowledged for 30m</i> in the subject (and <code>escalation: 1</code> in webhook alerts). After that it also gets the subscription's repeats. <b>Acknowledging stops the escalation</b>, and so do a downtime, flapping or a blocked problem, as for repeats. When the problem recovers, the recovery goes to every tier it reached (if the subscription's <code>states</code> include RECOVERY). Tiers are listed in order, each with a later <code>after</code>. Escalation is set in the configuration only, not on users' own subscriptions. After a restart, tiers whose time had already passed aren't sent again, and a recovery goes only to the tiers reached since the restart.</p>
+      <p><b>Repeats:</b> <code>renotify: 30m</code> sends a HARD problem again every 30 minutes until it is acknowledged or recovers. Repeats stop while the problem is in a downtime, flapping, unreachable or waiting for a dependency or its host, and resume afterwards. The subject ends with <code>#2</code>, <code>#3</code>…, and webhooks get the number in each alert's <code>notification</code> field. Repeats count from when the problem was first notified (a change from WARNING to CRITICAL starts again at #1). After a restart IANN waits for the next repeat that is due rather than catching up. <code>notifications.default_renotify</code> sets it for subscriptions that don't, and <code>renotify: 0s</code> turns it off for one. The default is never.</p>
       <h3>When IANN stays silent</h3>
-      <p>Before matching subscriptions, IANN decides whether a HARD change should be sent at all. Only HARD changes are notified: SOFT changes never are, and neither is a new check's first OK result. Recoveries are always sent. A problem is held back when:</p>
+      <p>Before matching subscriptions, IANN decides whether a HARD change should be sent at all. Only HARD changes are notified: SOFT changes never are, and neither is a new check's first OK result. A recovery is sent only if its problem was notified. A problem is held back when:</p>
       ${table(['Reason', 'Shown as', 'When'], [
         ['<code>acked</code>', 'not notified · acknowledged', 'Someone acknowledged the problem. It stays silent until it recovers'],
+        ['<code>downtime</code>', 'not notified · downtime', 'The host or service is in a <a href="#/docs/downtime">downtime</a>. A recovery is sent only if the problem had been notified before the downtime'],
+        ['<code>flapping</code>', 'not notified · flapping', 'The check keeps changing state. <a href="#/docs/flapping">Flapping</a> says when the alerts pause and resume'],
+        ['<code>unreachable</code>', 'not notified · unreachable', 'Every parent of the host is down. The <a href="#/docs/dependencies">parent\'s</a> alert covers it'],
+        ['<code>dependency</code>', 'not notified · dependency down', 'Something in the service\'s <code>depends_on</code> is failing, and its alert covers it'],
         ['<code>host_down</code>', 'not notified · host down', 'The service\'s host is down (HARD CRITICAL). The host\'s own alert covers it'],
+        ['<code>not_notified</code>', 'not notified · never notified', 'A recovery of a problem nobody was told about'],
       ])}
-      <p>The state change is still recorded in the <b>Events</b> log, marked <b>not notified</b> with the reason. Choose <b>Not notified</b> on the Events page to list them all. The reason is in the <code>suppressed</code> field of events from <code>/api/events</code>.</p>
+      <p>The state change is still recorded in the <b>Events</b> log, marked <b>not notified</b> with the reason. Choose <b>Not notified</b> on the Events page to list them all. When the reason goes away (the downtime ends, the parent or the dependency recovers, the host comes back) and the problem is still there, it is notified then. Acknowledged problems stay silent until they recover. The reason is in the <code>suppressed</code> field of events from <code>/api/events</code>.</p>
       ${callout('info', 'Every delivery attempt is written to the <b>Events</b> log, including failures with the SMTP or HTTP error, so you can always see why an alert didn\'t arrive.')}
       <h3>Webhooks: Slack, Teams, Discord, Google Chat and more</h3>
       <p>Define each endpoint once under <code>notifications.webhooks</code>, then add <code>webhooks: [NAME]</code> to any subscription. The subscription's matching, states and roll-up apply exactly as for email; <code>to</code> is optional when a subscription has webhooks.</p>
@@ -889,7 +1075,7 @@ notifications:
       body: |
         {
           "routing_key": {{env "IANN_PAGERDUTY_KEY" | json}},
-          "event_action": {{if eq .Worst "RECOVERY"}}"resolve"{{else}}"trigger"{{end}},
+          "event_action": {{if eq .Worst "RECOVERY"}}"resolve"{{else if eq .Worst "ACKNOWLEDGED"}}"acknowledge"{{else}}"trigger"{{end}},
           "dedup_key": {{json (index .Alerts 0).Key}},
           "payload": {
             "summary": {{json .Title}},
@@ -918,17 +1104,146 @@ notifications:
       ])}
       <h3>Webhook fields</h3>
       ${ref([['name', 'string', '', 'Subscriptions refer to it'], ['type', 'enum', 'generic', 'slack | teams | discord | google_chat | mattermost | generic'], ['url / url_env', 'string', '', 'The endpoint, or the environment variable holding it. Use url_env: these URLs are secrets'], ['headers', 'map', '', 'Extra HTTP headers. Values may use ${NAME} for environment variables'], ['timeout', 'duration', '10s', 'Per attempt'], ['method', 'enum', 'POST', 'generic only: POST | PUT | PATCH'], ['body', 'template', 'JSON', 'generic only: Go template for the request body'], ['content_type', 'string', 'application/json', 'generic only']])}
-      <p><b>The generic message</b>, sent as JSON when there is no <code>body</code> and available in a body template: <code>.Title</code> (the email subject), <code>.Summary</code>, <code>.Server</code>, <code>.Subscription</code>, <code>.Worst</code> (most severe state), <code>.Count</code>, <code>.Link</code>, <code>.Test</code> and <code>.Alerts</code>. Each alert has <code>.Key .Kind .Host .Service .Environment .State .Previous .Output .Hint .ErrorKind .Link .NotesURL .Changes .Time</code>. <code>.State</code> is CRITICAL, WARNING, UNKNOWN or RECOVERY. Template functions: <code>json</code> (encode safely; use it for every string), <code>env</code>, <code>upper</code>, <code>lower</code>, <code>truncate N</code>.</p>
+      <p><b>The generic message</b>, sent as JSON when there is no <code>body</code> and available in a body template: <code>.Title</code> (the email subject), <code>.Summary</code>, <code>.Server</code>, <code>.Subscription</code>, <code>.Worst</code> (most severe state), <code>.Count</code>, <code>.Link</code>, <code>.Test</code> and <code>.Alerts</code>. Each alert has <code>.Key .Kind .Host .Service .Environment .State .Previous .Output .Hint .ErrorKind .Link .NotesURL .Changes .Notification .Escalation .Time</code>. <code>.Notification</code> is 1 for the first notification of a problem and 2, 3… for <a href="#/docs/notifications">repeats</a>. <code>.State</code> is CRITICAL, WARNING, UNKNOWN or RECOVERY. Template functions: <code>json</code> (encode safely; use it for every string), <code>env</code>, <code>upper</code>, <code>lower</code>, <code>truncate N</code>.</p>
       <p><b>Delivery:</b> chat formats show up to 10 alerts and count the rest. Network errors, HTTP 429 and 5xx are retried twice (honouring <code>Retry-After</code>); other errors are not. Errors in the Events log never include the URL. Admins can send a test message from the <b>Notifications</b> page. Webhooks are set in the configuration only; personal subscriptions in the UI are email.</p>
       ${callout('warn', '⚠ With a roll-up, one message covers several alerts. Services that track incidents by key, like PagerDuty, should use <code>rollup: 0s</code> so each message is a single alert.')}` },
+    { id: 'time-periods', title: 'Time periods', html: `
+      <p>Not every alert should wake someone up. A <b>time period</b> names the times a subscription may send: business hours, a night shift, weekends. Outside it, the subscription stays quiet.</p>
+      ${dPeriod}
+      ${code(`
+time_periods:
+  - name: business-hours
+    schedule: ["mon-fri 08:00-18:00"]
+    timezone: Europe/London
+    exclude: [uk-bank-holidays]
+  - name: uk-bank-holidays
+    dates: ["2026-12-25", "2026-12-28", "2027-01-01"]
+notifications:
+  subscriptions:
+    - name: email-team
+      to: [team@example.com]
+      period: business-hours
+      catch_up: true         # at 08:00, send what is still broken
+`)}
+      ${table(['Field', 'Means'], [
+        ['<code>schedule</code>', 'Weekly windows, written as in <a href="#/docs/downtime">downtimes</a>: <code>daily 00:00-24:00</code>, <code>mon-fri 08:00-18:00</code>, <code>sat,sun 10:00-16:00</code>, <code>fri 22:00-06:00</code> (past midnight)'],
+        ['<code>dates</code>', 'Whole days, <code>YYYY-MM-DD</code>, in the period\'s time zone'],
+        ['<code>exclude</code>', 'Other time periods to take out, such as holidays. They can exclude others in turn (loops are errors)'],
+        ['<code>timezone</code>', 'An IANA name such as <code>Europe/London</code>. Default: the server\'s'],
+      ])}
+      <p><b>On a subscription</b>, <code>period: business-hours</code> means it sends only inside the period: new problems, recoveries, repeats and escalation tiers alike. Each alert it holds back is logged on the Events page (<i>not sent to email-team (outside time period business-hours)</i>), so a missing alert can be explained. With <code>catch_up: true</code>, problems that are still open (HARD, notified, not acknowledged) when the period begins are sent in one message. Other subscriptions aren't affected. A night-shift pager without a period still gets everything.</p>
+      <p>Users can choose a time period for their own subscriptions under <b>Notifications</b>, as quiet hours: only the periods in the configuration are offered.</p>` },
+    { id: 'downtime', title: 'Downtime', html: `
+      <p>A <b>downtime</b> is planned maintenance: patching, a reboot, a migration. Hosts and services in a downtime are still checked and shown, marked <span class="tag">🔧 downtime</span>, but their problems are <b>not notified</b>. They don't count as unhandled problems. Every downtime starting and ending is written to the <b>Events</b> log.</p>
+      ${dDowntime}
+      ${table(['What happens', 'In a downtime'], [
+        ['A problem starts, or gets worse', 'Not notified. The event log marks it <i>not notified · downtime</i>'],
+        ['It recovers, and nobody was told about it', 'Not notified'],
+        ['It recovers, and it was notified before the downtime started', 'The recovery is sent, so a ticket or incident the alert opened is closed'],
+        ['The downtime ends with a HARD problem nobody was told about', 'It is notified then, as <i>still CRITICAL after downtime NAME</i>. Acknowledged problems and services on a down host stay silent as usual'],
+      ])}
+      <h3>Recurring and planned downtimes</h3>
+      <p>Put them in the configuration, or add them with the <a href="#/docs/api">configuration API</a> or the <code>iann.iann.downtime</code> Ansible module. A downtime is <b>recurring</b> (<code>schedule</code>) or <b>one-off</b> (<code>start</code> and <code>end</code>).</p>
+      ${code(`
+downtimes:
+  - name: patch-tuesday
+    host_groups: [web]               # these hosts and their services
+    schedule: "tue 22:00-02:00"      # every Tuesday night, past midnight
+    timezone: Europe/London
+    comment: Monthly patching
+  - name: backups
+    services: ["*/disk-io", "db*/postgres"]
+    schedule: ["daily 01:00-01:30", "sun 03:00-05:00"]
+  - name: datacentre-move
+    environments: [staging]
+    start: "2027-02-06 08:00"
+    end: "2027-02-07 20:00"
+`)}
+      ${table(['schedule', 'Means'], [
+        ['<code>daily 01:00-02:00</code>', 'Every day from 01:00 to 02:00'],
+        ['<code>mon-fri 12:00-13:00</code>', 'Weekdays. Ranges and lists of days: <code>sat,sun</code>, <code>fri-mon</code>'],
+        ['<code>tue 22:00-02:00</code>', 'An end before the start runs past midnight: Tuesday 22:00 to Wednesday 02:00'],
+        ['<code>sun 00:00-24:00</code>', 'All of Sunday'],
+        ['<code>[daily 01:00-01:30, sun 03:00-05:00]</code>', 'A list: any of the windows. Windows that touch count as one'],
+      ])}
+      <p><b>What a downtime covers.</b> Every criterion you give must match, and lists and globs work as in subscriptions. <code>hosts</code> and <code>host_groups</code> cover those hosts <b>and their services</b> (set <code>include_services: false</code> for the host checks only). <code>services</code> (<code>"name"</code> or <code>"host/service"</code>) and <code>service_groups</code> cover services only. With both, a downtime covers those services on those hosts. <code>environments</code> narrows any of them, or on its own covers a whole environment. Times are in <code>timezone</code> (an IANA name), or the IANN server's time zone. <code>iann validate</code> rejects bad schedules, a start after the end and unknown time zones, and warns about a one-off downtime that has ended.</p>
+      <h3>Ad hoc: "silence web01 for two hours"</h3>
+      <p>Operators and admins can schedule a downtime from a host's or a service's page, from a host group's or service group's page (for the members you can see: hosts with their services, or the services), or for several at once by ticking them on the <b>Problems</b>, <b>Hosts</b> or <b>Services</b> page (<b>Schedule downtime</b>). The <b>Downtimes</b> page lists every downtime in effect and to come, and ends an ad-hoc one early. Ending a downtime early notifies problems nobody was told about. Ad-hoc downtimes are kept in <code>data/downtimes.json</code>, not in the configuration.</p>
+      ${code(`
+iann downtime add web01 web02 -for 2h -comment "kernel update"
+iann downtime add db01/postgres -until "2027-01-05 02:00"
+iann downtime list
+iann downtime remove 3f9a1c2b7d4e
+`)}
+      <p>The same through the API, with an operator's or admin's <a href="#/docs/api">API token</a>: <code>POST /api/downtimes</code> with <code>{"keys": ["web01"], "duration": "2h", "comment": "reboot"}</code> (or <code>"end"</code> instead of <code>"duration"</code>; <code>"start"</code> defaults to now; <code>"include_services": false</code> for the host check only), <code>GET /api/downtimes</code> and <code>DELETE /api/downtimes/ID</code>. Keys are host names and <code>host/service</code> keys. Users limited to some environments can only schedule downtimes on, and see downtimes of, what they can see.</p>` },
+    { id: 'flapping', title: 'Flapping', html: `
+      <p>A check that keeps going between OK and a problem (a congested link, a full queue, a timeout set too tight) would send an alert on every change. IANN notices this and <b>pauses its alerts</b> until it settles.</p>
+      ${dFlap}
+      <p>After each result IANN looks at the check's last 21 results and works out how many changed state, giving recent changes more weight than old ones (0.8 for the oldest, 1.2 for the newest). With fewer than 10 results it doesn't decide.</p>
+      ${table(['When', 'What happens'], [
+        ['The share reaches <code>flap_threshold_high</code> (20%)', 'The check is <b>flapping</b>, tagged <span class="tag warn">⇅ flapping</span>. The state change that started it is notified, saying <i>started flapping: alerts pause until it settles</i>. A <code>flapping</code> event is logged'],
+        ['While flapping', 'Changes are shown and logged but not notified (reason <code>flapping</code>)'],
+        ['The share falls below <code>flap_threshold_low</code> (5%)', 'It stops flapping. If "started flapping" was sent, IANN sends <i>stopped flapping</i> with the current state: a recovery when it is OK, the problem when it is not. If not (it started in a downtime, say), a problem still there is notified as usual'],
+      ])}
+      ${code(`
+defaults:
+  flap_threshold_high: 25    # % of state changes that starts flapping (default 20)
+  flap_threshold_low: 10     # % below which it stops (default 5)
+checks:
+  ping-wan:
+    command: ping
+    flap_detection: false    # this one should alert on every change
+services:
+  - name: queue
+    hosts: [mq01]
+    command: tcp
+    args: { port: 5672 }
+    flap_detection: false    # or per service
+`)}
+      <p>The object page shows the share of state changes under <b>State changes</b>, and <b>Flapping</b> on the Events page lists when checks started and stopped. A flapping problem still counts as unhandled: it is a real problem, only a noisy one.</p>` },
+    { id: 'dependencies', title: 'Dependencies', html: `
+      <p>When a router, a switch or a hypervisor fails, everything behind it fails too. Tell IANN how things depend on each other and it alerts <b>once, for the cause</b>, and marks the rest as a consequence.</p>
+      ${dDeps}
+      ${code(`
+hosts:
+  - name: core-sw1
+    address: 10.0.0.1
+  - name: rack-sw
+    address: 10.0.1.1
+    parents: [core-sw1]              # reached through core-sw1
+  - name: db01
+    address: 10.0.2.21
+    parents: [core-sw1]
+host_groups:
+  - name: web
+    members: ["web*"]
+    parents: [rack-sw]               # every web host is reached through rack-sw
+services:
+  - name: postgres
+    hosts: [db01]
+    command: tcp
+    args: { port: 5432 }
+  - name: app
+    host_groups: [web]
+    command: http
+    args: { url: "http://$HOSTADDRESS$/health" }
+    depends_on: [db01/postgres]      # the app can't work without the database
+`)}
+      ${table(['Field', 'Means'], [
+        ['<code>parents</code> (hosts, host groups)', 'The hosts this one is reached through. A host whose parents are <b>all</b> down (HARD CRITICAL) is <b>unreachable</b>: when its own check fails it is tagged <span class="tag">unreachable · core-sw1 down</span> and doesn\'t alert, and neither do its services. With two parents, one up is enough to reach it. Parents of parents work: the tag names the highest one that is down. A host without a host check of its own (<code>check: none</code>) is unreachable as soon as its parents are down'],
+        ['<code>depends_on</code> (services)', 'What a service needs: <code>"postgres"</code> (a service on the same host), <code>"db01/postgres"</code>, or a host name (its host check). While any of them is a HARD problem, the service doesn\'t alert and is tagged <span class="tag">depends on db01/postgres</span>'],
+      ])}
+      <p><b>When the cause is fixed</b>, IANN checks the hosts and services that depend on it straight away instead of waiting for their interval. Anything still failing that nobody was told about is notified then (<i>still CRITICAL now that it can be reached</i>). The same happens when a host comes back and one of its services is still down. Recoveries are only sent for problems that were notified, so nothing reports "OK" about a problem it never mentioned.</p>
+      <p>On the <b>Problems</b> page, problems with a cause are listed under it, and they don't count as unhandled. A host's page shows its parents and what it reaches, and a service's page shows what it depends on. <code>iann validate</code> rejects unknown names, a host that is its own parent, and loops (<i>parent loop: a → b → a</i>).</p>` },
     { id: 'users', title: 'Users & permissions', html: `
       ${table(['Permission', 'viewer', 'operator', 'admin'], [
         ['View dashboards, hosts, services, events', '✓', '✓', '✓'],
         ['Manage own profile & subscriptions', '✓', '✓', '✓'],
-        ['Acknowledge, recheck, run checks now', '', '✓', '✓'],
+        ['Acknowledge, comment, recheck, run checks now', '', '✓', '✓'],
+        ['Schedule and end downtimes (not the ones in the configuration)', '', '✓', '✓'],
         ['Test SSH connections, view configuration', '', '✓', '✓'],
         ['Approve host keys, install SSH keys', '', '', '✓'],
-        ['Reload config, send test emails and webhooks, manage users', '', '', '✓'],
+        ['Reload config, send test emails and webhooks, manage users, read the audit log', '', '', '✓'],
         ['Add, test and remove Kubernetes clusters', '', '', '✓'],
         ['Discover, register and remove hosts with the host wizard', '', '', '✓'],
         ['Add, change and delete host groups, services and service groups in the UI', '', '', '✓'],
@@ -1005,6 +1320,20 @@ auth:
       ${dAPI}
       <h3>API tokens</h3>
       <p>Scripts and Ansible sign in with an <b>API token</b>. Create one on <a href="#/profile">your profile page</a> (<b>API tokens</b>) or with <code>iann token create USER -name ansible -expires 90d</code>; it is shown once. Send it as <code>Authorization: Bearer iann_…</code>. A token acts as its user, with that user's role and environments at the time it is used, so changing configuration needs an <b>admin</b>'s token. Tokens are stored hashed (<code>data/tokens.json</code>), can expire, are listed with when they were last used, and can be revoked on the profile page, with <code>iann token revoke ID</code>, or by an admin (<code>DELETE /api/tokens/ID</code>). Deleting or disabling the user stops their tokens. A token can't create tokens.</p>
+      <h3>Token scopes</h3>
+      <p>A token can be limited to less than its user may do, so a leaked cron-job token can't change the configuration. Tick scopes when you create it on the profile page, or pass <code>-scopes</code> to <code>iann token create</code>. A token with no scopes may do everything its user may; tokens made before scopes existed work as before. The user's role still applies: a <code>config:write</code> token of a viewer can't change anything.</p>
+      ${table(['Scope', 'Allows'], [
+        ['<code>read</code>', 'Every GET: states, events, configuration, downtimes, <code>/metrics</code>'],
+        ['<code>results:write</code>', 'Submitting passive check results, and nothing else. Not even reading, so the token reveals nothing'],
+        ['<code>actions:write</code>', 'Acknowledge, comment, recheck, run a check, schedule and end downtimes (<code>/api/action</code>, <code>/api/downtimes</code>), and read'],
+        ['<code>config:write</code>', 'Change and reload the configuration (<code>/api/v1/config</code>, the UI\'s objects, host registration, Kubernetes clusters), and read. Enough for the Ansible collection, except its <code>user</code> module'],
+        ['<code>admin</code>', 'Everything the user may do, as no scopes: users, tokens, SSH host keys, notification tests'],
+      ])}
+      ${code(`
+iann token create prometheus -name scrape -scopes read -expires 1y
+iann token create backup -name cron -scopes results:write -expires never
+`)}
+      <p>A request outside the token's scopes gets <code>403</code> with the scopes it has and the one it needed.</p>
       <h3>Endpoints</h3>
       ${table(['Request', 'Does'], [
         ['<code>GET /api/v1/config</code>', 'Every kind and section: how many objects, how many the API manages, where sections are set'],
@@ -1015,7 +1344,7 @@ auth:
         ['<code>DELETE /api/v1/config/KIND/NAME</code>', 'Delete it; already absent is <code>changed: false</code>. A deleted group is also dropped from references in the file'],
         ['<code>GET|PUT|DELETE /api/v1/config/settings/SECTION</code>', 'A global section: <code>server</code>, <code>auth</code>, <code>defaults</code>, <code>ssh</code>, <code>smtp</code> or <code>notifications</code> (<code>default_rollup</code>). GET also returns the <code>effective</code> values'],
       ])}
-      <p>KIND is the YAML key: <code>environments</code>, <code>commands</code>, <code>checks</code>, <code>profiles</code>, <code>hosts</code>, <code>host_groups</code>, <code>services</code>, <code>service_groups</code>, <code>kubernetes</code>, <code>webhooks</code>, <code>subscriptions</code>. Add <code>?dry_run=1</code> to PUT or DELETE to check a change without saving it. Reading needs the operator role (<code>view_config</code>), changing needs admin (<code>edit_config</code>).</p>
+      <p>KIND is the YAML key: <code>environments</code>, <code>commands</code>, <code>checks</code>, <code>profiles</code>, <code>hosts</code>, <code>host_groups</code>, <code>services</code>, <code>service_groups</code>, <code>kubernetes</code>, <code>downtimes</code>, <code>time_periods</code>, <code>webhooks</code>, <code>subscriptions</code>. Add <code>?dry_run=1</code> to PUT or DELETE to check a change without saving it. Reading needs the operator role (<code>view_config</code>), changing needs admin (<code>edit_config</code>).</p>
       ${code(`
 curl -X PUT https://iann.example.com/api/v1/config/hosts/web01 \\
   -H "Authorization: Bearer $IANN_TOKEN" \\
@@ -1029,6 +1358,20 @@ curl -X PUT https://iann.example.com/api/v1/config/hosts/web01 \\
         ['A section your own files set', '<code>409</code> with where; remove it there to manage it through the API. <code>server.listen</code>, <code>data_dir</code>, <code>tls_cert</code> and <code>tls_key</code> are read at start-up and stay in your file'],
         ['Secrets (webhook <code>url</code> and <code>headers</code>, SMTP <code>password</code>, OIDC <code>client_secret</code>)', 'Never returned: shown as <code>********</code>. Sending <code>********</code> back keeps the stored value. Prefer the <code>*_env</code> fields'],
       ])}
+      <h3>Acting on checks</h3>
+      <p><code>POST /api/action</code> acknowledges, comments on and rechecks hosts and services, by <code>keys</code> or by a <code>filter</code>, with an operator's or admin's token. It reaches only the environments the token's user can see. Downtimes have their own endpoint (<a href="#/docs/downtime">Downtime</a>). The UI's Problems, Hosts and Services pages do the same for the rows you tick.</p>
+      ${code(`
+curl -X POST https://iann.example.com/api/action \\
+  -H "Authorization: Bearer $IANN_TOKEN" -H "Content-Type: application/json" \\
+  -d '{"action": "ack", "filter": {"host_groups": ["web"], "states": ["CRITICAL"], "unhandled": true}, "comment": "Rolling restart", "expires": "1h"}'
+`)}
+      ${table(['Field', 'Means'], [
+        ['<code>action</code>', '<code>ack</code>, <code>unack</code>, <code>comment</code>, <code>delete_comment</code> (with <code>id</code>) or <code>recheck</code>'],
+        ['<code>keys</code>', 'Keys such as <code>web01</code> and <code>web01/disk</code>'],
+        ['<code>filter</code>', 'Instead of keys: <code>hosts</code>, <code>services</code>, <code>host_groups</code>, <code>service_groups</code>, <code>environments</code> (globs), <code>states</code> and <code>unhandled: true</code> (HARD problems not acknowledged, in a downtime or explained by another problem). All given must match, and an empty filter is refused'],
+        ['<code>comment</code>, <code>expires</code>, <code>sticky</code>', 'For <code>ack</code> and <code>comment</code>; see <a href="#/docs/acknowledging">Acknowledgements</a>'],
+      ])}
+      <p>The reply says how many objects <code>matched</code>, with any <code>errors</code> (such as <i>web01 is not in a problem state</i>), or how many rechecks were <code>scheduled</code>.</p>
       <h3>Users</h3>
       <p>Accounts have their own endpoints, as on the <b>Users</b> page. They need an admin's token (<code>manage_users</code>) and are kept in <code>data/users.json</code>, not in the configuration.</p>
       ${table(['Request', 'Does'], [
@@ -1040,7 +1383,7 @@ curl -X PUT https://iann.example.com/api/v1/config/hosts/web01 \\
         ['<code>DELETE /api/users/NAME</code>', 'Delete the user and their API tokens. Not your own account, and not the last admin'],
       ])}
       <h3>Ansible: the iann.iann collection</h3>
-      <p>The collection is in <code>ansible/ansible_collections/iann/iann</code>. Install it with <code>ansible-galaxy collection install ansible/ansible_collections/iann/iann</code> (or <code>make ansible-build</code> for a tarball). There is a module per kind (<code>iann.iann.host</code>, <code>host_group</code>, <code>service</code>, <code>service_group</code>, <code>environment</code>, <code>check</code>, <code>command</code>, <code>profile</code>, <code>kubernetes_cluster</code>, <code>webhook</code>, <code>subscription</code>) whose options are the YAML fields, plus <code>iann.iann.settings</code>, <code>iann.iann.config_object</code> (any kind, fields as a dictionary), <code>iann.iann.config_info</code> (read) and <code>iann.iann.user</code> (accounts). They are idempotent, support check mode and <code>--diff</code>, and fail with IANN's problems and hints. Set <code>IANN_URL</code> and <code>IANN_TOKEN</code>, or the options once with <code>module_defaults</code>:</p>
+      <p>The collection is in <code>ansible/ansible_collections/iann/iann</code>. Install it with <code>ansible-galaxy collection install ansible/ansible_collections/iann/iann</code> (or <code>make ansible-build</code> for a tarball). There is a module per kind (<code>iann.iann.host</code>, <code>host_group</code>, <code>service</code>, <code>service_group</code>, <code>environment</code>, <code>check</code>, <code>command</code>, <code>profile</code>, <code>kubernetes_cluster</code>, <code>downtime</code>, <code>webhook</code>, <code>subscription</code>) whose options are the YAML fields, plus <code>iann.iann.settings</code>, <code>iann.iann.config_object</code> (any kind, fields as a dictionary), <code>iann.iann.config_info</code> (read) and <code>iann.iann.user</code> (accounts). They are idempotent, support check mode and <code>--diff</code>, and fail with IANN's problems and hints. Set <code>IANN_URL</code> and <code>IANN_TOKEN</code>, or the options once with <code>module_defaults</code>:</p>
       ${code(`
 - hosts: localhost
   connection: local
@@ -1130,6 +1473,180 @@ server:
       ])}
       <p>Everything else is derived from these, and a theme may override it too: <code>--brand-grad</code> (primary buttons), <code>--on-accent</code> and <code>--on-status</code> (text on the gradient and on solid status colours), <code>--err-text</code>, <code>--warn-text</code>, <code>--side-bg</code>, <code>--topbar-bg</code>, <code>--overlay</code>, <code>--syn-key --syn-str --syn-num --syn-var</code> (YAML highlighting), <code>--font</code> and <code>--mono</code>.</p>
       ${callout('tip', '💡 To adjust a built-in theme, use its ID and set only what you want to change: <code>[data-theme="dark"] { --accent: #e11d48; }</code>. A new theme must set every base colour above; <code>iann validate</code> warns if one is missing. Copy a theme from <code>/themes.css</code> as a starting point.')}` },
+    { id: 'history', title: 'History', html: `
+      <p>IANN keeps its history in <code>data/history/</code>, in append-only JSON lines with one file per day. Every event is written there as it happens: state changes, notifications, acks, comments, downtimes, flapping, configuration and SSH. So are the moments each object enters and leaves a downtime. <code>state.json</code> holds only the current state.</p>
+      ${dHistory}
+      <p>Days older than <code>server.history_retention</code> (default <code>400d</code>) are deleted, at start and every six hours. The files are plain text: <code>grep</code> them, back them up, or ship them elsewhere. When an older IANN's <code>state.json</code> still holds events, they move to the history the first time it starts.</p>
+      ${code(`
+server:
+  history_retention: 400d   # at least 1d
+`)}
+      <h3>The event log</h3>
+      <p>The <b>Events</b> page and <code>GET /api/v1/events</code> filter on the server, over the whole history, newest first. <b>Load older</b> fetches the next page.</p>
+      ${table(['Parameter', 'What'], [
+        ['<code>type</code>', '<code>state</code>, <code>notification</code>, <code>ack</code>, <code>comment</code>, <code>downtime</code>, <code>flapping</code>, <code>config</code>, <code>ssh</code> or <code>system</code>'],
+        ['<code>problems=1</code>', 'Only state changes to a problem'],
+        ['<code>suppressed=1</code>', 'Only problems that were not notified, and why'],
+        ['<code>key</code>', 'One object, or every object on a host'],
+        ['<code>q</code>', 'Text anywhere in the event'],
+        ['<code>since</code>, <code>until</code>', 'RFC 3339, or back from now: <code>24h</code>, <code>7d</code>'],
+        ['<code>limit</code>', 'Default 500, at most 5000'],
+        ['<code>before</code>', 'Only events with a smaller <code>id</code>: pass the smallest id you have for the next page. Fewer than <code>limit</code> events means there are no more'],
+      ])}
+      ${code(`
+curl -s -H "Authorization: Bearer $IANN_TOKEN" \\
+  "https://iann.example.com/api/v1/events?problems=1&since=7d&limit=100"
+`)}
+      <p>Events come back oldest first, and you see only what your role and environments allow.</p>
+      <h3>Timeline</h3>
+      <p>Each host and service page has a <b>Timeline</b> of its HARD states over the last 24 hours, 7 days or 30 days, with the share of time in each state. Time in downtime is striped and not counted. SOFT states count as the HARD state before them, so a problem that recovered before it was confirmed does not show. <code>GET /api/v1/timeline?key=web01/disk&amp;since=7d</code> returns the same segments: <code>from</code>, <code>to</code>, <code>status</code> and <code>downtime</code>. PENDING means IANN has no result for that time, for example before its history starts.</p>` },
+    { id: 'reports', title: 'Availability reports', html: `
+      <p><b>Reports</b> in the sidebar shows how much of a period each check spent in each HARD state, built from the <a href="#/docs/history">history</a>. Pick the period (last 7, 30 or 90 days, this month or last month), whether to show hosts and services or roll them up by host group, service group or environment, and download the table as CSV.</p>
+      ${dReport}
+      <p><b>Availability</b> is the share of the <i>counted</i> time spent in OK. Time in downtime is not counted: it is shown in its own column, so planned maintenance does not lower the figure. Neither is time without results (<b>No data</b>), such as before the history starts or before a check first ran. SOFT states count as the HARD state before them. A row with nothing counted shows <i>no data</i>. Rows are sorted worst first.</p>
+      <p>A group adds up the time of its checks: a host group covers its hosts' host checks and their services, a service group its services, an environment everything in it. You see only the environments your account may see. Hosts are DOWN when their check is CRITICAL.</p>
+      ${table(['Parameter', 'What'], [
+        ['<code>since</code>, <code>until</code>', 'RFC 3339, or back from now (<code>30d</code>). Default: the last 30 days'],
+        ['<code>by</code>', '<code>object</code> (default), <code>host_group</code>, <code>service_group</code> or <code>environment</code>'],
+        ['<code>kind</code>', '<code>host</code> or <code>service</code>; default both'],
+        ['<code>environment</code>', 'Only this environment'],
+        ['<code>format=csv</code>', 'A CSV file instead of JSON: percentages and seconds in each state'],
+      ])}
+      ${code(`
+curl -s -H "Authorization: Bearer $IANN_TOKEN" \\
+  "https://iann.example.com/api/v1/reports/availability?by=service_group&since=30d&format=csv"
+`)}
+      <p>Each JSON row has <code>name</code>, <code>objects</code>, <code>availability</code>, <code>ok_pct</code>, <code>warning_pct</code>, <code>critical_pct</code>, <code>unknown_pct</code>, and the seconds in <code>ok</code>, <code>warning</code>, <code>critical</code>, <code>unknown</code>, <code>downtime</code> and <code>no_data</code>. A token needs the <code>read</code> scope.</p>` },
+    { id: 'passive', title: 'Passive checks', html: `
+      <p>Some things IANN can't or shouldn't check itself: a nightly backup, a batch job, a host behind a firewall. A <b>passive</b> service runs nothing. Whatever does the work submits the result, and IANN treats it like any other check: SOFT and HARD states, notifications, acks, downtime, flapping, dependencies and <code>/metrics</code>.</p>
+      ${dPassive}
+      ${code(`
+services:
+  - name: nightly-backup
+    hosts: [db01]
+    passive: true
+    freshness: 26h     # no result for 26h → CRITICAL "no result received"
+`)}
+      <p>A passive service has no <code>check</code>, <code>command</code>, <code>args</code> or <code>run_on</code>. A result counts at once (HARD) unless you set <code>max_attempts</code>. Without <code>freshness</code> it is never stale, and it stays PENDING until the first result arrives.</p>
+      <h3>Freshness</h3>
+      <p>With <code>freshness</code>, silence is a problem too: if no result arrives for that long, the service turns CRITICAL with the error kind <b>stale</b>. That happens once per freshness period, not every few seconds. The clock starts at the last result, or when IANN started, so a restart doesn't make everything stale at once. The next submitted result ends it.</p>
+      <h3>Submitting results</h3>
+      <p>Send results to <code>POST /api/v1/results</code> with an API token. Give the token the <code>results:write</code> scope: it can then submit results and do nothing else, not even read. The token's user needs the operator or admin role.</p>
+      ${code(`
+curl -s -H "Authorization: Bearer $IANN_TOKEN" -X POST https://iann.example.com/api/v1/results \\
+  -d '{"host": "db01", "service": "nightly-backup", "status": 0, "output": "backup OK | size=12GB"}'
+`)}
+      ${table(['Field', 'What'], [
+        ['<code>host</code> and <code>service</code>, or <code>key</code>', 'Which service: <code>"key": "db01/nightly-backup"</code>, or just the name of a service without a host'],
+        ['<code>status</code>', '<code>0</code>–<code>3</code>, or <code>"OK"</code>, <code>"WARNING"</code>, <code>"CRITICAL"</code>, <code>"UNKNOWN"</code>'],
+        ['<code>output</code>', 'Plugin output: the first line is the status text, perfdata goes after <code>|</code>, and more lines become the long output'],
+      ])}
+      <p>Send one result, a list, or <code>{"results": [...]}</code> (up to 1000). The reply says how many were accepted and gives each one's status or error. A single result that fails returns its error: <code>404</code> for an unknown service, <code>409</code> for a service that IANN runs itself (it takes no submitted results), <code>400</code> for a bad status.</p>
+      <h3>From a script: iann submit</h3>
+      ${code(`
+export IANN_URL=https://iann.example.com IANN_TOKEN=iann_…
+if /usr/local/bin/backup.sh; then
+  iann submit db01/nightly-backup OK "backup finished"
+else
+  iann submit db01/nightly-backup CRITICAL "backup failed (exit $?)"
+fi
+`)}
+      <p><code>iann submit KEY STATUS [OUTPUT]</code> takes <code>-url</code> and <code>-token</code> instead of the environment variables. An output of <code>-</code> reads standard input, so <code>backup.sh 2&gt;&amp;1 | iann submit db01/nightly-backup OK -</code> sends the job's own output.</p>
+      <h3>Ping URLs</h3>
+      <p>For the simplest cron jobs, a passive service can have a <b>ping URL</b>: no token, no JSON, just <code>curl</code>. On the service's page, <b>Create ping URL</b> (operators and admins, or <code>POST /api/v1/ping-urls</code> with <code>{"key": "db01/nightly-backup"}</code>). The URL is shown once and stored hashed. <b>New URL</b> replaces it, so a leaked URL is easy to rotate. Anyone with the URL can report results for that one service, and nothing else.</p>
+      ${code(`
+0 2 * * *  backup.sh && curl -fsS https://iann.example.com/api/v1/ping/SECRET >/dev/null \\
+                     || curl -fsS https://iann.example.com/api/v1/ping/SECRET/fail >/dev/null
+`)}
+      ${table(['Request', 'Result'], [
+        ['<code>GET</code> or <code>POST /api/v1/ping/SECRET</code>', 'OK'],
+        ['<code>/api/v1/ping/SECRET/fail</code>', 'CRITICAL'],
+        ['<code>/api/v1/ping/SECRET/0</code> … <code>/api/v1/ping/SECRET/3</code>, or a name such as <code>/api/v1/ping/SECRET/warning</code>', 'That state'],
+        ['A <code>POST</code> body (up to 10 KiB)', 'The output, as plugin output: perfdata after <code>|</code>, more lines are long output. Without one: "ping received"'],
+      ])}
+      <p>Pings are recorded in the audit log as <code>results.ping</code>.</p>` },
+    { id: 'self-monitoring', title: 'Monitoring IANN itself', html: `
+      <p>Who watches the watcher? A monitor that has stopped looks just like one with nothing to report. IANN watches itself three ways.</p>
+      ${dSelf}
+      <h3>The iann-health service</h3>
+      <p>Every IANN has a standalone service, <code>iann-health</code>, that checks IANN itself every 30 seconds. It alerts through your subscriptions like any other check.</p>
+      ${table(['State', 'When'], [
+        ['CRITICAL', 'Checks are more than 3× their interval late (the scheduler or the workers can\'t keep up), the last 3 notification deliveries failed (email or webhooks), or the state could not be saved'],
+        ['WARNING', 'The work queue is 90% full, or the configuration on disk has errors (IANN keeps running the last good one)'],
+        ['OK', 'Otherwise. The output and perfdata give the number of checks, overdue checks, lag, queue depth, busy workers and failed deliveries in a row'],
+      ])}
+      <p>Turn it off with <code>server.self_check: false</code>. Failed deliveries used to show only in the event log; now three in a row raise a CRITICAL. A subscription with only webhooks will still hear about failing email, and the other way round.</p>
+      <h3>GET /api/health</h3>
+      <p>No login needed. It returns <code>200 {"ok": true, "reasons": []}</code> when IANN is healthy, and <code>503</code> with the reasons when it isn't: the scheduler has stopped, checks are overdue, the queue is full, notifications are failing, the state can't be saved, or the configuration has errors. <code>?verbose=1</code> adds the numbers (checks, overdue, lag, queue, workers, failures), never host or service names. Use <code>?live=1</code> for a Kubernetes liveness probe: it fails only when the scheduler has stopped, which a restart can fix and a configuration error can't.</p>
+      <h3>Heartbeat to a dead man's switch</h3>
+      <p>The first two can't tell you that IANN has died, or that the machine it runs on has. A <b>heartbeat</b> can: IANN pings a URL every minute, and an outside service such as healthchecks.io, Cronitor, or a PagerDuty or Opsgenie heartbeat alerts you when the pings stop. IANN pings only while it is healthy, so a hung or broken IANN goes quiet too.</p>
+      ${code(`
+server:
+  heartbeat:
+    url_env: IANN_HEARTBEAT_URL   # e.g. https://hc-ping.com/your-uuid; keep it out of the config
+    every: 1m
+`)}
+      <p>The event log records when pings start failing and when they work again (not every ping), and when they are held back because IANN is unhealthy. The URL is never logged.</p>` },
+    { id: 'metrics', title: 'Prometheus metrics', html: `
+      <p><code>GET /metrics</code> serves every check's state and performance data, plus IANN's own internals, in the Prometheus text format. Prometheus keeps the history and Grafana draws the graphs. Any plugin that prints perfdata becomes a graph, with no time-series database in IANN.</p>
+      ${dMetrics}
+      <h3>Scraping</h3>
+      <p>The endpoint needs an API token for a user with the <b>view</b> permission. A viewer restricted to some environments sees only those. Create a user such as <code>prometheus</code> with the viewer role, give it a token with <code>iann token create prometheus -name scrape -scopes read</code> (or sign in as it: <b>Profile</b> → <b>API tokens</b>), and save the token in a file Prometheus can read:</p>
+      ${code(`
+scrape_configs:
+  - job_name: iann
+    metrics_path: /metrics
+    scheme: https
+    authorization:
+      credentials_file: /etc/prometheus/iann.token
+    static_configs:
+      - targets: ['iann.example.com:8080']
+`)}
+      <p>On a trusted network, <code>server.metrics.public: true</code> serves the endpoint without a token, and then it shows every environment. <code>server.metrics.enabled: false</code> turns it off (404).</p>
+      <h3>What is exported</h3>
+      ${table(['Metric', 'Labels', 'Value'], [
+        ['<code>iann_check_state</code>', 'key, host, service, env, kind', '0 OK, 1 WARNING, 2 CRITICAL, 3 UNKNOWN. Pending checks are left out'],
+        ['<code>iann_check_hard</code>', '〃', '1 when the state is HARD, 0 while SOFT'],
+        ['<code>iann_check_acknowledged</code><br><code>iann_check_in_downtime</code><br><code>iann_check_flapping</code><br><code>iann_check_unreachable</code>', '〃', '1 or 0. Unreachable includes a dependency being down'],
+        ['<code>iann_check_duration_seconds</code>', '〃', 'How long the last run took'],
+        ['<code>iann_check_last_run_timestamp_seconds</code>', '〃', 'When it last ran (Unix time)'],
+        ['<code>iann_perfdata</code>', 'key, host, service, env, label, uom', 'Each perfdata value, in its own unit'],
+        ['<code>iann_perfdata_warn</code><br><code>_crit</code><br><code>_min</code><br><code>_max</code>', '〃', 'Its thresholds and bounds. A threshold appears only when it is one number (<code>80</code><br><code>80:</code><br><code>~:80</code>), not a range such as <code>10:20</code>'],
+        ['<code>iann_healthy</code>', '', '1 when <code>GET /api/health</code> would say OK'],
+        ['<code>iann_checks</code><br><code>iann_checks_overdue</code><br><code>iann_scheduler_lag_seconds</code>', '', 'See Monitoring IANN itself'],
+        ['<code>iann_queue_depth</code><br><code>iann_queue_capacity</code><br><code>iann_workers</code><br><code>iann_workers_busy</code>', '', 'The work queue and workers'],
+        ['<code>iann_notifications_total</code>', 'channel, result', 'Deliveries since start: channel <code>email</code> or <code>webhook NAME</code>, result <code>sent</code> or <code>failed</code>'],
+        ['<code>iann_checks_run_total</code>', '', 'Check results processed since IANN started; <code>rate()</code> gives checks per second'],
+        ['<code>iann_config_reloads_total</code>', 'result', 'Configuration loads: <code>ok</code> or <code>failed</code>'],
+        ['<code>iann_config_errors</code>', '', 'Errors in the configuration on disk'],
+        ['<code>iann_ssh_connections</code>', '', 'Open pooled SSH connections'],
+        ['<code>iann_build_info</code><br><code>iann_start_time_seconds</code>', 'version', 'Version, and when IANN started'],
+      ])}
+      <h3>Grafana</h3>
+      <p>Import <code>contrib/grafana/iann-dashboard.json</code> and pick your Prometheus data source. It shows IANN's health, counts by state, a table of problems, a perfdata graph you filter by environment, host, service and label, check durations, scheduler lag, the queue and notifications.</p>
+      <p>Some useful queries: problems nobody is handling, <code>(iann_check_state &gt; 0) unless on(key) (iann_check_acknowledged == 1 or iann_check_in_downtime == 1)</code>; disk usage as a share of its critical threshold, <code>iann_perfdata{service="disk"} / on(key, label) iann_perfdata_crit</code>.</p>` },
+    { id: 'audit', title: 'Audit log', html: `
+      <p>IANN records every request that changes something, whether it succeeded or not, in an append-only audit log. Reading pages and the API is not recorded. Admins see it under <b>Audit log</b> in the sidebar.</p>
+      ${dAudit}
+      ${table(['Field', 'What'], [
+        ['<code>time</code>', 'When, in UTC'],
+        ['<code>user</code>', 'Who. For a failed sign-in, the user name that was tried'],
+        ['<code>auth</code>', 'How: <code>password</code> or <code>oidc</code> for sign-ins, <code>session</code> for the web UI, <code>token:NAME</code> for the API (so changes made by Ansible show as <code>token:ansible</code>, or whatever you named its token)'],
+        ['<code>ip</code>', 'The client\'s address, as IANN sees it. Behind a reverse proxy, that is the proxy'],
+        ['<code>action</code>', 'What was done (see below)'],
+        ['<code>target</code>', 'What it was done to: <code>hosts/web01</code>, <code>settings/notifications</code>, check keys, a user, a token or a host:port'],
+        ['<code>detail</code>', 'A summary: the fields a configuration change touched (<code>created</code>, <code>changed: address, groups</code>), an ack\'s comment and expiry, a role change, a key fingerprint. For a failure, the error. Never a password or a secret'],
+        ['<code>status</code>, <code>ok</code>', 'The HTTP status, and whether it worked. Refusals (403) are recorded too'],
+      ])}
+      <p>Actions: <code>login</code>, <code>logout</code>; <code>config.put</code>, <code>config.delete</code>, <code>config.reload</code> (UI, API and Ansible); <code>ack</code>, <code>unack</code>, <code>comment</code>, <code>delete_comment</code>, <code>recheck</code>, <code>check.run</code>; <code>downtime.add</code>, <code>downtime.remove</code>; <code>user.create</code>, <code>user.update</code>, <code>user.delete</code>, <code>user.reset_password</code>, <code>user.set_password</code>, <code>password.change</code>, <code>profile.update</code>, <code>subscriptions.update</code>; <code>token.create</code>, <code>token.revoke</code>; <code>ssh.approve</code>, <code>ssh.reject</code>, <code>ssh.forget</code>, <code>ssh.install_key</code>, <code>connection.diagnose</code>; <code>hosts.discover</code>, <code>hosts.register</code>, <code>hosts.remove</code>; <code>k8s.add</code>, <code>k8s.remove</code>, <code>k8s.test</code>; <code>notifications.test</code>.</p>
+      <h3>The file</h3>
+      <p>The log is <code>data/audit.log</code>: one JSON object per line, readable only by IANN's user. At 10 MiB it moves to <code>audit.log.1</code>, and so on up to <code>audit.log.5</code>; the oldest is deleted. To keep it longer or ship it to a SIEM, tail the file with your log shipper.</p>
+      <h3>The API</h3>
+      <p><code>GET /api/v1/audit</code> needs an admin. It returns entries newest first, filtered by <code>user</code>, <code>action</code> (exact, or a prefix ending in a dot such as <code>config.</code>), <code>q</code> (text anywhere), <code>since</code> and <code>until</code> (RFC 3339, or back from now: <code>24h</code>, <code>7d</code>), <code>failed=1</code> and <code>limit</code> (default 200, at most 5000).</p>
+      ${code(`
+curl -s -H "Authorization: Bearer $IANN_TOKEN" \\
+  "https://iann.example.com/api/v1/audit?action=config.&since=7d"
+`)}` },
     { id: 'troubleshooting', title: 'Troubleshooting', html: `
       <p>Every failed check is classified. The error kind appears as a red tag next to the check, with a hint about what to do.</p>
       ${table(['Error kind', 'Meaning', 'Usual fix'], [
@@ -1148,6 +1665,7 @@ server:
         ['<span class="tag err">k8s_forbidden</span>', 'RBAC doesn\'t allow IANN to list something', '<code>iann k8s rbac | kubectl apply -f -</code>'],
         ['<span class="tag err">k8s_api</span>', 'The API server answered with an error or isn\'t ready', 'Check the control plane; the output has the API\'s message'],
         ['<span class="tag err">k8s_workload</span>', 'A pod or workload is failing (the reason is shown)', 'Run the <code>kubectl</code> command next to it'],
+        ['<span class="tag err">stale</span>', 'A passive service received no result within its <code>freshness</code>', 'Check that the job still runs and can reach IANN with its token (see Passive checks)'],
       ])}
       <div class="doc-grid">
         <div class="doc-card"><b>iann test KEY</b><p>Runs one check now and prints the output, the exact command, where it ran, the exit code, stderr and a hint.</p></div>
@@ -1171,15 +1689,19 @@ server:
         ['<code>users.json</code>', 'Local accounts, roles, password hashes, personal subscriptions'],
         ['<code>sessions.json</code>', 'Signed-in browsers (hashed)'],
         ['<code>tokens.json</code>', 'API tokens (hashed)'],
-        ['<code>state.json</code>', 'Check states, history and the event log'],
+        ['<code>audit.log</code>', 'The audit log (JSON lines; <code>audit.log.1</code>…<code>.5</code> are older)'],
+        ['<code>pings.json</code>', 'Ping URLs of passive services (hashed)'],
+        ['<code>state.json</code>', 'The current state of every check'],
+        ['<code>history/</code>', 'The event log and downtime history, one JSON-lines file per stream and day (see History)'],
+        ['<code>downtimes.json</code>', 'Ad-hoc downtimes (the UI, the API and <code>iann downtime</code>)'],
       ])}
       <p>When a new IANN finds a file in an older format, it first copies it to <code>NAME.vN.bak</code> (<code>N</code> is the old version), then upgrades it. A file written by a <b>newer</b> IANN is never touched: IANN refuses to start and says which file and versions are involved. To go back to an older IANN after an upgrade, stop IANN and put the <code>.bak</code> files back. Changes made since the upgrade are lost. The YAML IANN writes (<code>objects.yaml</code>, <code>hosts.yaml</code>, <code>kubernetes.yaml</code>) and the <code>ssh/</code> directory are not versioned. What changed in each release is in <code>CHANGELOG.md</code>.</p>` },
     { id: 'reference', title: 'Configuration reference', html: `
-      <h3>server</h3>${ref([['listen', 'string', ':8080', 'Address for the web UI'], ['data_dir', 'path', './data', 'State, users and keys (relative to the config file), and the configuration IANN writes itself: <code>kubernetes.yaml</code> (Add cluster), <code>hosts.yaml</code> (host wizard) and <code>objects.yaml</code> (groups and services added in the UI)'], ['title', 'string', 'IANN', 'UI and email title'], ['base_url', 'url', '', 'Used for links in emails'], ['tls_cert / tls_key', 'path', '', 'Serve HTTPS directly'], ['workers', 'int', '32', 'Checks run in parallel'], ['session_ttl', 'duration', '12h', 'Login session lifetime'], ['theme', 'string', 'system', 'Default UI theme: system, dark, light, fjord, sand, phosphor, contrast or a custom ID'], ['theme_css', 'path', '', 'CSS file with your own themes (relative to the config file)']])}
+      <h3>server</h3>${ref([['listen', 'string', ':8080', 'Address for the web UI'], ['data_dir', 'path', './data', 'State, users and keys (relative to the config file), and the configuration IANN writes itself: <code>kubernetes.yaml</code> (Add cluster), <code>hosts.yaml</code> (host wizard) and <code>objects.yaml</code> (groups and services added in the UI)'], ['title', 'string', 'IANN', 'UI and email title'], ['base_url', 'url', '', 'Used for links in emails'], ['tls_cert / tls_key', 'path', '', 'Serve HTTPS directly'], ['workers', 'int', '32', 'Checks run in parallel. Size it from checks per second × average check time × 2 (see Scale and tuning)'], ['session_ttl', 'duration', '12h', 'Login session lifetime'], ['theme', 'string', 'system', 'Default UI theme: system, dark, light, fjord, sand, phosphor, contrast or a custom ID'], ['theme_css', 'path', '', 'CSS file with your own themes (relative to the config file)'], ['self_check', 'bool', 'true', 'The iann-health service (see Monitoring IANN itself)'], ['history_retention', 'duration', '400d', 'How long data/history keeps events (see History)'], ['heartbeat', 'map', '', 'url or url_env, every (default 1m): ping a dead man\'s switch while IANN is healthy'], ['metrics', 'map', 'enabled', 'enabled (default true), public (default false: needs an API token). See Prometheus metrics']])}
       <h3>auth.oidc</h3>${ref([['issuer', 'url', '', 'Identity provider (https; http only for localhost)'], ['client_id', 'string', '', 'IANN\'s client ID at the provider'], ['client_secret_env / client_secret', 'string', '', 'Environment variable holding the secret (preferred), or the secret. Neither: a public client (PKCE only)'], ['redirect_url', 'url', 'base_url + /api/oidc/callback', 'Callback registered at the provider; the path must be /api/oidc/callback'], ['scopes', 'list', 'openid profile email', 'openid is always added'], ['label', 'string', 'Sign in with SSO', 'Button text'], ['username_claim', 'string', 'preferred_username', 'Claim for the IANN username (email if missing)'], ['groups_claim', 'string', 'groups', 'Claim with the groups; a dotted path works (realm_access.roles)'], ['roles', 'map', '', 'admin / operator / viewer → groups ("*" = everyone). Set: the role follows the groups at each sign-in'], ['default_role', 'string', '', 'Role for people in no listed group; empty refuses them']])}
-      <h3>defaults</h3>${ref([['interval', 'duration', '60s', 'Normal check interval'], ['retry_interval', 'duration', '15s', 'Interval while SOFT'], ['max_attempts', 'int', '3', 'Failures before HARD'], ['timeout', 'duration', '30s', 'Per-check timeout'], ['environment', 'string', 'prod (starter) / default', 'For objects that don\'t name one'], ['host_check', 'string', 'host-alive', 'Check for hosts; "none" disables it'], ['connection', 'enum', 'local', 'Connection of hosts that name none and have no connection block: ssh | docker | kubectl | winrm | local (see Connections)']])}
+      <h3>defaults</h3>${ref([['interval', 'duration', '60s', 'Normal check interval'], ['retry_interval', 'duration', '15s', 'Interval while SOFT'], ['max_attempts', 'int', '3', 'Failures before HARD'], ['timeout', 'duration', '30s', 'Per-check timeout'], ['environment', 'string', 'prod (starter) / default', 'For objects that don\'t name one'], ['host_check', 'string', 'host-alive', 'Check for hosts; "none" disables it'], ['connection', 'enum', 'local', 'Connection of hosts that name none and have no connection block: ssh | docker | kubectl | winrm | local (see Connections)'], ['flap_detection', 'bool', 'true', 'Pause the alerts of checks whose results keep changing state (see Flapping)'], ['flap_threshold_high', '%', '20', 'Share of state changes in the last 21 results that starts flapping'], ['flap_threshold_low', '%', '5', 'Share below which flapping stops; lower than flap_threshold_high']])}
       <h3>ssh</h3>${ref([['user', 'string', 'iann', 'Default SSH user'], ['port', 'int', '22', ''], ['key_file', 'path', '', 'Extra private key'], ['password_env', 'string', '', 'Env var holding a password'], ['use_agent', 'bool', 'true', 'Use ssh-agent keys'], ['host_key_policy', 'enum', 'tofu', 'tofu | prompt | strict | insecure'], ['enable_for_all_hosts', 'bool', 'false', 'Deprecated: use defaults.connection: ssh'], ['connect_timeout', 'duration', '10s', '']])}
-      <h3>hosts[]</h3>${ref([['name', 'string', '', 'Unique; letters, digits, . _ - (no /)'], ['address', 'string', 'name', 'IP or DNS name'], ['environment', 'string', 'defaults', 'Environment the host and its checks belong to'], ['groups', 'list', '', 'Host groups (created if undeclared)'], ['check', 'string', 'host-alive', 'Check/command, or "none"'], ['connection', 'enum', 'its block\'s type, else defaults.connection, else local', 'How IANN reaches the host: ssh | docker | kubectl | winrm | local (see Connections)'], ['ssh', 'map', '', 'SSH settings (below); implies connection: ssh'], ['docker', 'map', '', 'Docker settings (below); implies connection: docker'], ['kubectl', 'map', '', 'kubectl settings (below); implies connection: kubectl'], ['winrm', 'map', '', 'WinRM settings (below); implies connection: winrm'], ['profiles', 'list', '', 'Service bundles to add, e.g. [linux]'], ['vars', 'map', '', 'Custom macros'], ['tags, description, notes, notes_url', '', '', 'Shown in the UI; notes_url becomes a Runbook button']])}
+      <h3>hosts[]</h3>${ref([['name', 'string', '', 'Unique; letters, digits, . _ - (no /)'], ['address', 'string', 'name', 'IP or DNS name'], ['environment', 'string', 'defaults', 'Environment the host and its checks belong to'], ['groups', 'list', '', 'Host groups (created if undeclared)'], ['parents', 'list', '', 'Hosts this one is reached through (router, switch, hypervisor). When all are down it is unreachable and does not alert. See Dependencies'], ['check', 'string', 'host-alive', 'Check/command, or "none"'], ['connection', 'enum', 'its block\'s type, else defaults.connection, else local', 'How IANN reaches the host: ssh | docker | kubectl | winrm | local (see Connections)'], ['ssh', 'map', '', 'SSH settings (below); implies connection: ssh'], ['docker', 'map', '', 'Docker settings (below); implies connection: docker'], ['kubectl', 'map', '', 'kubectl settings (below); implies connection: kubectl'], ['winrm', 'map', '', 'WinRM settings (below); implies connection: winrm'], ['profiles', 'list', '', 'Service bundles to add, e.g. [linux]'], ['vars', 'map', '', 'Custom macros'], ['tags, description, notes, notes_url', '', '', 'Shown in the UI; notes_url becomes a Runbook button']])}
       <h3>hosts[].ssh</h3>${ref([['enabled', 'bool', 'true with an ssh block', 'false: run this host\'s checks locally even though defaults.connection is ssh'], ['user', 'string', 'ssh.user', 'SSH login user'], ['port', 'int', '22', 'SSH port'], ['key_file', 'path', 'IANN\'s key', 'Private key for this host'], ['password_env', 'string', '', 'Environment variable with a password (key login is preferred)']])}
       <h3>hosts[].docker</h3>${ref([['container', 'string', 'the host\'s address', 'Container name or ID'], ['user', 'string', 'the image\'s', 'User to run as in the container'], ['socket', 'string', 'docker.socket', 'Docker API: unix:///path or tcp://host:port']])}
       <h3>hosts[].kubectl</h3>${ref([['pod', 'string', 'the host\'s address', 'Pod name'], ['namespace', 'string', 'kubectl.namespace', 'Namespace of the pod'], ['container', 'string', 'the pod\'s default', 'Container in the pod'], ['cluster', 'string', '', 'A kubernetes[] entry whose kubeconfig and context to use'], ['context', 'string', 'kubectl.context', 'kubeconfig context'], ['kubeconfig', 'path', 'kubectl.kubeconfig', 'kubeconfig file']])}
@@ -1188,20 +1710,107 @@ server:
       <h3>kubectl</h3>${ref([['binary', 'path', 'kubectl', 'kubectl to run'], ['kubeconfig', 'path', 'kubectl\'s own', 'Default kubeconfig'], ['context', 'string', 'current context', 'Default context'], ['namespace', 'string', 'default', 'Default namespace']])}
       <h3>winrm</h3>${ref([['user', 'string', '', 'Default WinRM user'], ['password_env', 'string', '', 'Environment variable with the password'], ['port', 'int', '5985 / 5986 with https', ''], ['https', 'bool', 'false', 'HTTPS listener; over HTTP, NTLM encrypts every message'], ['insecure', 'bool', 'false', 'HTTPS: don\'t verify the certificate'], ['ca_file', 'path', 'system CAs', 'CA for the HTTPS certificate'], ['auth', 'enum', 'ntlm', 'ntlm | basic (basic needs https, or AllowUnencrypted on the host)'], ['connect_timeout', 'duration', '10s', '']])}
       <h3>environments[]</h3>${ref([['name', 'string', '', 'Referred to by hosts, services and clusters, and by users\' environment limits'], ['description', 'string', '', 'Shown in the UI'], ['color', 'string', 'a theme colour', 'CSS colour of the environment\'s tag, e.g. #d9534f']])}
-      <h3>services[]</h3>${ref([['name', 'string', '', 'Unique per host'], ['hosts / host_groups', 'list', '', 'Where it runs (globs allowed). Neither = standalone'], ['check | command', 'string', '', 'Reference a check, or a command directly'], ['args', 'list|map', '', 'Merged over the check\'s args'], ['environment', 'string', '', 'Standalone services only'], ['interval, retry_interval, max_attempts, timeout, run_on', '', '', 'Override the check/defaults'], ['groups', 'list', '', 'Service groups'], ['vars, description, notes, notes_url', '', '', 'Custom macros, and text shown in the UI; notes_url becomes a Runbook button']])}
-      <h3>commands.NAME / checks.NAME</h3>${ref([['line', 'string', '', 'Command: shell line with macros'], ['builtin', 'string', '', 'Command: one of the built-ins'], ['run_on', 'enum', 'auto', 'auto | local | remote'], ['command', 'string', '', 'Check: command to use'], ['args, interval, retry_interval, max_attempts, timeout, description', '', '', 'Check: reusable settings']])}
+      <h3>services[]</h3>${ref([['name', 'string', '', 'Unique per host'], ['hosts / host_groups', 'list', '', 'Where it runs (globs allowed). Neither = standalone'], ['check | command', 'string', '', 'Reference a check, or a command directly'], ['args', 'list|map', '', 'Merged over the check\'s args'], ['environment', 'string', '', 'Standalone services only'], ['interval, retry_interval, max_attempts, timeout, run_on, flap_detection', '', '', 'Override the check/defaults'], ['groups', 'list', '', 'Service groups'], ['depends_on', 'list', '', '"service" on the same host, "host/service" or a host: while one fails, this service does not alert. See Dependencies'], ['passive', 'bool', 'false', 'IANN runs nothing; results are submitted (see Passive checks). No check, command, args or run_on'], ['freshness', 'duration', '', 'Passive only: no result for this long makes it CRITICAL (stale)'], ['vars, description, notes, notes_url', '', '', 'Custom macros, and text shown in the UI; notes_url becomes a Runbook button']])}
+      <h3>commands.NAME / checks.NAME</h3>${ref([['line', 'string', '', 'Command: shell line with macros'], ['builtin', 'string', '', 'Command: one of the built-ins'], ['run_on', 'enum', 'auto', 'auto | local | remote'], ['command', 'string', '', 'Check: command to use'], ['args, interval, retry_interval, max_attempts, timeout, description, flap_detection', '', '', 'Check: reusable settings']])}
       <h3>kubernetes[]</h3>${ref([['name', 'string', 'context name', 'Host name for the cluster'], ['context / kubeconfig', 'string', 'current context', 'Which kubeconfig context (KUBECONFIG or ~/.kube/config)'], ['all_contexts', 'bool', 'false', 'One cluster per context in the kubeconfig'], ['in_cluster', 'bool', 'false', 'Use the pod\'s service account'], ['server, token_env | token_file, ca_file, insecure', '', '', 'Direct API access without a kubeconfig'], ['environment', 'string', 'defaults', 'Environment of the cluster\'s checks'], ['namespace_environments', 'map', '', 'Namespace glob → environment'], ['namespaces / exclude_namespaces', 'list', 'all', 'Namespace globs'], ['workloads, node_checks, service_checks', 'bool', 'true', 'Create per-object checks'], ['interval, max_attempts', '', '1m, 2', 'How often to poll the cluster, and failures before HARD'], ['groups, description, notes_url', '', '', 'Service groups for its checks, and text shown in the UI'], ['thresholds', 'map', '', 'When workloads, nodes and capacity turn WARNING or CRITICAL (below)'], ['simulate', 'bool', 'false', 'A fake cluster for demos']])}
       <h3>kubernetes[].thresholds</h3>${ref([['restarts_warn / restart_window', 'int / duration', '3 / 1h', 'Restarts that make a workload WARNING'], ['pending_after', 'duration', '5m', 'How long a pod may stay Pending'], ['capacity_warn / capacity_crit', '%', '85 / 95', 'Cluster requests vs. allocatable'], ['node_usage_warn / node_usage_crit', '%', '90 / 97', 'Node CPU/memory usage (metrics-server)'], ['cert_warn_days', 'int', '14', 'API server / client certificate expiry']])}
-      <h3>host_groups[] / service_groups[]</h3>${ref([['name', 'string', '', ''], ['description', 'string', '', ''], ['members', 'list', '', 'Host globs / "service" or "host/service" globs'], ['profiles', 'list', '', 'Host groups only: profiles applied to every member'], ['extend', 'bool', 'false', 'Service groups only: add these members to the group of this name declared in another file, instead of declaring it again (an error). The host wizard uses it']])}
+      <h3>time_periods[]</h3>${ref([['name', 'string', '', 'Subscriptions refer to it with period:'], ['schedule', 'list', '', 'Weekly windows: "mon-fri 08:00-18:00"'], ['dates', 'list', '', 'Whole days: "2026-12-25"'], ['exclude', 'list', '', 'Time periods to take out, e.g. holidays'], ['timezone', 'string', 'the server\'s', 'IANA name, e.g. Europe/London'], ['description', 'string', '', 'Shown in the UI']])}
+      <h3>downtimes[]</h3>${ref([['name', 'string', '', 'Shown in the UI, the event log and the after-downtime alert'], ['hosts', 'list', '', 'Host globs. Covers the hosts and, by default, their services'], ['host_groups', 'list', '', 'Host group globs, like hosts'], ['services', 'list', '', '"service" or "host/service" globs'], ['service_groups', 'list', '', 'Service group globs'], ['environments', 'list', '', 'Environment globs. Narrows the others, or covers a whole environment on its own'], ['include_services', 'bool', 'true', 'With hosts or host_groups: also cover the hosts\' services'], ['schedule', 'string or list', '', 'Recurring: "DAYS HH:MM-HH:MM", e.g. "tue 22:00-02:00", "daily 01:00-02:00", "mon-fri 12:00-13:00"'], ['start', 'string', '', 'One-off: "2006-01-02 15:04" or RFC 3339'], ['end', 'string', '', 'One-off: when it ends'], ['timezone', 'string', 'the server\'s', 'IANA name, e.g. Europe/London, for schedule, start and end'], ['comment', 'string', '', 'Why: shown with the downtime']])}
+      <p>See <a href="#/docs/downtime">Downtime</a>. Every criterion given must match; a downtime needs at least one, and either <code>schedule</code> or <code>start</code> and <code>end</code>.</p>
+      <h3>host_groups[] / service_groups[]</h3>${ref([['name', 'string', '', ''], ['description', 'string', '', ''], ['members', 'list', '', 'Host globs / "service" or "host/service" globs'], ['profiles', 'list', '', 'Host groups only: profiles applied to every member'], ['parents', 'list', '', 'Host groups only: parents of every member, added to the host\'s own'], ['extend', 'bool', 'false', 'Service groups only: add these members to the group of this name declared in another file, instead of declaring it again (an error). The host wizard uses it']])}
       <p>Built-in service groups: <code>linux-default</code> holds the <code>linux</code> profile's checks on every host that has it, and <code>windows-default</code> the <code>windows</code> profile's. A declaration of that name replaces it; <code>extend: true</code> adds to it.</p>
       <h3>profiles.NAME</h3>${ref([['description', 'string', '', ''], ['include', 'list', '', 'Profiles to start from'], ['exclude', 'list', '', 'Service names to drop (globs)'], ['services', 'list', '', 'Like services[], without hosts, host_groups or environment']])}
       <p>Built in: <code>linux</code> and <code>windows</code>. A profile you define with the same name replaces it.</p>
-      <h3>notifications</h3>${ref([['default_rollup', 'duration', '0s', 'Roll-up for subscriptions that don\'t set one (the starter config uses 5m)'], ['smtp', 'map', '', 'Email server, below'], ['webhooks', 'list', '', 'Chat and HTTP endpoints, below'], ['subscriptions', 'list', '', 'Who gets which alerts, below']])}
+      <h3>notifications</h3>${ref([['default_rollup', 'duration', '0s', 'Roll-up for subscriptions that don\'t set one (the starter config uses 5m)'], ['default_renotify', 'duration', '0s', 'Repeat interval for subscriptions that don\'t set one; 0s never repeats'], ['smtp', 'map', '', 'Email server, below'], ['webhooks', 'list', '', 'Chat and HTTP endpoints, below'], ['subscriptions', 'list', '', 'Who gets which alerts, below']])}
       <h3>notifications.smtp</h3>${ref([['host', 'string', '', 'No host = alerts are logged, not emailed'], ['port', 'int', '587 / 465 / 25', 'By tls mode'], ['tls', 'enum', 'starttls if offered', 'starttls | tls | none'], ['username', 'string', '', ''], ['password / password_env', 'string', '', 'Prefer password_env'], ['from', 'string', 'iann@HOSTNAME', ''], ['insecure_skip_verify', 'bool', 'false', 'Accept any certificate']])}
       <h3>notifications.webhooks[]</h3>${ref([['name', 'string', '', 'Subscriptions refer to it'], ['type', 'enum', 'generic', 'slack | teams | discord | google_chat | mattermost | generic'], ['url / url_env', 'string', '', 'One of the two; url_env names an environment variable'], ['headers', 'map', '', 'Values may use ${NAME}'], ['timeout', 'duration', '10s', 'Per attempt'], ['method, body, content_type', '', 'POST, JSON, application/json', 'generic only']])}
       <p>See <a href="#/docs/notifications">Notifications</a> for the formats and the body template.</p>
-      <h3>notifications.subscriptions[]</h3>${ref([['name', 'string', 'subscription-N', 'Shown in the UI and in Events'], ['to', 'list', '', 'Email addresses'], ['webhooks', 'list', '', 'Webhook names. A subscription needs to, webhooks or both'], ['environments, hosts, host_groups, services, service_groups, namespaces', 'list', 'all', 'Match criteria (globs). All given must match'], ['states', 'list', 'all', 'WARNING, CRITICAL, UNKNOWN, RECOVERY'], ['rollup', 'duration', 'default_rollup', '0s = send immediately']])}
-      <p>Durations accept <code>30s</code>, <code>5m</code>, <code>1h30m</code> or a bare number of seconds. Unknown fields are errors, with a suggestion for what you probably meant.</p>` },
+      <h3>notifications.subscriptions[]</h3>${ref([['name', 'string', 'subscription-N', 'Shown in the UI and in Events'], ['to', 'list', '', 'Email addresses'], ['webhooks', 'list', '', 'Webhook names. A subscription needs to, webhooks or both'], ['environments, hosts, host_groups, services, service_groups, namespaces', 'list', 'all', 'Match criteria (globs). All given must match'], ['states', 'list', 'all but ACK', 'WARNING, CRITICAL, UNKNOWN, RECOVERY, ACK'], ['rollup', 'duration', 'default_rollup', '0s = send immediately'], ['renotify', 'duration', 'default_renotify', 'Repeat a HARD problem this often until it is acknowledged or recovers; 0s = never. At least 1m'], ['escalate', 'list', '', 'Escalation tiers, each with after, to and webhooks (table below): more recipients while the problem stays unacknowledged'], ['period', 'string', '', 'A time period: send only inside it (see Time periods)'], ['catch_up', 'bool', 'false', 'With period: when it begins, send the problems still open']])}
+      <h3>notifications.subscriptions[].escalate[]</h3>${ref([['after', 'duration', '', 'How long after the first notification, still unacknowledged, the tier is told. Later than the tier before'], ['to', 'list', '', 'Email addresses'], ['webhooks', 'list', '', 'Webhook names. A tier needs to, webhooks or both']])}
+      <p>Durations accept <code>30s</code>, <code>5m</code>, <code>1h30m</code>, whole days such as <code>7d</code>, or a bare number of seconds. Unknown fields are errors, with a suggestion for what you probably meant.</p>` },
+    { id: 'backup', title: 'Backup and restore', html: `
+      <p><code>iann backup</code> writes one <code>.tar.gz</code> holding the configuration files and the data directory: users, API tokens, current state, the history, ad-hoc downtimes, ping URLs, the audit log, IANN's SSH key and the host keys it trusts. It runs while IANN is running: every JSON file is replaced whole when written, so the backup holds a consistent copy of each, at most 30 seconds behind for the state.</p>
+      ${dBackup}
+      ${code(`
+iann backup -c /etc/iann/iann.yaml -o /backup/iann-$(date +%F).tar.gz
+iann restore -list /backup/iann-2026-12-31.tar.gz          # what it holds
+iann restore -to /etc/iann /backup/iann-2026-12-31.tar.gz  # on the new server, IANN stopped
+iann validate -c /etc/iann/iann.yaml
+`)}
+      ${table(['', 'In the backup?'], [
+        ['The YAML files the configuration loads, and files it names inside its directory (theme CSS, SSH keys, CA files)', 'Yes'],
+        ['Files it names <b>outside</b> its directory', 'No: <code>iann backup</code> lists them, copy them yourself'],
+        ['Secrets in environment variables (<code>password_env</code>, <code>token_env</code>, SMTP passwords …)', 'No: only their names are in the configuration. Set them on the new server too'],
+        ['<code>data/history/</code>', 'Yes, unless <code>-no-history</code>'],
+        ['<code>sessions.json</code>, <code>*.bak</code>', 'No: everyone signs in again'],
+      ])}
+      <p>The file is created with mode 0600 and never overwrites an existing one. It holds password and token hashes and IANN's SSH private key, so store it like a secret.</p>
+      <p><b>Restoring</b> puts the configuration in <code>-to</code> (default: the current directory) and the data in <code>server.data_dir</code> from the backup, relative to it, or in <code>-data</code>. Before writing anything it checks that the backup is readable, that no data file was written by a newer IANN, and that no file would be overwritten. Stop IANN and pass <code>-force</code> to restore over an existing installation. Data from an older IANN is upgraded when it starts, as on any upgrade.</p>
+      <h3>Moving IANN to a new server</h3>
+      <ol>
+        <li>Install the same or a newer IANN on the new server.</li>
+        <li>On the old one: <code>iann backup -o move.tar.gz</code>, and stop IANN.</li>
+        <li>Copy the file across, then <code>iann restore -to /etc/iann move.tar.gz</code>. Copy any files it lists as outside the configuration, and set the same environment variables.</li>
+        <li><code>iann validate</code>, then start IANN. The monitored hosts already trust its SSH key, and its host-key trust came along, so nothing asks again.</li>
+      </ol>
+      <h3>Warm standby</h3>
+      <p>IANN has no built-in high availability yet. For a standby, take a backup every few minutes from cron, copy it to the standby, and restore it there with <code>-force</code> while IANN is stopped. To fail over, start IANN on the standby. Never run both at once: each would notify every problem.</p>
+      ${code(`
+*/5 * * * *  cd /var/backups/iann && rm -f new.tar.gz && iann backup -c /etc/iann/iann.yaml -o new.tar.gz && mv new.tar.gz latest.tar.gz
+`)}` },
+    { id: 'scale', title: 'Scale and tuning', html: `
+      <p>One IANN handles thousands of hosts. The scale test (<code>test/scale</code>) runs a simulated estate, using checks that take a set time, and measures it. These are its results for <b>2,000 hosts with 10 services each, every minute</b> (22,001 checks), with checks taking 50 ms and 1% of results problems, on a 12-core machine:</p>
+      ${table(['Measure', 'Result'], [
+        ['Checks per second', '367 needed, 377 run (median)'],
+        ['Scheduler lag', '0.3 s median, 3.5 s at worst; no check overdue'],
+        ['CPU', '0.1–0.2 cores'],
+        ['Memory', 'about 400 MiB from the OS'],
+        ['Live updates', 'about 210 KiB/s per open browser tab'],
+        ['First page load', '19 MiB, served in 0.1 s'],
+        ['Saving <code>state.json</code>', '23 MiB in 0.2 s, every 30 s'],
+        ['Event log, availability report, <code>/metrics</code>', '3 ms, 45 ms, 0.2 s'],
+      ])}
+      <p>Adding <b>500 Kubernetes clusters</b> (simulated, 8,000 more checks plus their discovered objects) needed <code>workers: 64</code>: with 32 workers the queue stayed full and checks started up to 20 s late. With 64, the lag stayed under a second. That run used 0.5–0.8 cores and 900 MiB, saved <code>state.json</code> (58 MiB) in 0.5 s, and its first page load was 51 MiB.</p>
+      ${dScale}
+      <h3>Tuning</h3>
+      ${table(['Symptom', 'What to do'], [
+        ['Queue depth stays near its limit; checks start late (<code>iann_scheduler_lag_seconds</code>, <code>/api/health?verbose=1</code>)', 'Raise <code>server.workers</code>. Size it as checks per second × average check time × 2: 22,000 checks a minute at 200 ms each (typical over SSH) is 367 × 0.2 × 2 ≈ <b>150</b>. Workers are cheap: each waits on the network almost all the time'],
+        ['Many SSH checks on the same host', 'IANN keeps one SSH connection per host and runs up to 8 checks on it at once, so more workers do not mean more logins'],
+        ['Slow first page load for large estates', 'Each user loads every check they can see. Give users only the environments they need (roles and environments): they then load only those'],
+        ['A busy live stream on a slow link', 'Longer intervals for checks that don\'t need a minute: the stream sends each change once'],
+        ['Large <code>state.json</code>', 'It holds the current state and the last 30 results of each check; saving 20,000 checks takes a fraction of a second. The history (<code>data/history</code>) is separate and append-only'],
+      ])}
+      <p>After a start, IANN runs every check once within 10 seconds, so you see results quickly, then spreads them over their interval, so the load is even from the second round on.</p>
+      ${code(`
+IANN_SCALE=1 go test ./test/scale -run Scale -v -timeout 30m          # 2,000 hosts × 10 services
+IANN_SCALE=1 IANN_SCALE_K8S=500 IANN_SCALE_WORKERS=64 go test ./test/scale -run Scale -v -timeout 30m
+`)}
+      <p>Run it on your own hardware with your own numbers: <code>IANN_SCALE_HOSTS</code>, <code>IANN_SCALE_SERVICES</code>, <code>IANN_SCALE_INTERVAL</code>, <code>IANN_SCALE_DELAY</code> (check time), <code>IANN_SCALE_PROBLEMS</code> (%), <code>IANN_SCALE_WORKERS</code> and <code>IANN_SCALE_DURATION</code>. It prints a report like the tables above.</p>` },
+    { id: 'compatibility', title: 'Compatibility', html: `
+      <p>IANN follows <a href="https://semver.org/">semantic versioning</a>. Within 1.x, upgrading means replacing the binary: what is listed as stable below keeps working, so your configuration, scripts, dashboards and playbooks do too. New things are added in minor releases; something stable changes only in 2.0. Every release lists its changes in <code>CHANGELOG.md</code>.</p>
+      ${table(['Stable within 1.x', 'What that means'], [
+        ['The YAML configuration', 'Field names and what they do. New fields can appear. A default that would change what alerts is changed only in a major release'],
+        ['<code>/api/v1/*</code>', 'Paths, parameters and fields: configuration, results, ping URLs, events, timelines, reports, audit. New fields can appear in responses, so ignore fields you don\'t know'],
+        ['<code>/api/health</code>', 'Its status codes (200, 503) and the <code>ok</code> field'],
+        ['<code>/metrics</code>', 'Metric names, labels and their meaning'],
+        ['The <code>iann.iann</code> Ansible collection', 'Module names and options; it follows the configuration'],
+        ['CLI commands and flags', 'Names, flags and exit codes, and <code>iann token create</code> printing only the secret on standard output'],
+        ['Webhooks', 'The template variables and the payload of the built-in types'],
+        ['Themes', 'The theme variables, so a custom theme keeps working'],
+        ['The data directory', 'A newer 1.x reads every older file, upgrading it on start (keeping <code>NAME.vN.bak</code>), and restores backups from older 1.x'],
+      ])}
+      ${table(['Not covered', 'Why'], [
+        ['The web UI, its HTML, CSS and JavaScript', 'It changes freely. Script the API, not the pages'],
+        ['<code>/api/*</code> without <code>v1</code>', 'The UI\'s own endpoints. Use the <code>/api/v1</code> names'],
+        ['Log lines and human-readable CLI output', 'Wording improves. Use exit codes and the API'],
+        ['The files inside the data directory', 'Read them through the API, back them up with <code>iann backup</code>'],
+        ['Downgrades', 'An older IANN refuses files written by a newer one, rather than overwrite them. Restore a backup to go back'],
+      ])}
+      <h3>Deprecations</h3>
+      <p>Before something stable is removed, it is <b>deprecated</b> in a minor release: it keeps working, and <code>iann validate</code> (and the Configuration page) warns about it and says what to use instead. It is removed only in the next major release, and at least one minor release after it was deprecated. A release that deprecates something says so in the changelog.</p>
+      ${table(['Deprecated', 'Since', 'Removed in', 'Use instead'], [
+        ['<code>ssh.enable_for_all_hosts</code>', '1.0', '2.0', '<code>defaults: { connection: ssh }</code>'],
+      ])}` },
     { id: 'cli', title: 'CLI reference', html: `
       ${table(['Command', 'Does'], [
         ['<code>iann init [dir]</code>', 'Write a commented starter configuration (never overwrites)'],
@@ -1210,8 +1819,13 @@ server:
         ['<code>iann test KEY</code>', 'Run one check now and explain the result'],
         ['<code>iann list</code>', 'List every check, its environment and where it runs'],
         ['<code>iann user add|passwd|list</code>', 'Manage users offline'],
-        ['<code>iann token create USER -name N [-expires 90d]</code>', 'Create an API token (printed once); <code>-expires never</code> for none'],
+        ['<code>iann token create USER -name N [-expires 90d] [-scopes S]</code>', 'Create an API token (printed once); <code>-expires never</code> for none; <code>-scopes</code> limits it (see Token scopes)'],
         ['<code>iann token list [USER]</code> / <code>iann token revoke ID</code>', 'List or revoke API tokens; a running server picks the change up at once'],
+        ['<code>iann downtime add KEY... -for 2h | -until T [-comment C] [-no-services]</code>', 'Silence hosts or services; a running server applies it within seconds'],
+        ['<code>iann downtime list</code> / <code>iann downtime remove ID</code>', 'List downtimes in effect and to come; end an ad-hoc one now'],
+        ['<code>iann submit KEY STATUS [OUTPUT]</code>', 'Send a passive result to a running IANN (see Passive checks)'],
+        ['<code>iann backup [-o FILE] [-no-history]</code>', 'Write the configuration and data directory to a .tar.gz (see Backup and restore)'],
+        ['<code>iann restore [-to DIR] [-data DIR] [-force] [-list] FILE</code>', 'Restore a backup; refuses to overwrite without <code>-force</code>'],
         ['<code>iann ssh-key</code>', 'Print IANN\'s public key'],
         ['<code>iann ssh-install HOST [-user U]</code>', 'Install the key using a one-time password'],
         ['<code>iann k8s contexts</code>', 'List kubeconfig contexts and whether each is monitored'],

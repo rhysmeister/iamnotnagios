@@ -26,7 +26,7 @@ options:
         at start-up and which must be in your configuration file.
       - V(auth) holds C(oidc) (single sign-on); V(defaults) the check defaults; V(ssh) the global SSH settings;
         V(docker), V(kubectl) and V(winrm) the defaults of those connection types;
-        V(smtp) the email server (C(notifications.smtp)); V(notifications) holds C(default_rollup).
+        V(smtp) the email server (C(notifications.smtp)); V(notifications) holds C(default_rollup) and C(default_renotify).
     type: str
     required: true
     choices: [server, auth, defaults, ssh, docker, kubectl, winrm, smtp, notifications]
