@@ -56,9 +56,16 @@ func TestNotifyDecision(t *testing.T) {
 }
 
 type fakeNotifier struct {
-	mu   sync.Mutex
-	sent []Event // state changes
-	acks []Event // acknowledgements (for states: [ACK])
+	mu     sync.Mutex
+	sent   []Event   // state changes
+	acks   []Event   // acknowledgements (for states: [ACK])
+	groups [][]Event // downtimes starting and ending (for states: [DOWNTIME])
+}
+
+func (f *fakeNotifier) NotifyGroup(evs []Event, _ []State, _ *config.Model) {
+	f.mu.Lock()
+	f.groups = append(f.groups, evs)
+	f.mu.Unlock()
 }
 
 func (f *fakeNotifier) Notify(ev Event, _ State, _ *config.Model) {

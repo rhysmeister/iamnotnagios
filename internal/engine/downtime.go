@@ -33,9 +33,9 @@ type DowntimeInfo struct {
 const adhocLabel = "ad hoc"
 
 type activeDowntime struct {
-	id, label, comment string
-	end                time.Time
-	covers             func(o *config.Object) bool
+	id, label, comment, author string
+	end                        time.Time
+	covers                     func(o *config.Object) bool
 }
 
 // activeDowntimes are the downtimes in effect at now.
@@ -51,7 +51,7 @@ func (e *Engine) activeDowntimes(m *config.Model, entries []downtime.Entry, now 
 	for i := range entries {
 		en := &entries[i]
 		if en.Active(now) {
-			out = append(out, activeDowntime{id: en.ID, label: adhocLabel, comment: en.Comment, end: en.End,
+			out = append(out, activeDowntime{id: en.ID, label: adhocLabel, comment: en.Comment, author: en.Author, end: en.End,
 				covers: func(o *config.Object) bool { return en.Covers(o.Key, o.Host) }})
 		}
 	}
@@ -91,6 +91,28 @@ func (e *Engine) RefreshDowntimes(now time.Time) {
 	}
 	active := e.activeDowntimes(m, entries, now)
 	counts := map[string]int{}
+	// Objects entering or leaving a downtime, for subscriptions that list
+	// DOWNTIME: one group per downtime and direction, sent as one message.
+	type dtGroup struct {
+		evs []Event
+		sts []State
+	}
+	groups := map[string]*dtGroup{}
+	var order []string
+	note := func(group string, ev Event, o *config.Object, st *State) {
+		g := groups[group]
+		if g == nil {
+			g = &dtGroup{}
+			groups[group] = g
+			order = append(order, group)
+		}
+		snap := *st
+		e.flagsLocked(o, &snap)
+		snap.History = nil
+		ev.Key, ev.Kind, ev.Host, ev.Name, ev.Env = o.Key, o.Kind, o.Host, o.Name, o.Environment
+		ev.From, ev.To, ev.Time, ev.Output = st.Status, st.Status, now, st.Output
+		g.evs, g.sts = append(g.evs, ev), append(g.sts, snap)
+	}
 	for k, st := range e.states {
 		o := m.ObjByKey[k]
 		if o == nil {
@@ -113,6 +135,20 @@ func (e *Engine) RefreshDowntimes(now time.Time) {
 		}
 		if (st.Downtime == "") != (label == "") || st.Downtime != label {
 			e.appendHistory(history.Downtime, now, DowntimeMark{Time: now, Key: k, In: label != "", Name: label})
+		}
+		switch {
+		case st.Downtime == "" && cur != nil:
+			msg := fmt.Sprintf("downtime %s started, until %s", cur.label, cur.end.Local().Format("Mon 2006-01-02 15:04"))
+			if cur.comment != "" {
+				msg += " · " + cur.comment
+			}
+			note("start|"+cur.id, Event{Type: EventDowntimeStart, Message: msg, User: cur.author}, o, st)
+		case st.Downtime != "" && cur == nil:
+			msg := "downtime " + st.Downtime + " ended"
+			if st.DowntimeComment != "" {
+				msg += " · " + st.DowntimeComment
+			}
+			note("end|"+st.Downtime+"|"+st.DowntimeComment, Event{Type: EventDowntimeEnd, Message: msg}, o, st)
 		}
 		st.Downtime, st.DowntimeComment, st.DowntimeEnd = label, comment, end
 		e.dirty[k] = true
@@ -142,9 +178,15 @@ func (e *Engine) RefreshDowntimes(now time.Time) {
 	// told about are notified now.
 	e.expireAcksLocked(now)
 	send := e.releaseHeldLocked(now)
+	n := e.Notifier
 	e.mu.Unlock()
+	if gn, ok := n.(GroupNotifier); ok {
+		for _, k := range order {
+			gn.NotifyGroup(groups[k].evs, groups[k].sts, m)
+		}
+	}
 	for _, p := range send {
-		e.Notifier.Notify(p.ev, p.st, m)
+		n.Notify(p.ev, p.st, m)
 	}
 }
 

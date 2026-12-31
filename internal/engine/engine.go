@@ -156,6 +156,19 @@ type Notifier interface {
 	Reload(m *config.Model)
 }
 
+// GroupNotifier is a Notifier that can send several objects' events as one
+// message per subscription (a downtime starting or ending).
+type GroupNotifier interface {
+	NotifyGroup(evs []Event, sts []State, m *config.Model)
+}
+
+// Event types of a downtime starting and ending for one object. They go only
+// to the notifier (the event log has one "downtime" event per downtime).
+const (
+	EventDowntimeStart = "downtime_start"
+	EventDowntimeEnd   = "downtime_end"
+)
+
 const maxHistory = 120
 
 // savedHistory is how many of those state.json keeps: enough for flap

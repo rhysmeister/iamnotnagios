@@ -184,8 +184,8 @@ func Matches(s *config.Subscription, ev engine.Event, st engine.State, m *config
 	if len(s.Namespaces) > 0 && (st.Namespace == "" || !globAny(s.Namespaces, st.Namespace)) {
 		return false
 	}
-	if ev.Type == "ack" && len(s.States) == 0 {
-		return false // acknowledgements go only to subscriptions that list ACK
+	if (ev.Type == "ack" || isDowntime(ev)) && len(s.States) == 0 {
+		return false // acknowledgements and downtimes go only to subscriptions that list ACK or DOWNTIME
 	}
 	if len(s.States) > 0 {
 		want := ev.To.String()
@@ -194,6 +194,9 @@ func Matches(s *config.Subscription, ev engine.Event, st engine.State, m *config
 		}
 		if ev.Type == "ack" {
 			want = "ACK"
+		}
+		if isDowntime(ev) {
+			want = "DOWNTIME"
 		}
 		found := false
 		for _, x := range s.States {
@@ -207,6 +210,34 @@ func Matches(s *config.Subscription, ev engine.Event, st engine.State, m *config
 		}
 	}
 	return true
+}
+
+func isDowntime(ev engine.Event) bool {
+	return ev.Type == engine.EventDowntimeStart || ev.Type == engine.EventDowntimeEnd
+}
+
+// NotifyGroup sends the objects entering or leaving one downtime: each
+// matching subscription gets one message with the objects it covers, at once
+// (no roll-up, no repeats, no escalation).
+func (n *Notifier) NotifyGroup(evs []engine.Event, sts []engine.State, m *config.Model) {
+	for _, s := range n.subs() {
+		var list []item
+		for i := range evs {
+			if Matches(s, evs[i], sts[i], m) {
+				list = append(list, item{Ev: evs[i], St: sts[i], N: 1})
+			}
+		}
+		if len(list) == 0 {
+			continue
+		}
+		if !inPeriod(m, s, time.Now()) {
+			if m != nil {
+				n.event(fmt.Sprintf("not sent to %s (outside time period %s): %s", s.Name, s.Period, buildSubject(m, list)))
+			}
+			continue
+		}
+		go n.deliver(s, list)
+	}
 }
 
 // Notify routes a state change to matching subscriptions. The engine has
@@ -494,8 +525,13 @@ func (n *Notifier) deliver(s *config.Subscription, items []item) {
 }
 
 func label(it item) string {
-	if it.Ev.Type == "ack" {
+	switch it.Ev.Type {
+	case "ack":
 		return "ACKNOWLEDGED"
+	case engine.EventDowntimeStart:
+		return "DOWNTIME STARTED"
+	case engine.EventDowntimeEnd:
+		return "DOWNTIME ENDED"
 	}
 	if it.Ev.To == status.OK {
 		return "RECOVERY"
@@ -513,6 +549,9 @@ func repeatMark(it item) string {
 	if it.Ev.Type == "ack" {
 		return " by " + it.Ev.User
 	}
+	if isDowntime(it.Ev) {
+		return ""
+	}
 	if it.Tier > 0 && it.Ev.To != status.OK {
 		m += fmt.Sprintf(" · unacknowledged for %s", shortDur(it.After))
 	}
@@ -521,6 +560,25 @@ func repeatMark(it item) string {
 
 func buildSubject(m *config.Model, list []item) string {
 	prefix := "[" + m.Cfg.Server.Title + "]"
+	if len(list) > 0 && isDowntime(list[0].Ev) {
+		// One downtime: "[IANN] Downtime patching started: 12 objects (prod)".
+		envs := map[string]bool{}
+		for _, it := range list {
+			envs[it.Ev.Env] = true
+		}
+		var e []string
+		for k := range envs {
+			e = append(e, k)
+		}
+		sort.Strings(e)
+		what := strings.SplitN(list[0].Ev.Message, " · ", 2)[0] // "downtime NAME started, until …"
+		what = strings.ToUpper(what[:1]) + what[1:]
+		objs := list[0].Ev.Key
+		if len(list) > 1 {
+			objs = fmt.Sprintf("%d objects", len(list))
+		}
+		return fmt.Sprintf("%s %s: %s (%s)", prefix, what, objs, strings.Join(e, ", "))
+	}
 	if len(list) == 1 {
 		it := list[0]
 		return fmt.Sprintf("%s %s: %s (%s)%s", prefix, label(it), it.Ev.Key, it.Ev.Env, repeatMark(it))
@@ -545,7 +603,8 @@ func buildSubject(m *config.Model, list []item) string {
 	return fmt.Sprintf("%s %s (%s)", prefix, strings.Join(parts, ", "), strings.Join(e, ", "))
 }
 
-var colors = map[string]string{"CRITICAL": "#ef4444", "WARNING": "#f59e0b", "UNKNOWN": "#a855f7", "RECOVERY": "#22c55e", "OK": "#22c55e", "ACKNOWLEDGED": "#60a5fa"}
+var colors = map[string]string{"CRITICAL": "#ef4444", "WARNING": "#f59e0b", "UNKNOWN": "#a855f7", "RECOVERY": "#22c55e", "OK": "#22c55e", "ACKNOWLEDGED": "#60a5fa",
+	"DOWNTIME STARTED": "#94a3b8", "DOWNTIME ENDED": "#94a3b8"}
 
 var htmlTmpl = template.Must(template.New("mail").Parse(`<!DOCTYPE html><html><body style="margin:0;background:#0b1020;font-family:-apple-system,Segoe UI,Roboto,sans-serif;color:#e2e8f0">
 <div style="max-width:680px;margin:0 auto;padding:24px">
@@ -574,7 +633,7 @@ func renderBody(m *config.Model, s *config.Subscription, list []item, changes ma
 	for _, it := range list {
 		l := label(it)
 		r := row{Label: l, Color: colors[l], Key: it.Ev.Key, Env: it.Ev.Env, Output: it.St.Output, Hint: it.St.Hint, Repeat: strings.TrimSpace(repeatMark(it))}
-		if it.Ev.Type == "ack" {
+		if it.Ev.Type == "ack" || isDowntime(it.Ev) {
 			r.Output = it.Ev.Message + " — " + it.St.Output
 		}
 		if changes[it.Ev.Key] > 1 {

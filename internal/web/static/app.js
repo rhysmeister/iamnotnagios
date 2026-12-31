@@ -1270,7 +1270,9 @@ async function openFile(path, line, sev) {
 }
 
 // ───────────────────────────────────────────────────────────── notifications
-const SUB_STATES = ['CRITICAL', 'WARNING', 'UNKNOWN', 'RECOVERY', 'ACK'];
+const SUB_STATES = ['CRITICAL', 'WARNING', 'UNKNOWN', 'RECOVERY', 'ACK', 'DOWNTIME'];
+// Sent only when listed: no states means the others.
+const OPT_IN_STATES = ['ACK', 'DOWNTIME'];
 function viewNotifications() {
   return { live: false, head: pageHead('Notifications', 'Alerts are sent for HARD state changes, by email and to webhooks such as Slack or Teams. Subscribe to environments, hosts, groups or services and optionally roll alerts up into digests.'), mount: loadNotifications };
 }
@@ -1324,8 +1326,8 @@ function readSubs() {
       if (el.type === 'checkbox') { if (el.checked) s[k].push(el.value); } else if (['hosts', 'host_groups', 'services', 'service_groups'].includes(k)) s[k] = el.value.split(',').map((x) => x.trim()).filter(Boolean);
       else s[k] = el.value;
     }
-    // All but ACK is the default (no states); ACK must be listed to get acks.
-    if (s.states.length === SUB_STATES.length - 1 && !s.states.includes('ACK')) s.states = [];
+    // All but ACK and DOWNTIME is the default (no states); those must be listed.
+    if (s.states.length === SUB_STATES.length - OPT_IN_STATES.length && !s.states.some((x) => OPT_IN_STATES.includes(x))) s.states = [];
     return s;
   });
 }
@@ -1568,7 +1570,7 @@ function subCard(s, i) {
       <label class="field" style="margin:0"><span>Host groups</span><input data-k="host_groups" value="${esc((s.host_groups || []).join(', '))}" placeholder="databases"></label>
       <label class="field" style="margin:0"><span>Services</span><input data-k="services" value="${esc((s.services || []).join(', '))}" placeholder="disk, http*"></label>
       <label class="field" style="margin:0"><span>Service groups</span><input data-k="service_groups" value="${esc((s.service_groups || []).join(', '))}" placeholder="frontend"></label></div>
-    <div class="sec-title" style="margin-top:12px">States</div><div class="chk-list">${SUB_STATES.map((x) => `<label><input type="checkbox" data-k="states" value="${x}" ${(!s.states || !s.states.length) && x !== 'ACK' || (s.states || []).includes(x) ? 'checked' : ''}> ${x}</label>`).join('')}</div></div>`;
+    <div class="sec-title" style="margin-top:12px">States</div><div class="chk-list">${SUB_STATES.map((x) => `<label><input type="checkbox" data-k="states" value="${x}" ${(!s.states || !s.states.length) && !OPT_IN_STATES.includes(x) || (s.states || []).includes(x) ? 'checked' : ''}> ${x}</label>`).join('')}</div></div>`;
 }
 function rerenderSubs(subs) {
   S.cache.mySubs = subs;

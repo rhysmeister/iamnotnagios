@@ -507,7 +507,7 @@ func (s *Server) putSubs(w http.ResponseWriter, r *http.Request, u *auth.User) {
 		}
 		for _, st := range sub.States {
 			switch strings.ToUpper(st) {
-			case "WARNING", "CRITICAL", "UNKNOWN", "RECOVERY", "ACK":
+			case "WARNING", "CRITICAL", "UNKNOWN", "RECOVERY", "ACK", "DOWNTIME":
 			default:
 				httpErr(w, http.StatusBadRequest, "invalid state "+st)
 				return

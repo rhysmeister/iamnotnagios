@@ -77,8 +77,8 @@ options:
     elements: str
   states:
     description:
-      - "WARNING, CRITICAL, UNKNOWN, RECOVERY, ACK"
-      - "IANN's default: all but ACK."
+      - "WARNING, CRITICAL, UNKNOWN, RECOVERY, ACK, DOWNTIME"
+      - "IANN's default: all but ACK and DOWNTIME."
     type: list
     elements: str
   rollup:
