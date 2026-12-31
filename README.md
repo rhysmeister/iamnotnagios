@@ -180,6 +180,10 @@ when they are all down it is *unreachable* and doesn't alert. `depends_on:` on a
 what it needs (`postgres` on the same host, `db01/postgres`, or a host). See **Documentation →
 Dependencies**.
 
+**Repeats**: `renotify: 30m` on a subscription sends a HARD problem again every 30 minutes
+(subject `#2`, `#3`…) until it is acknowledged or recovers; downtime, flapping and dependencies
+pause it. `notifications.default_renotify` sets it for all subscriptions.
+
 **Roll-ups**: `rollup: 5m` on a subscription sends one digest per window; `rollup: 0s` sends
 each alert immediately. Leave it out to use `notifications.default_rollup`.
 

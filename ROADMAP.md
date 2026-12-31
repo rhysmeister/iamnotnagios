@@ -152,9 +152,10 @@ Get the right alert to the right person, and keep at it until someone responds.
 
 ### 3.1 Re-notification · P0
 
-- [ ] Add `renotify: 30m` on a subscription (with a default in `notifications.default_renotify`, off
+- [x] Add `renotify: 30m` on a subscription (with a default in `notifications.default_renotify`, off
       by default) to repeat a HARD problem until it is acknowledged, recovers or enters downtime.
-- [ ] Repeats are marked (`#2`, `#3`) in emails and webhook payloads (`{{.Count}}` in templates).
+- [x] Repeats are marked (`#2`, `#3`) in emails and webhook payloads. The template field is
+      `.Notification` on each alert, since `.Count` already counts the alerts in a message.
 
 ### 3.2 Escalation · P1
 

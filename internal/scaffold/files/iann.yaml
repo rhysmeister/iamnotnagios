@@ -87,6 +87,7 @@ notifications:
       environments: [prod]
       states: [CRITICAL, RECOVERY]
       rollup: 0s              # page immediately
+      # renotify: 30m         # ...and again every 30 minutes until acknowledged
       # webhooks: [ops-slack]   # …and post to Slack too
     - name: platform-team-digest
       to: [platform@example.com]

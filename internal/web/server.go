@@ -397,6 +397,10 @@ func (s *Server) putSubs(w http.ResponseWriter, r *http.Request, u *auth.User) {
 				return
 			}
 		}
+		if sub.Renotify < 0 || (sub.Renotify > 0 && sub.Renotify.D() < time.Minute) {
+			httpErr(w, http.StatusBadRequest, "renotify must be at least 1m, or 0s for no repeats")
+			return
+		}
 		sub.To = nil
 		sub.Webhooks = nil // webhooks are routed in the configuration only
 	}
@@ -1001,6 +1005,7 @@ func (s *Server) notifications(w http.ResponseWriter, r *http.Request, u *auth.U
 		doc["webhooks"] = hooks
 		doc["subscriptions"] = m.Cfg.Notifications.Subscriptions
 		doc["default_rollup"] = m.Cfg.Notifications.DefaultRollup
+		doc["default_renotify"] = m.Cfg.Notifications.DefaultRenotify
 	}
 	if u.Can(auth.ActManageUsers) {
 		doc["user_subscriptions"] = s.Users.AllSubscriptions()

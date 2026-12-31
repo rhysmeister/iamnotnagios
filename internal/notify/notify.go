@@ -29,6 +29,7 @@ import (
 type item struct {
 	Ev engine.Event
 	St engine.State
+	N  int // notification number: 0 or 1 for the first, 2 for the first repeat (renotify)
 }
 
 type batch struct {
@@ -41,15 +42,19 @@ type batch struct {
 type Notifier struct {
 	UserSubs func() []*config.Subscription
 	OnEvent  func(engine.Event)
+	// Repeatable lists the problems that may be notified again (renotify):
+	// engine.Engine.Repeatable.
+	Repeatable func() []engine.State
 
 	mu      sync.Mutex
 	model   *config.Model
 	batches map[string]*batch
+	sent    map[string]int // subscription|key|notified-at → last notification number sent
 }
 
 // New creates a Notifier.
 func New() *Notifier {
-	return &Notifier{batches: map[string]*batch{}}
+	return &Notifier{batches: map[string]*batch{}, sent: map[string]int{}}
 }
 
 // Reload updates the configuration used for matching and delivery.
@@ -134,19 +139,83 @@ func (n *Notifier) Notify(ev engine.Event, st engine.State, m *config.Model) {
 			continue
 		}
 		if s.Rollup == 0 {
-			go n.deliver(s, []item{{ev, st}})
+			go n.deliver(s, []item{{ev, st, 1}})
 			continue
 		}
-		key := s.Name + "|" + strings.Join(s.To, ",") + "|" + strings.Join(s.Webhooks, ",")
-		n.mu.Lock()
-		b, ok := n.batches[key]
-		if !ok {
-			b = &batch{sub: s, first: time.Now()}
-			n.batches[key] = b
-		}
-		b.items = append(b.items, item{ev, st})
-		n.mu.Unlock()
+		n.batch(s, item{ev, st, 1})
 	}
+}
+
+func (n *Notifier) batch(s *config.Subscription, it item) {
+	key := s.Name + "|" + strings.Join(s.To, ",") + "|" + strings.Join(s.Webhooks, ",")
+	n.mu.Lock()
+	b, ok := n.batches[key]
+	if !ok {
+		b = &batch{sub: s, first: time.Now()}
+		n.batches[key] = b
+	}
+	b.items = append(b.items, it)
+	n.mu.Unlock()
+}
+
+// renotify repeats HARD problems on subscriptions with renotify set:
+// notification #N is due renotify×(N-1) after the problem was first
+// notified. A problem seen for the first time late (after a restart, or a
+// new subscription) waits for its next repeat rather than catching up.
+func (n *Notifier) renotify(now time.Time) {
+	if n.Repeatable == nil {
+		return
+	}
+	var subs []*config.Subscription
+	for _, s := range n.subs() {
+		if s.Renotify > 0 {
+			subs = append(subs, s)
+		}
+	}
+	n.mu.Lock()
+	m := n.model
+	n.mu.Unlock()
+	if m == nil {
+		return
+	}
+	live := map[string]bool{}
+	if len(subs) > 0 {
+		for _, st := range n.Repeatable() {
+			ev := engine.Event{Type: "state", StateType: "HARD", Key: st.Key, Kind: st.Kind, Host: st.Host, Name: st.Name, Env: st.Environment,
+				From: st.Status, To: st.Status, Output: st.Output, Time: now}
+			for _, s := range subs {
+				if !Matches(s, ev, st, m) {
+					continue
+				}
+				k := s.Name + "|" + st.Key + "|" + st.NotifiedAt.Format(time.RFC3339Nano)
+				live[k] = true
+				num := 1 + int(now.Sub(st.NotifiedAt)/s.Renotify.D())
+				n.mu.Lock()
+				last, seen := n.sent[k]
+				if !seen {
+					last = num
+				}
+				n.sent[k] = max(last, num)
+				n.mu.Unlock()
+				if num <= last {
+					continue
+				}
+				ev.Message = fmt.Sprintf("still %s, notification #%d", st.Status, num)
+				if s.Rollup == 0 {
+					n.deliver(s, []item{{ev, st, num}})
+				} else {
+					n.batch(s, item{ev, st, num})
+				}
+			}
+		}
+	}
+	n.mu.Lock()
+	for k := range n.sent {
+		if !live[k] {
+			delete(n.sent, k)
+		}
+	}
+	n.mu.Unlock()
 }
 
 // Run flushes rollup batches when their window closes.
@@ -159,6 +228,7 @@ func (n *Notifier) Run(ctx context.Context) {
 			n.flush(true)
 			return
 		case <-t.C:
+			n.renotify(time.Now())
 			n.flush(false)
 		}
 	}
@@ -248,11 +318,19 @@ func label(it item) string {
 	return it.Ev.To.String()
 }
 
+// repeatMark is " #3" on the third notification of a problem (renotify).
+func repeatMark(it item) string {
+	if it.N > 1 {
+		return fmt.Sprintf(" #%d", it.N)
+	}
+	return ""
+}
+
 func buildSubject(m *config.Model, list []item) string {
 	prefix := "[" + m.Cfg.Server.Title + "]"
 	if len(list) == 1 {
 		it := list[0]
-		return fmt.Sprintf("%s %s: %s (%s)", prefix, label(it), it.Ev.Key, it.Ev.Env)
+		return fmt.Sprintf("%s %s: %s (%s)%s", prefix, label(it), it.Ev.Key, it.Ev.Env, repeatMark(it))
 	}
 	counts := map[string]int{}
 	envs := map[string]bool{}
@@ -283,7 +361,7 @@ var htmlTmpl = template.Must(template.New("mail").Parse(`<!DOCTYPE html><html><b
 {{range .Items}}
 <div style="background:#111833;border:1px solid #1e293b;border-left:4px solid {{.Color}};border-radius:10px;padding:14px 16px;margin-bottom:12px">
  <div><span style="background:{{.Color}};color:#0b1020;font-weight:700;font-size:11px;padding:2px 8px;border-radius:999px">{{.Label}}</span>
- <span style="font-weight:600;margin-left:8px">{{.Key}}</span> <span style="color:#64748b;font-size:12px">· {{.Env}}{{if .Changes}} · {{.Changes}} changes{{end}}</span></div>
+ <span style="font-weight:600;margin-left:8px">{{.Key}}</span> <span style="color:#64748b;font-size:12px">· {{.Env}}{{if .Changes}} · {{.Changes}} changes{{end}}{{if .Repeat}} · notification {{.Repeat}}{{end}}</span></div>
  <div style="font-family:SFMono-Regular,Menlo,monospace;font-size:12px;color:#cbd5e1;margin-top:8px;white-space:pre-wrap">{{.Output}}</div>
  {{if .Hint}}<div style="margin-top:8px;font-size:12px;color:#fbbf24">💡 {{.Hint}}</div>{{end}}
  {{if .Link}}<div style="margin-top:8px"><a href="{{.Link}}" style="color:#60a5fa;font-size:12px">Open in IANN →</a></div>{{end}}
@@ -295,14 +373,14 @@ var htmlTmpl = template.Must(template.New("mail").Parse(`<!DOCTYPE html><html><b
 func renderBody(m *config.Model, s *config.Subscription, list []item, changes map[string]int) (string, string) {
 	base := strings.TrimRight(m.Cfg.Server.BaseURL, "/")
 	type row struct {
-		Label, Color, Key, Env, Output, Hint, Link string
-		Changes                                    int
+		Label, Color, Key, Env, Output, Hint, Link, Repeat string
+		Changes                                            int
 	}
 	var rows []row
 	var tb strings.Builder
 	for _, it := range list {
 		l := label(it)
-		r := row{Label: l, Color: colors[l], Key: it.Ev.Key, Env: it.Ev.Env, Output: it.St.Output, Hint: it.St.Hint}
+		r := row{Label: l, Color: colors[l], Key: it.Ev.Key, Env: it.Ev.Env, Output: it.St.Output, Hint: it.St.Hint, Repeat: strings.TrimSpace(repeatMark(it))}
 		if changes[it.Ev.Key] > 1 {
 			r.Changes = changes[it.Ev.Key]
 		}
@@ -310,7 +388,7 @@ func renderBody(m *config.Model, s *config.Subscription, list []item, changes ma
 			r.Link = base + "/#/object/" + it.Ev.Key
 		}
 		rows = append(rows, r)
-		fmt.Fprintf(&tb, "%-9s %s [%s]\n          %s\n", l, it.Ev.Key, it.Ev.Env, it.St.Output)
+		fmt.Fprintf(&tb, "%-9s %s [%s]%s\n          %s\n", l, it.Ev.Key, it.Ev.Env, repeatMark(it), it.St.Output)
 		if it.St.Hint != "" {
 			fmt.Fprintf(&tb, "          hint: %s\n", it.St.Hint)
 		}

@@ -27,6 +27,11 @@ user-visible change. Before tagging a release, move them under a heading
   still there when the downtime ends is notified then. Operators and admins can schedule
   downtimes (new `downtime` permission).
 - The binary embeds the time zone database, so time zones work in minimal images.
+- **Repeat notifications**: `renotify: 30m` on a subscription (or
+  `notifications.default_renotify`) sends a HARD problem again until it is acknowledged or
+  recovers. Repeats pause in a downtime, while flapping, unreachable or waiting for a
+  dependency. Emails are marked `#2`, `#3`…, and webhook alerts carry a `notification` number.
+  Users can choose a repeat interval for their own subscriptions.
 - **Flap detection**: a check whose last 21 results change state too often (weighted,
   `defaults.flap_threshold_high`, default 20%) is *flapping*. The change that starts it is
   notified, then alerts pause (reason `flapping`) until the share falls below

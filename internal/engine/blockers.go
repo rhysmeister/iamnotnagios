@@ -128,7 +128,7 @@ func (e *Engine) releaseHeldLocked(now time.Time) []pendingNotification {
 		}
 		ev.Message = fmt.Sprintf(msg, st.Status)
 		e.addEventLocked(ev)
-		st.Notified, st.Held = true, ""
+		markNotified(st, now)
 		e.dirty[k] = true
 		if e.Notifier != nil {
 			out = append(out, pendingNotification{e.events[len(e.events)-1], snap})

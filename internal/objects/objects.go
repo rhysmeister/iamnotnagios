@@ -67,7 +67,8 @@ type Section struct {
 
 // NotificationSettings is the part of notifications that is a setting.
 type NotificationSettings struct {
-	DefaultRollup config.Duration `yaml:"default_rollup"`
+	DefaultRollup   config.Duration `yaml:"default_rollup"`
+	DefaultRenotify config.Duration `yaml:"default_renotify"`
 }
 
 // Sections, in the order they are written.

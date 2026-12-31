@@ -182,6 +182,9 @@ func LoadWith(path string, extra ...string) (*Config, []string, Problems) {
 			if n.DefaultRollup != 0 {
 				merged.Notifications.DefaultRollup = n.DefaultRollup
 			}
+			if n.DefaultRenotify != 0 {
+				merged.Notifications.DefaultRenotify = n.DefaultRenotify
+			}
 			merged.Notifications.Subscriptions = append(merged.Notifications.Subscriptions, n.Subscriptions...)
 			merged.Notifications.Webhooks = append(merged.Notifications.Webhooks, n.Webhooks...)
 		}
@@ -363,6 +366,7 @@ func loadFile(f string) (*Config, map[string]int, Problems) {
 						if n < len(cfg.Notifications.Subscriptions) && cfg.Notifications.Subscriptions[n] != nil {
 							cfg.Notifications.Subscriptions[n].Src = Source{f, item.Line}
 							_, cfg.Notifications.Subscriptions[n].RollupSet = mapKeys(item)["rollup"]
+							_, cfg.Notifications.Subscriptions[n].RenotifySet = mapKeys(item)["renotify"]
 						}
 					}
 				}

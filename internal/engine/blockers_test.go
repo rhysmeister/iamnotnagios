@@ -142,3 +142,28 @@ func TestAckedNotReleased(t *testing.T) {
 		t.Errorf("sent: %s", sentKeys(n))
 	}
 }
+
+func TestRepeatable(t *testing.T) {
+	e, _ := depsEngine(t)
+	e.result(t, "db01/postgres", status.Critical)
+	e.result(t, "web01/app", status.Critical) // held: depends on postgres
+	keys := func() string {
+		var ks []string
+		for _, st := range e.Repeatable() {
+			ks = append(ks, st.Key)
+		}
+		return strings.Join(ks, " ")
+	}
+	if got := keys(); got != "db01/postgres" {
+		t.Fatalf("repeatable = %q", got)
+	}
+	if e.states["db01/postgres"].NotifiedAt.IsZero() {
+		t.Error("NotifiedAt not set")
+	}
+	if err := e.Ack("db01/postgres", "alice", "", true); err != nil {
+		t.Fatal(err)
+	}
+	if got := keys(); got != "" {
+		t.Errorf("acked problem still repeatable: %q", got)
+	}
+}

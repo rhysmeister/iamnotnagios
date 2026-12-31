@@ -92,6 +92,9 @@ type State struct {
 	// downtime is sent only then, and a problem still there when a downtime
 	// ends is notified only if it was not.
 	Notified bool `json:"notified,omitempty"`
+	// NotifiedAt: when the current problem was notified; repeats
+	// (renotify) count from here.
+	NotifiedAt time.Time `json:"notified_at,omitempty"`
 	// Held is why the current problem was not notified (a Suppress*
 	// reason, not acked). When that stops, it is notified (releaseHeldLocked).
 	Held string `json:"held,omitempty"`
@@ -785,7 +788,7 @@ func (e *Engine) process(o *config.Object, r status.Result) {
 		e.addEventLocked(*ev)
 		switch {
 		case notify:
-			st.Notified, st.Held = st.Status != status.OK, ""
+			markNotified(st, now)
 		case st.Status == status.OK && reason == SuppressFlapping:
 			st.Held = "" // a recovery held while flapping: still Notified, so the end of flapping sends it
 		case st.Status == status.OK:
@@ -839,7 +842,7 @@ func (e *Engine) flapStoppedLocked(o *config.Object, st *State, now time.Time) [
 	ev.Suppressed = reason
 	e.addEventLocked(ev)
 	if notify {
-		st.Notified, st.Held = st.Status != status.OK, ""
+		markNotified(st, now)
 	} else if reason != "" && reason != SuppressAcked && st.Status != status.OK {
 		st.Held = reason
 	}
@@ -847,6 +850,42 @@ func (e *Engine) flapStoppedLocked(o *config.Object, st *State, now time.Time) [
 		return []pendingNotification{{e.events[len(e.events)-1], snap}}
 	}
 	return nil
+}
+
+// markNotified records that the object's current state was notified.
+func markNotified(st *State, now time.Time) {
+	st.Notified, st.Held = st.Status != status.OK, ""
+	if st.Notified {
+		st.NotifiedAt = now
+	} else {
+		st.NotifiedAt = time.Time{}
+	}
+}
+
+// Repeatable returns the HARD problems whose notification may be repeated
+// (renotify): notified, and not acknowledged, in a downtime, flapping,
+// unreachable or waiting for a dependency or their host.
+func (e *Engine) Repeatable() []State {
+	e.mu.RLock()
+	defer e.mu.RUnlock()
+	var out []State
+	for k, st := range e.states {
+		if !st.Notified || !hardProblem(st) || st.Acked {
+			continue
+		}
+		o := e.model.ObjByKey[k]
+		if o == nil {
+			continue
+		}
+		c := *st
+		e.flagsLocked(o, &c)
+		if c.Downtime != "" || c.Flapping || c.Unreachable || c.DependencyDown || c.HostDown {
+			continue
+		}
+		c.History = nil
+		out = append(out, c)
+	}
+	return out
 }
 
 // lastNotifiedStatusLocked is the state last notified for key.
@@ -1124,7 +1163,7 @@ func (e *Engine) loadState() {
 	defer e.mu.Unlock()
 	for k, st := range p.States {
 		if p.Version == 0 && hardProblem(st) && st.Held == "" {
-			st.Notified = true // saved before IANN tracked it: assume the problem was notified, so its recovery is sent
+			st.Notified, st.NotifiedAt = true, st.LastStateChange // saved before IANN tracked it: assume the problem was notified, so its recovery is sent
 		}
 		if cur, ok := e.states[k]; ok {
 			st.Running = false

@@ -29,9 +29,9 @@ func model(hooks ...*config.Webhook) *config.Model {
 func sampleItems() []item {
 	return []item{
 		{engine.Event{Key: "web01/disk", Env: "prod", From: status.OK, To: status.Critical, Time: time.Unix(1700000000, 0)},
-			engine.State{Key: "web01/disk", Kind: "service", Name: "disk", Host: "web01", Output: "DISK CRITICAL - / 97% used", Hint: "free some space"}},
+			engine.State{Key: "web01/disk", Kind: "service", Name: "disk", Host: "web01", Output: "DISK CRITICAL - / 97% used", Hint: "free some space"}, 1},
 		{engine.Event{Key: "db01", Env: "prod", From: status.Critical, To: status.OK},
-			engine.State{Key: "db01", Kind: "host", Name: "db01", Host: "db01", Output: "PING OK"}},
+			engine.State{Key: "db01", Kind: "host", Name: "db01", Host: "db01", Output: "PING OK"}, 1},
 	}
 }
 

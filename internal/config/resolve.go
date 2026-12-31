@@ -1273,6 +1273,12 @@ func (r *resolver) subscriptions() {
 		if s.Rollup == 0 && !s.RollupSet {
 			s.Rollup = r.cfg.Notifications.DefaultRollup
 		}
+		if s.Renotify == 0 && !s.RenotifySet {
+			s.Renotify = r.cfg.Notifications.DefaultRenotify
+		}
+		if s.Renotify < 0 || (s.Renotify > 0 && s.Renotify.D() < time.Minute) {
+			r.errf(s.Src, obj, "use at least 1m, or 0s for no repeats", "renotify %s is too short", s.Renotify.D())
+		}
 	}
 	if emailSubs && r.cfg.Notifications.SMTP.Host == "" {
 		r.warnf(Source{}, "notifications", "configure notifications.smtp to send email; alerts are logged until then", "subscriptions defined but no SMTP server configured")

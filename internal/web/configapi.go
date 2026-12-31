@@ -487,9 +487,9 @@ func (s *Server) sectionSource(sec *objects.Section) (string, bool) {
 	for _, f := range s.Engine.ManagedFiles() {
 		managed[f] = true
 	}
-	path := sec.Path
+	paths := [][]string{sec.Path}
 	if sec.Name == "notifications" {
-		path = []string{"notifications", "default_rollup"}
+		paths = [][]string{{"notifications", "default_rollup"}, {"notifications", "default_renotify"}}
 	}
 	for _, f := range m.Files {
 		if managed[f] {
@@ -503,26 +503,10 @@ func (s *Server) sectionSource(sec *objects.Section) (string, bool) {
 		if yaml.Unmarshal(b, &root) != nil || len(root.Content) == 0 {
 			continue
 		}
-		n := root.Content[0]
-		line := 0
-		for _, p := range path {
-			var next *yaml.Node
-			if n.Kind == yaml.MappingNode {
-				for i := 0; i+1 < len(n.Content); i += 2 {
-					if n.Content[i].Value == p {
-						next, line = n.Content[i+1], n.Content[i].Line
-						break
-					}
-				}
+		for _, path := range paths {
+			if line := yamlLine(root.Content[0], path); line > 0 {
+				return fmt.Sprintf("%s:%d", f, line), true
 			}
-			if next == nil {
-				line = 0
-				break
-			}
-			n = next
-		}
-		if line > 0 {
-			return fmt.Sprintf("%s:%d", f, line), true
 		}
 	}
 	return "", false
@@ -552,7 +536,7 @@ func effectiveSection(m *config.Model, name string) objects.Object {
 	case "smtp":
 		v = m.Cfg.Notifications.SMTP
 	case "notifications":
-		v = objects.NotificationSettings{DefaultRollup: m.Cfg.Notifications.DefaultRollup}
+		v = objects.NotificationSettings{DefaultRollup: m.Cfg.Notifications.DefaultRollup, DefaultRenotify: m.Cfg.Notifications.DefaultRenotify}
 	}
 	return objects.FromConfig(v)
 }
@@ -646,4 +630,25 @@ func (s *Server) sectionWrite(w http.ResponseWriter, r *http.Request, u *auth.Us
 	}
 	resp["warnings"] = res.Warnings
 	writeJSON(w, resp)
+}
+
+// yamlLine is the line of the key at path in a YAML mapping, or 0.
+func yamlLine(n *yaml.Node, path []string) int {
+	line := 0
+	for _, p := range path {
+		var next *yaml.Node
+		if n.Kind == yaml.MappingNode {
+			for i := 0; i+1 < len(n.Content); i += 2 {
+				if n.Content[i].Value == p {
+					next, line = n.Content[i+1], n.Content[i].Line
+					break
+				}
+			}
+		}
+		if next == nil {
+			return 0
+		}
+		n = next
+	}
+	return line
 }

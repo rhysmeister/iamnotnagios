@@ -87,6 +87,12 @@ options:
       - "IANN's default: default_rollup."
       - "A duration such as V(30s), V(5m) or V(1h)."
     type: str
+  renotify:
+    description:
+      - "Repeat a HARD problem this often until it is acknowledged or recovers; 0s = never. At least 1m"
+      - "IANN's default: default_renotify."
+      - "A duration such as V(30s), V(5m) or V(1h)."
+    type: str
   webhooks:
     description:
       - "Webhook names. A subscription needs to, webhooks or both"
@@ -127,6 +133,7 @@ FIELDS = dict(
     namespaces=dict(type="list", elements="str"),
     states=dict(type="list", elements="str"),
     rollup=dict(type="str"),
+    renotify=dict(type="str"),
     webhooks=dict(type="list", elements="str"),
 )
 

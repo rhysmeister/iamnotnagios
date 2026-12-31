@@ -116,10 +116,13 @@ type WinRMGlobal struct {
 }
 
 type Notifications struct {
-	SMTP          SMTP            `yaml:"smtp"`
-	DefaultRollup Duration        `yaml:"default_rollup"`
-	Webhooks      []*Webhook      `yaml:"webhooks"`
-	Subscriptions []*Subscription `yaml:"subscriptions"`
+	SMTP          SMTP     `yaml:"smtp"`
+	DefaultRollup Duration `yaml:"default_rollup"`
+	// DefaultRenotify repeats HARD problems on subscriptions that don't set
+	// renotify; 0 (the default) never repeats.
+	DefaultRenotify Duration        `yaml:"default_renotify"`
+	Webhooks        []*Webhook      `yaml:"webhooks"`
+	Subscriptions   []*Subscription `yaml:"subscriptions"`
 }
 
 // WebhookTypes are the payload formats IANN can send.
@@ -166,8 +169,10 @@ type Subscription struct {
 	Namespaces    []string   `yaml:"namespaces" json:"namespaces,omitempty"` // Kubernetes namespaces
 	States        []string   `yaml:"states" json:"states,omitempty"`         // WARNING CRITICAL UNKNOWN RECOVERY
 	Rollup        Duration   `yaml:"rollup" json:"rollup"`
+	Renotify      Duration   `yaml:"renotify" json:"renotify"`           // repeat a HARD problem this often until it is acked, recovers or is silenced; 0: never
 	Webhooks      []string   `yaml:"webhooks" json:"webhooks,omitempty"` // names of notifications.webhooks; config only
 	RollupSet     bool       `yaml:"-" json:"-"`                         // rollup was given (0s means immediate, not the default)
+	RenotifySet   bool       `yaml:"-" json:"-"`                         // renotify was given (0s means never, not the default)
 	Src           Source     `yaml:"-" json:"-"`
 }
 
