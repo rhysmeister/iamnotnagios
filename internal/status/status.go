@@ -122,6 +122,7 @@ const (
 	ErrK8sRBAC   = "k8s_forbidden" // authenticated, but RBAC denies a read
 	ErrK8sAPI    = "k8s_api"       // the API server answered with an error
 	ErrK8s       = "k8s_workload"  // a Kubernetes object is unhealthy (reason in output)
+	ErrStale     = "stale"         // a passive service received no result within its freshness
 )
 
 // Result is the outcome of one check execution.

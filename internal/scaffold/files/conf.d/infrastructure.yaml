@@ -73,6 +73,14 @@ services:
     args: { name: example.com }
     groups: [public-websites]
 
+  # Passive: IANN runs nothing; a job submits the result with
+  # "iann submit localhost/nightly-backup OK 'done'" or POST /api/v1/results
+  # (a token with the results:write scope is enough). No result for 26h → CRITICAL.
+  # - name: nightly-backup
+  #   hosts: [localhost]
+  #   passive: true
+  #   freshness: 26h
+
 service_groups:
   - name: capacity
     description: Disk, CPU and memory headroom

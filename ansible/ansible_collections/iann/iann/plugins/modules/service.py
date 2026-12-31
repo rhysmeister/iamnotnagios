@@ -115,6 +115,16 @@ options:
     description:
       - "Custom macros, and text shown in the UI; notes_url becomes a Runbook button"
     type: str
+  passive:
+    description:
+      - "IANN runs nothing; results are submitted (see Passive checks). No check, command, args or run_on"
+      - "IANN's default: false."
+    type: bool
+  freshness:
+    description:
+      - "Passive only: no result for this long makes it CRITICAL (stale)"
+      - "A duration such as V(30s), V(5m) or V(1h)."
+    type: str
 """
 
 EXAMPLES = r"""
@@ -162,6 +172,8 @@ FIELDS = dict(
     vars=dict(type="dict"),
     notes=dict(type="str"),
     notes_url=dict(type="str"),
+    passive=dict(type="bool"),
+    freshness=dict(type="str"),
 )
 
 

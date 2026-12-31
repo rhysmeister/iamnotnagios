@@ -52,6 +52,8 @@ Usage:
                                   silence hosts or services (KEY: host or host/service)
   iann downtime list              list downtimes in effect and to come
   iann downtime remove ID         end an ad-hoc downtime now
+  iann submit HOST/SERVICE STATUS [OUTPUT] [-url U] [-token T]
+                                  send a passive result to a running IANN ($IANN_URL, $IANN_TOKEN)
   iann ssh-key                    print IANN's SSH public key
   iann ssh-install [-c config] HOST [-user U]
                                   install IANN's key on HOST (asks for the password once)
@@ -86,6 +88,8 @@ func main() {
 		err = cmdToken(args)
 	case "downtime", "downtimes":
 		err = cmdDowntime(args)
+	case "submit":
+		err = cmdSubmit(args)
 	case "ssh-key":
 		err = cmdSSHKey(args)
 	case "k8s", "kubernetes", "kube":

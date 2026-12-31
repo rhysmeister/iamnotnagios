@@ -144,6 +144,7 @@ func (e *Engine) downtimer(ctx context.Context) {
 			return
 		case now := <-t.C:
 			e.RefreshDowntimes(now)
+			e.checkFreshness(now)
 		}
 	}
 }

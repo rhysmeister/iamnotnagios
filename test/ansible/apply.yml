@@ -64,6 +64,13 @@
         name: echo
         command: always-ok
 
+    - name: Passive service
+      iann.iann.service:
+        name: nightly-backup
+        hosts: [web01]
+        passive: true
+        freshness: 26h
+
     - name: Service group
       iann.iann.service_group:
         name: frontend

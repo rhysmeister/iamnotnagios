@@ -162,9 +162,10 @@ type Object struct {
 	RetryInterval time.Duration `json:"retry_interval"`
 	Timeout       time.Duration `json:"timeout"`
 	MaxAttempts   int           `json:"max_attempts"`
-	RunOn         string        `json:"run_on"`             // local | remote
-	Passive       bool          `json:"passive,omitempty"`  // results are submitted by a collector (Kubernetes)
-	Internal      string        `json:"internal,omitempty"` // "self": the built-in iann-health service
+	RunOn         string        `json:"run_on"`              // local | remote
+	Passive       bool          `json:"passive,omitempty"`   // results are submitted by a collector (Kubernetes)
+	Internal      string        `json:"internal,omitempty"`  // "self": the built-in iann-health service
+	Freshness     time.Duration `json:"freshness,omitempty"` // passive: no result for this long is CRITICAL
 	Cluster       string        `json:"cluster,omitempty"`
 	K8sKind       string        `json:"k8s_kind,omitempty"`
 	Namespace     string        `json:"namespace,omitempty"`
@@ -522,6 +523,24 @@ func (r *resolver) bindCheck(o *Object, ref string, args Args, svc *Service, src
 	d := r.cfg.Defaults
 	o.Interval, o.RetryInterval, o.Timeout, o.MaxAttempts = d.Interval.D(), d.RetryInterval.D(), d.Timeout.D(), d.MaxAttempts
 	o.FlapDetection, o.FlapHigh, o.FlapLow = d.FlapDetection == nil || *d.FlapDetection, d.FlapThresholdHigh, d.FlapThresholdLow
+	if svc != nil && svc.Passive {
+		// Nothing to run. A submitted result counts at once unless the
+		// service asks for more attempts.
+		o.Passive, o.Freshness = true, svc.Freshness.D()
+		o.Command, o.CommandName, o.CheckName = &Command{Name: PassiveCommand, Description: "results are submitted"}, PassiveCommand, PassiveCommand
+		o.MaxAttempts = 1
+		if svc.MaxAttempts != 0 {
+			o.MaxAttempts = svc.MaxAttempts
+		}
+		if o.Freshness > 0 {
+			o.Interval, o.RetryInterval = o.Freshness, o.Freshness
+		}
+		if svc.FlapDetection != nil {
+			o.FlapDetection = *svc.FlapDetection
+		}
+		o.RunOn = PassiveRunOn
+		return true
+	}
 	runOn := ""
 	var cmdName string
 	baseArgs := Args{}
@@ -601,6 +620,7 @@ func (r *resolver) addObject(o *Object, h *Host, svc *Service) {
 	}
 	hasConn := conn != nil
 	switch {
+	case o.RunOn == PassiveRunOn:
 	case isNet:
 		o.RunOn = "local"
 	case o.RunOn == "remote":
@@ -910,8 +930,23 @@ func (r *resolver) services() {
 		if ref == "" {
 			ref = s.Command
 		}
+		if s.Freshness != 0 && !s.Passive {
+			r.errf(s.Src, obj, "add 'passive: true', or remove freshness", "freshness is for passive services")
+			continue
+		}
+		if s.Passive {
+			if ref != "" || s.RunOn != "" || len(s.Args.List)+len(s.Args.Map) > 0 {
+				r.errf(s.Src, obj, "remove check, command, args and run_on: results are submitted to a passive service", "a passive service runs nothing")
+				continue
+			}
+			if s.Freshness < 0 || (s.Freshness != 0 && s.Freshness.D() < 10*time.Second) {
+				r.errf(s.Src, obj, "", "freshness %s is too short (at least 10s)", s.Freshness.D())
+				continue
+			}
+			ref = PassiveCommand
+		}
 		if ref == "" {
-			r.errf(s.Src, obj, "add 'check: <name>' or 'command: <name>'", "service has no check or command")
+			r.errf(s.Src, obj, "add 'check: <name>' or 'command: <name>' (or 'passive: true' to submit results)", "service has no check or command")
 			continue
 		}
 		if s.Check != "" && s.Command != "" {
@@ -924,7 +959,7 @@ func (r *resolver) services() {
 		}
 		_, isCheck := r.cfg.Checks[ref]
 		_, isCmd := r.cfg.Commands[ref]
-		badRef := !isCheck && !isCmd
+		badRef := !isCheck && !isCmd && !s.Passive
 		if badRef {
 			r.errf(s.Src, obj, r.suggest(ref, r.checkOrCommandNames()), "unknown check or command %q", ref)
 		}

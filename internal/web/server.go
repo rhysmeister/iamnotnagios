@@ -98,6 +98,7 @@ func (s *Server) Handler() http.Handler {
 	h("GET /api/stream", auth.ActView, s.stream)
 	h("GET /api/events", auth.ActView, s.events)
 	h("POST /api/action", auth.ActView, s.action)
+	h("POST /api/v1/results", auth.ActRecheck, s.submitResults)
 	h("GET /api/downtimes", auth.ActView, s.listDowntimes)
 	h("POST /api/downtimes", auth.ActDowntime, s.addDowntime)
 	h("DELETE /api/downtimes/{id}", auth.ActDowntime, s.removeDowntime)

@@ -137,6 +137,7 @@ const envTag = (e) => `<span class="tag env" style="--env:${esc(envColor(e))}">$
 const blocked = (s) => !!(s.host_down || s.unreachable || s.dependency_down);
 function stateTags(s) {
   let t = '';
+  if (s.passive && !s.cluster) t += ` <span class="tag" title="${esc(`Passive: IANN runs nothing, results are submitted${s.freshness ? `; stale after ${dur(s.freshness)} without one` : ''}.`)}">⇣ passive</span>`;
   if (s.state_type === 'SOFT' && isProblem(s)) t += ` <span class="tag soft" title="Not yet confirmed: attempt ${s.attempt} of ${s.max_attempts}">soft ${s.attempt}/${s.max_attempts}</span>`;
   if (s.acked) t += ` <span class="tag" title="${esc((s.ack_comment || '') + (s.ack_expires ? ` (until ${dateTime(s.ack_expires)})` : '') + (s.ack_not_sticky ? ' · ends if the severity changes' : ''))}">✓ ack'd by ${esc(s.ack_by)}${s.ack_expires ? ' ⏱' : ''}</span>`;
   if (s.downtime) t += ` <span class="tag" title="${esc(`In downtime ${s.downtime}${s.downtime_end ? ' until ' + dateTime(s.downtime_end) : ''}${s.downtime_comment ? ': ' + s.downtime_comment : ''}. Problems are not notified.`)}">🔧 downtime</span>`;
@@ -815,9 +816,10 @@ function viewObject(key) {
       const hist = s.history || [];
       const evs = (S.cache.objEvents && S.cache.objEvents.key === key ? S.cache.objEvents.evs : []).concat(S.events.filter((e) => e.key === key && !(S.cache.objEvents && S.cache.objEvents.evs.some((x) => x.id === e.id)))).slice(-40).reverse();
       const crumbs = s.cluster ? `<a href="#/k8s">Kubernetes</a> / <a href="#/k8s/${enc(s.cluster)}">${esc(s.cluster)}</a> / ${s.kind === 'host' ? 'cluster check' : esc(s.name)}` : s.kind === 'host' ? `<a href="#/hosts">Hosts</a> / <a href="#/host/${enc(s.host)}">${esc(s.host)}</a> / host check` : s.host ? `<a href="#/hosts">Hosts</a> / <a href="#/host/${enc(s.host)}">${esc(s.host)}</a> / ${esc(s.name)}` : `<a href="#/services">Services</a> / ${esc(s.name)}`;
+      const passive = s.passive && !s.cluster;
       const acts = [
-        can('recheck') ? `<button class="btn" data-act="recheck" data-key="${esc(key)}">${I.refresh.replace('<svg', '<svg width="15" height="15"')} Recheck</button>` : '',
-        can('recheck') ? `<button class="btn" data-act="test" data-key="${esc(key)}">${I.play.replace('<svg', '<svg width="13" height="13"')} Run now & show output</button>` : '',
+        can('recheck') && !passive ? `<button class="btn" data-act="recheck" data-key="${esc(key)}">${I.refresh.replace('<svg', '<svg width="15" height="15"')} Recheck</button>` : '',
+        can('recheck') && !passive ? `<button class="btn" data-act="test" data-key="${esc(key)}">${I.play.replace('<svg', '<svg width="13" height="13"')} Run now & show output</button>` : '',
         can('ack') && isProblem(s) && !s.acked ? `<button class="btn" data-act="ack" data-key="${esc(key)}">Acknowledge</button>` : '',
         can('ack') && s.acked ? `<button class="btn" data-act="unack" data-key="${esc(key)}">Remove ack</button>` : '',
         can('downtime') ? `<button class="btn" data-act="downtime" data-key="${esc(key)}">${I.wrench.replace('<svg', '<svg width="14" height="14"')} Schedule downtime</button>` : '',
@@ -848,7 +850,8 @@ function viewObject(key) {
           <dt>Command line</dt><dd class="mono small">${esc(s.command_line || '—')}</dd>
           <dt>Exit code</dt><dd class="mono">${s.status === 'PENDING' ? '—' : s.exit_code}</dd>
           <dt>Duration</dt><dd>${s.duration_ms ? s.duration_ms.toFixed(1) + ' ms' : '—'}</dd>
-          <dt>Interval</dt><dd>every ${dur(s.interval)} · ${s.max_attempts} attempt${s.max_attempts > 1 ? 's' : ''} before alerting</dd>
+          ${passive ? `<dt>Results</dt><dd>submitted: <span class="mono small">POST /api/v1/results</span> or <span class="mono small">iann submit ${esc(key)} OK "…"</span> · ${s.freshness ? `stale after <b>${dur(s.freshness)}</b> without one` : 'no freshness: never stale'} · ${s.max_attempts} result${s.max_attempts > 1 ? 's' : ''} before alerting <a class="small" href="#/docs/passive">passive checks</a></dd>`
+    : `<dt>Interval</dt><dd>every ${dur(s.interval)} · ${s.max_attempts} attempt${s.max_attempts > 1 ? 's' : ''} before alerting</dd>`}
           <dt>State type</dt><dd>${s.state_type} ${s.state_type === 'SOFT' ? `(attempt ${s.attempt}/${s.max_attempts})` : ''}</dd>
           <dt>State changes</dt><dd>${Math.round(s.flap_percent || 0)}% of recent results${s.flapping ? ' · <b>flapping</b>, alerts paused' : ''} <a class="small" href="#/docs/flapping">flap detection</a></dd>
           <dt>Last change</dt><dd>${dateTime(s.last_state_change)}</dd>
