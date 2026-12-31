@@ -980,7 +980,12 @@ function viewGroup(kind, name) {
       }
       const c = counts(sts);
       return crumbs + `<div class="card detail-hero s-${groupWorst(sts)}" style="grid-template-columns:auto 1fr"><div>${donut(c, 96, String(sts.length), isHost ? 'HOSTS' : 'CHECKS')}</div><div><h2>${esc(name)}</h2><div class="muted">${esc(g.description || '')}</div><div style="margin-top:10px;max-width:420px">${sbar(c, true)}</div><div class="small dim" style="margin-top:6px">Defined at ${srcLink(g.src)}${uiDefined(g.src) ? ' <span class="tag">web UI</span>' : ''}</div>
-        ${objectEditButtons(kind + 'group', name, g.src) ? `<div class="row" style="margin-top:10px">${objectEditButtons(kind + 'group', name, g.src)}</div>` : ''}</div></div><div class="mt">${rows}</div>`;
+        ${(() => {
+          // Downtime for the group's members you can see (hosts with their services, or the services).
+          const dt = can('downtime') && sts.length ? `<button class="btn sm" data-act="downtime-group" data-kind="${kind}" data-name="${esc(name)}">${I.wrench.replace('<svg', '<svg width="13" height="13"')} Schedule downtime</button>` : '';
+          const ed = objectEditButtons(kind + 'group', name, g.src);
+          return dt || ed ? `<div class="row" style="margin-top:10px">${dt}${ed || ''}</div>` : '';
+        })()}</div></div><div class="mt">${rows}</div>`;
     },
   };
 }
@@ -997,7 +1002,7 @@ function viewDowntimes() {
     body() {
       const list = S.cache.downtimes;
       if (!list) return `<div class="card"><div class="card-b">${spinner}</div></div>`;
-      const intro = `<p class="muted small">Schedule one from a host, a service or the Problems page (<b>Schedule downtime</b>), with <code>iann downtime add</code> or <code>POST /api/downtimes</code>. Recurring windows go in the configuration under <code>downtimes:</code>. See <a href="#/docs/downtime">Documentation → Downtime</a>.</p>`;
+      const intro = `<p class="muted small">Schedule one from a host, a service, a group or the Problems page (<b>Schedule downtime</b>), with <code>iann downtime add</code> or <code>POST /api/downtimes</code>. Recurring windows go in the configuration under <code>downtimes:</code>. See <a href="#/docs/downtime">Documentation → Downtime</a>.</p>`;
       if (!list.length) return intro + `<div class="card">${emptyBox('🔧', 'No downtimes in effect or scheduled')}</div>`;
       const row = (d) => {
         const what = d.source === 'config' ? `${d.objects} object${d.objects === 1 ? '' : 's'}` : d.keys.map((k) => `<a href="${objLink(k)}" class="mono small">${esc(k)}</a>`).join(', ') + (d.objects > d.keys.length ? ` <span class="dim small">(${d.objects} with services)</span>` : '');
@@ -1484,6 +1489,15 @@ async function doAction(el) {
         break;
       case 'downtime': downtimeDialog([key]); break;
       case 'downtime-host': downtimeDialog([el.dataset.host], true); break;
+      case 'downtime-group': {
+        const host = el.dataset.kind === 'host';
+        const g = ((host ? S.data.host_groups : S.data.service_groups) || []).find((x) => x.name === el.dataset.name);
+        if (!g) break;
+        const keys = host ? g.members.filter((h) => D.hostMap.has(h) && inEnv(D.hostMap.get(h).environment))
+          : g.members.filter((k) => { const st = S.states.get(k); return st && inEnv(st.environment); });
+        if (keys.length) downtimeDialog(keys, host);
+        break;
+      }
       case 'ping-create': {
         const had = (S.cache.pings && S.cache.pings.key === el.dataset.key ? S.cache.pings.list : []).length;
         if (had && !(await confirmBox('Make a new ping URL?', 'The current URL stops working at once: update whatever uses it.', 'Make a new one', true))) break;

@@ -633,6 +633,10 @@ func eventVisible(e engine.Event, u *auth.User) bool {
 	return true
 }
 
+// streamPing is how often the update stream sends a keep-alive and checks
+// that its session or token is still valid.
+var streamPing = 20 * time.Second
+
 func (s *Server) stream(w http.ResponseWriter, r *http.Request, u *auth.User) {
 	fl, ok := w.(http.Flusher)
 	if !ok {
@@ -646,19 +650,22 @@ func (s *Server) stream(w http.ResponseWriter, r *http.Request, u *auth.User) {
 	defer s.Engine.Unsubscribe(ch)
 	fmt.Fprint(w, "retry: 3000\n: connected\n\n")
 	fl.Flush()
-	ping := time.NewTicker(20 * time.Second)
+	ping := time.NewTicker(streamPing)
 	defer ping.Stop()
 	for {
 		select {
 		case <-r.Context().Done():
 			return
 		case <-ping.C:
-			// Re-validate the session so logged-out / disabled users are cut off.
-			c, err := r.Cookie(cookieName)
-			if err != nil {
-				return
+			// Re-validate the session or API token, so signed-out or disabled
+			// users and revoked tokens are cut off.
+			valid := false
+			if b := bearer(r); b != "" {
+				_, _, valid = s.Users.LookupToken(b)
+			} else if c, err := r.Cookie(cookieName); err == nil {
+				_, valid = s.Users.Lookup(c.Value)
 			}
-			if _, ok := s.Users.Lookup(c.Value); !ok {
+			if !valid {
 				fmt.Fprint(w, "event: logout\ndata: {}\n\n")
 				fl.Flush()
 				return
