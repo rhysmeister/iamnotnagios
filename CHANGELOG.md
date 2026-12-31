@@ -27,6 +27,9 @@ user-visible change. Before tagging a release, move them under a heading
   still there when the downtime ends is notified then. Operators and admins can schedule
   downtimes (new `downtime` permission).
 - The binary embeds the time zone database, so time zones work in minimal images.
+- **Ping URLs**: a passive service can have a secret URL (created on its page or with
+  `POST /api/v1/ping-urls`, shown once, stored hashed, rotatable). `GET` or `POST` to it reports
+  OK; `/fail`, `/0`–`/3` or a state name report that state; a POST body is the output.
 - **Passive checks**: services with `passive: true` run nothing; results are submitted with
   `POST /api/v1/results` (one, a list or `{"results": [...]}`) or `iann submit`. With
   `freshness`, no result for that long is CRITICAL (error kind `stale`). The Ansible `service`

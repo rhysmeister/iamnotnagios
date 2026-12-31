@@ -24,6 +24,7 @@ import (
 	"github.com/iann/iann/internal/config"
 	"github.com/iann/iann/internal/engine"
 	"github.com/iann/iann/internal/notify"
+	"github.com/iann/iann/internal/ping"
 	"github.com/iann/iann/internal/scaffold"
 	"github.com/iann/iann/internal/sshx"
 	"github.com/iann/iann/internal/status"
@@ -580,7 +581,7 @@ func cmdServe(args []string) error {
 		return fmt.Errorf("audit log: %w", err)
 	}
 	defer auditLog.Close()
-	srv := &web.Server{Engine: eng, Users: users, SSH: ssh, Notifier: notifier, Secure: tlsOn, Version: version, Audit: auditLog}
+	srv := &web.Server{Engine: eng, Users: users, SSH: ssh, Notifier: notifier, Secure: tlsOn, Version: version, Audit: auditLog, Pings: ping.Open(dd)}
 	hs := &http.Server{Addr: addr, Handler: srv.Handler(), ReadHeaderTimeout: 10 * time.Second, IdleTimeout: 120 * time.Second}
 	go func() {
 		<-ctx.Done()

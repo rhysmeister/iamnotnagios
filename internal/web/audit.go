@@ -24,6 +24,8 @@ var routeActions = map[string]string{
 	"PUT /api/me/subscriptions":                    "subscriptions.update",
 	"POST /api/action":                             "action",
 	"POST /api/v1/results":                         "results.submit",
+	"POST /api/v1/ping-urls":                       "ping_url.create",
+	"DELETE /api/v1/ping-urls/{id}":                "ping_url.remove",
 	"POST /api/downtimes":                          "downtime.add",
 	"DELETE /api/downtimes/{id}":                   "downtime.remove",
 	"POST /api/test":                               "check.run",
@@ -264,7 +266,7 @@ func routeScope(pattern string) string {
 	case strings.HasPrefix(path, "/api/v1/config/"), strings.HasPrefix(path, "/api/objects"), path == "/api/config/reload",
 		strings.HasPrefix(path, "/api/hosts/"), strings.HasPrefix(path, "/api/k8s/"):
 		return auth.ScopeConfig
-	case path == "/api/action", strings.HasPrefix(path, "/api/downtimes"), path == "/api/test":
+	case path == "/api/action", strings.HasPrefix(path, "/api/downtimes"), path == "/api/test", strings.HasPrefix(path, "/api/v1/ping-urls"):
 		return auth.ScopeActions
 	}
 	return auth.ScopeAdmin
