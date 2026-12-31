@@ -20,6 +20,9 @@ user-visible change. Before tagging a release, move them under a heading
 
 ### Added
 
+- **Upgrading to 1.0** in the docs: the steps from 0.x (back up with the new binary, validate,
+  start), what behaves differently (health probes, `/metrics` tokens, `iann-health`, flap
+  detection) and how to go back.
 - Downtime notifications: subscriptions that list `DOWNTIME` in `states` are told when a downtime
   starts and ends, in one message per downtime with the hosts and services it covers.
 - `server.trusted_proxies`: behind a reverse proxy, the audit log, sessions and the sign-in rate
