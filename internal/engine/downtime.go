@@ -9,7 +9,6 @@ import (
 
 	"github.com/iann/iann/internal/config"
 	"github.com/iann/iann/internal/downtime"
-	"github.com/iann/iann/internal/status"
 )
 
 // DowntimeInfo is a downtime as the UI and API list it: from the
@@ -70,14 +69,10 @@ func (e *Engine) adhocDowntimes() []downtime.Entry {
 }
 
 // RefreshDowntimes marks the objects in downtime, records downtimes starting
-// and ending, and notifies problems still there when their downtime ends.
+// and ending, and notifies problems that are no longer held back (the end of
+// a downtime, a parent or dependency back up). It runs every few seconds.
 func (e *Engine) RefreshDowntimes(now time.Time) {
 	entries := e.adhocDowntimes()
-	type pending struct {
-		ev Event
-		st State
-	}
-	var send []pending
 	e.mu.Lock()
 	m := e.model
 	if m == nil {
@@ -106,28 +101,8 @@ func (e *Engine) RefreshDowntimes(now time.Time) {
 		if st.Downtime == label && st.DowntimeComment == comment && st.DowntimeEnd.Equal(end) {
 			continue
 		}
-		was := st.Downtime
 		st.Downtime, st.DowntimeComment, st.DowntimeEnd = label, comment, end
 		e.dirty[k] = true
-		if was == "" || label != "" {
-			continue
-		}
-		// Out of downtime: a HARD problem nobody was told about is notified now.
-		if st.StateType != "HARD" || st.Status == status.OK || st.Status == status.Pending || st.Notified {
-			continue
-		}
-		ev := Event{Type: "state", StateType: "HARD", Key: k, Kind: o.Kind, Host: o.Host, Name: o.Name, Env: o.Environment,
-			From: st.Status, To: st.Status, Output: st.Output, Time: now,
-			Message: fmt.Sprintf("still %s after downtime %s", st.Status, was)}
-		snap := *st
-		snap.HostDown = e.hostDownLocked(o)
-		notify, reason := notifyDecision(ev, snap)
-		ev.Suppressed = reason
-		e.addEventLocked(ev)
-		if notify && e.Notifier != nil {
-			st.Notified = true
-			send = append(send, pending{e.events[len(e.events)-1], snap})
-		}
 	}
 	// Downtimes starting and ending.
 	if e.activeDT == nil {
@@ -150,6 +125,9 @@ func (e *Engine) RefreshDowntimes(now time.Time) {
 		}
 	}
 	e.activeDT = now2
+	// Out of downtime (or out of any other hold): HARD problems nobody was
+	// told about are notified now.
+	send := e.releaseHeldLocked(now)
 	e.mu.Unlock()
 	for _, p := range send {
 		e.Notifier.Notify(p.ev, p.st, m)

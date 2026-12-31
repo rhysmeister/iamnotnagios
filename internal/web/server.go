@@ -425,6 +425,8 @@ type hostDoc struct {
 	Src         config.Source      `json:"src"`
 	Kube        string             `json:"kube,omitempty"`
 	Registered  bool               `json:"registered,omitempty"` // added with the host wizard (data/hosts.yaml)
+	Parents     []string           `json:"parents,omitempty"`    // reached through these hosts
+	Children    []string           `json:"children,omitempty"`   // hosts reached through this one
 }
 
 func (s *Server) snapshot(w http.ResponseWriter, r *http.Request, u *auth.User) {
@@ -463,7 +465,7 @@ func (s *Server) snapshot(w http.ResponseWriter, r *http.Request, u *auth.User) 
 		g := hostGroups[hn]
 		sort.Strings(g)
 		hosts = append(hosts, hostDoc{Name: hn, Address: h.Address, Description: h.Description, Environment: h.Environment,
-			Groups: g, Tags: h.Tags, SSH: m.HostSSH[hn], Connection: h.Connection, Conn: m.HostConn[hn], HasCheck: m.ObjByKey[hn] != nil, Notes: h.Notes, NotesURL: h.NotesURL, Src: h.Src, Kube: h.Kube, Registered: s.isRegistered(h)})
+			Groups: g, Tags: h.Tags, SSH: m.HostSSH[hn], Connection: h.Connection, Conn: m.HostConn[hn], HasCheck: m.ObjByKey[hn] != nil, Notes: h.Notes, NotesURL: h.NotesURL, Src: h.Src, Kube: h.Kube, Registered: s.isRegistered(h), Parents: m.Parents[hn], Children: m.Children[hn]})
 	}
 	states := make([]engine.State, 0, len(snap.States))
 	for _, o := range m.Objects {

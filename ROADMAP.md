@@ -119,15 +119,20 @@ services:
     depends_on: [db01/postgres]      # service dependency: suppressed while the parent is not OK
 ```
 
-- [ ] Add `parents:` on hosts and host groups (inherited by members) and `depends_on:` on
+- [x] Add `parents:` on hosts and host groups (inherited by members) and `depends_on:` on
       services, with cycle detection in `iann validate` (`file:line`).
-- [ ] Add a new host state, **UNREACHABLE**: a host that fails while all its parents are DOWN or
-      UNREACHABLE. Its notifications are suppressed (reason `unreachable`).
-- [ ] When a parent comes back, recheck its children straight away (reuse `Recheck`).
-- [ ] UI: show the root cause, for example "web01 unreachable because core-sw1 is down", and an
-      option to group problems by root cause.
-- [ ] Add a dependency graph diagram to the docs, plus a topology view (it can come later).
+- [x] **UNREACHABLE**: a host that fails while all its parents are down. Its notifications (and
+      its services') are suppressed (reason `unreachable`). Implemented as a flag, like
+      `host_down`, not a new status: open question 4 is still open, and the flag is easy to
+      turn into a status later.
+- [x] When a parent comes back, recheck its children straight away. Problems held back are
+      notified once the hold ends (`releaseHeldLocked`, shared with downtime).
+- [x] UI: show the root cause ("unreachable · core-sw1 down"), and the Problems page groups
+      problems under their root cause.
+- [x] Add a dependency diagram to the docs. (A topology view: later.)
 - [ ] e2e: block a "router" VM's traffic and check that its children go UNREACHABLE without alerts.
+      **Not done**: needs a lab topology where one VM routes for others; the unit tests cover
+      the logic.
 
 ### 2.3 Flap detection · P0
 

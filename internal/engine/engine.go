@@ -82,6 +82,7 @@ type State struct {
 	Namespace       string        `json:"namespace,omitempty"`
 	K8sKind         string        `json:"k8s_kind,omitempty"`
 	Passive         bool          `json:"passive,omitempty"`
+	DependsOn       []string      `json:"depends_on,omitempty"`
 	// Downtime names the downtime covering the object now ("ad hoc" for one
 	// scheduled at runtime); empty when none.
 	Downtime        string    `json:"downtime,omitempty"`
@@ -91,6 +92,15 @@ type State struct {
 	// downtime is sent only then, and a problem still there when a downtime
 	// ends is notified only if it was not.
 	Notified bool `json:"notified,omitempty"`
+	// Held is why the current problem was not notified (a Suppress*
+	// reason, not acked). When that stops, it is notified (releaseHeldLocked).
+	Held string `json:"held,omitempty"`
+	// Unreachable: every parent of the host (or of the service's host) is
+	// down. DependencyDown: something in depends_on is a HARD problem.
+	// BlockedBy is the root cause: the down parent or dependency.
+	Unreachable    bool   `json:"unreachable,omitempty"`
+	DependencyDown bool   `json:"dependency_down,omitempty"`
+	BlockedBy      string `json:"blocked_by,omitempty"`
 }
 
 // Event is an entry in the event log.
@@ -311,6 +321,7 @@ func (e *Engine) syncStatesLocked(first bool) {
 		st.Interval = o.Interval.Seconds()
 		st.MaxAttempts = o.MaxAttempts
 		st.Cluster, st.Namespace, st.K8sKind, st.Passive = o.Cluster, o.Namespace, o.K8sKind, o.Passive && o.Kind != "host"
+		st.DependsOn = o.DependsOn
 		st.Running = false
 		e.dirty[o.Key] = true
 	}
@@ -753,14 +764,20 @@ func (e *Engine) process(o *config.Object, r status.Result) {
 		ev.From, ev.To, ev.Output = prev, st.Status, st.Output
 		ev.Time = now
 		snapshot = *st
-		snapshot.HostDown = e.hostDownLocked(o)
+		e.flagsLocked(o, &snapshot)
 		notify, reason := notifyDecision(*ev, snapshot)
 		ev.Suppressed = reason
 		e.addEventLocked(*ev)
-		if notify {
-			st.Notified = st.Status != status.OK
-		} else if st.Status == status.OK {
-			st.Notified = false
+		switch {
+		case st.Status == status.OK:
+			st.Notified, st.Held = false, ""
+			if ev.StateType == "HARD" {
+				e.recheckAfterRecoveryLocked(o.Key, now)
+			}
+		case notify:
+			st.Notified, st.Held = true, ""
+		case reason != "" && reason != SuppressAcked:
+			st.Held = reason
 		}
 		if notify && e.Notifier != nil {
 			cp := e.events[len(e.events)-1]
@@ -902,7 +919,7 @@ func (e *Engine) Snapshot(withEvents int) Snapshot {
 		c := *st
 		if e.model != nil {
 			if o := e.model.ObjByKey[k]; o != nil {
-				c.HostDown = e.hostDownLocked(o)
+				e.flagsLocked(o, &c)
 			}
 		}
 		s.States[k] = c
@@ -926,7 +943,7 @@ func (e *Engine) States(keys []string) []State {
 		if st, ok := e.states[k]; ok {
 			c := *st
 			if o := e.model.ObjByKey[k]; o != nil {
-				c.HostDown = e.hostDownLocked(o)
+				e.flagsLocked(o, &c)
 			}
 			out = append(out, c)
 		}
@@ -1020,9 +1037,11 @@ func (e *Engine) watcher(ctx context.Context) {
 }
 
 type persisted struct {
-	States map[string]*State `json:"states"`
-	Events []Event           `json:"events"`
-	NextID int64             `json:"next_id"`
+	// Version 1 tracks State.Notified and State.Held.
+	Version int               `json:"version"`
+	States  map[string]*State `json:"states"`
+	Events  []Event           `json:"events"`
+	NextID  int64             `json:"next_id"`
 }
 
 func (e *Engine) statePath() string { return filepath.Join(e.DataDir, datadir.State.Name) }
@@ -1043,6 +1062,9 @@ func (e *Engine) loadState() {
 	e.mu.Lock()
 	defer e.mu.Unlock()
 	for k, st := range p.States {
+		if p.Version == 0 && hardProblem(st) && st.Held == "" {
+			st.Notified = true // saved before IANN tracked it: assume the problem was notified, so its recovery is sent
+		}
 		if cur, ok := e.states[k]; ok {
 			st.Running = false
 			// keep metadata from current config
@@ -1050,6 +1072,7 @@ func (e *Engine) loadState() {
 			st.Description, st.Notes, st.NotesURL, st.CheckName, st.CommandName = cur.Description, cur.Notes, cur.NotesURL, cur.CheckName, cur.CommandName
 			st.RunOn, st.Interval, st.Src, st.MaxAttempts, st.Profile = cur.RunOn, cur.Interval, cur.Src, cur.MaxAttempts, cur.Profile
 			st.Cluster, st.Namespace, st.K8sKind, st.Passive = cur.Cluster, cur.Namespace, cur.K8sKind, cur.Passive
+			st.DependsOn = cur.DependsOn
 			if st.NextCheck.Before(time.Now()) || st.NextCheck.Sub(time.Now()) > time.Duration(st.Interval*float64(time.Second)) {
 				st.NextCheck = cur.NextCheck
 			}
@@ -1068,7 +1091,7 @@ func (e *Engine) loadState() {
 // Save persists state and events to disk.
 func (e *Engine) Save() {
 	e.mu.Lock()
-	p := persisted{States: map[string]*State{}, Events: e.events, NextID: e.nextEventID}
+	p := persisted{Version: 1, States: map[string]*State{}, Events: e.events, NextID: e.nextEventID}
 	for k, st := range e.states {
 		c := *st
 		p.States[k] = &c

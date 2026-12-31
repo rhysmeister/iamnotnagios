@@ -113,6 +113,9 @@ type Model struct {
 	Kube          map[string]*KubeCluster
 	KubeOrder     []string
 	Downtimes     []*Downtime
+	Parents       map[string][]string // host → the hosts it is reached through
+	Children      map[string][]string // host → hosts that have it as a parent
+	Dependents    map[string][]string // object key → keys of services that depend on it
 	Problems      Problems
 }
 
@@ -141,29 +144,31 @@ func (t *SSHTarget) HostPort() string {
 
 // Object is a schedulable check: a host check or a service instance.
 type Object struct {
-	Key           string            `json:"key"`
-	Kind          string            `json:"kind"` // host | service
-	Name          string            `json:"name"`
-	Host          string            `json:"host,omitempty"`
-	Environment   string            `json:"environment"`
-	Groups        []string          `json:"groups,omitempty"`
-	Description   string            `json:"description,omitempty"`
-	Notes         string            `json:"notes,omitempty"`
-	NotesURL      string            `json:"notes_url,omitempty"`
-	CheckName     string            `json:"check"`
-	CommandName   string            `json:"command"`
-	Command       *Command          `json:"-"`
-	Args          Args              `json:"-"`
-	Interval      time.Duration     `json:"interval"`
-	RetryInterval time.Duration     `json:"retry_interval"`
-	Timeout       time.Duration     `json:"timeout"`
-	MaxAttempts   int               `json:"max_attempts"`
-	RunOn         string            `json:"run_on"`            // local | remote
-	Passive       bool              `json:"passive,omitempty"` // results are submitted by a collector (Kubernetes)
-	Cluster       string            `json:"cluster,omitempty"`
-	K8sKind       string            `json:"k8s_kind,omitempty"`
-	Namespace     string            `json:"namespace,omitempty"`
-	Profile       string            `json:"profile,omitempty"` // created by this host profile
+	Key           string        `json:"key"`
+	Kind          string        `json:"kind"` // host | service
+	Name          string        `json:"name"`
+	Host          string        `json:"host,omitempty"`
+	Environment   string        `json:"environment"`
+	Groups        []string      `json:"groups,omitempty"`
+	Description   string        `json:"description,omitempty"`
+	Notes         string        `json:"notes,omitempty"`
+	NotesURL      string        `json:"notes_url,omitempty"`
+	CheckName     string        `json:"check"`
+	CommandName   string        `json:"command"`
+	Command       *Command      `json:"-"`
+	Args          Args          `json:"-"`
+	Interval      time.Duration `json:"interval"`
+	RetryInterval time.Duration `json:"retry_interval"`
+	Timeout       time.Duration `json:"timeout"`
+	MaxAttempts   int           `json:"max_attempts"`
+	RunOn         string        `json:"run_on"`            // local | remote
+	Passive       bool          `json:"passive,omitempty"` // results are submitted by a collector (Kubernetes)
+	Cluster       string        `json:"cluster,omitempty"`
+	K8sKind       string        `json:"k8s_kind,omitempty"`
+	Namespace     string        `json:"namespace,omitempty"`
+	Profile       string        `json:"profile,omitempty"`    // created by this host profile
+	DependsOn     []string      `json:"depends_on,omitempty"` // keys of the objects this one depends on (resolved)
+	dependsRaw    []string
 	Macros        map[string]string `json:"-"`
 	Src           Source            `json:"src"`
 }
@@ -190,6 +195,7 @@ func Resolve(cfg *Config, files []string) *Model {
 	r.services()
 	r.applyProfiles()
 	r.serviceGroups()
+	r.dependencies()
 	r.downtimes()
 	r.webhooks()
 	r.subscriptions()
@@ -616,6 +622,7 @@ func (r *resolver) addObject(o *Object, h *Host, svc *Service) {
 		mac["HOSTDESC"] = h.Description
 	}
 	if svc != nil {
+		o.dependsRaw = svc.DependsOn
 		for k, v := range svc.Vars {
 			mac[strings.ToUpper(k)] = v
 		}

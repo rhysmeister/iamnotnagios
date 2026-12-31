@@ -53,6 +53,12 @@ options:
       - "Host groups (created if undeclared)"
     type: list
     elements: str
+  parents:
+    description:
+      - "Hosts this one is reached through (router, switch, hypervisor). When all are down it is
+        unreachable and does not alert. See Dependencies"
+    type: list
+    elements: str
   check:
     description:
       - "Check/command, or \"none\""
@@ -240,6 +246,7 @@ FIELDS = dict(
     description=dict(type="str"),
     environment=dict(type="str"),
     groups=dict(type="list", elements="str"),
+    parents=dict(type="list", elements="str"),
     check=dict(type="str"),
     connection=dict(type="str"),
     ssh=dict(type="dict", options=dict(

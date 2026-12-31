@@ -206,6 +206,7 @@ type Host struct {
 	Description string            `yaml:"description"`
 	Environment string            `yaml:"environment"`
 	Groups      []string          `yaml:"groups"`
+	Parents     []string          `yaml:"parents"`    // hosts this one is reached through (router, switch, hypervisor)
 	Check       string            `yaml:"check"`      // check/command name, or "none"
 	Connection  string            `yaml:"connection"` // ssh, docker, kubectl, winrm or local
 	SSH         *HostSSH          `yaml:"ssh"`
@@ -259,6 +260,7 @@ type HostGroup struct {
 	Description string   `yaml:"description"`
 	Members     []string `yaml:"members"`  // host name globs
 	Profiles    []string `yaml:"profiles"` // applied to every member
+	Parents     []string `yaml:"parents"`  // parents of every member
 	Src         Source   `yaml:"-"`
 }
 
@@ -279,6 +281,7 @@ type Service struct {
 	Timeout       Duration          `yaml:"timeout"`
 	RunOn         string            `yaml:"run_on"`
 	Groups        []string          `yaml:"groups"`
+	DependsOn     []string          `yaml:"depends_on"` // "service" (same host), "host/service" or a host
 	Vars          map[string]string `yaml:"vars"`
 	Notes         string            `yaml:"notes"`
 	NotesURL      string            `yaml:"notes_url"`

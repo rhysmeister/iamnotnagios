@@ -27,8 +27,19 @@ user-visible change. Before tagging a release, move them under a heading
   still there when the downtime ends is notified then. Operators and admins can schedule
   downtimes (new `downtime` permission).
 - The binary embeds the time zone database, so time zones work in minimal images.
+- **Dependencies**: `parents:` on hosts and host groups, `depends_on:` on services. A host
+  whose parents are all down is *unreachable* and doesn't alert, nor do its services; a
+  service doesn't alert while something it depends on fails. The Problems page lists them
+  under the cause. When the cause recovers, its children and dependents are checked at
+  once, and anything still failing that nobody was told about is notified. `iann validate`
+  rejects unknown parents and dependencies and loops.
 
 ### Changed
+
+- A recovery is sent only if its problem was notified. Before, services on a down host,
+  for example, sent a recovery for a problem that was never mentioned.
+- A problem held back because its host was down (or a downtime, a parent or a dependency)
+  is notified when that ends if it is still there, instead of staying silent.
 
 - **Upgrading from an earlier build changes the format of the files above.** An older
   IANN can't read them afterwards: to downgrade, stop IANN and restore the `.v0.bak` files.

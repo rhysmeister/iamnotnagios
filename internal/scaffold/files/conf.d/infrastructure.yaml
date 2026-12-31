@@ -81,6 +81,10 @@ service_groups:
   - name: certificates
     description: TLS certificate expiry
 
+# Dependencies: give a host "parents: [core-sw1]" (the switch or router it is
+# reached through) and a service "depends_on: [db01/postgres]". When the parent
+# or dependency fails, only it alerts; the rest is marked as a consequence.
+
 # Downtimes: planned maintenance. Matching hosts and services are still
 # checked and shown, but problems are not notified until the window ends.
 # Schedule one-off downtimes from the UI (Schedule downtime) or with

@@ -84,7 +84,7 @@ func TestDowntimeSuppressesThenNotifiesAtEnd(t *testing.T) {
 	}
 
 	e.RefreshDowntimes(afterWindow)
-	if len(n.sent) != 2 || n.sent[1].Key != "web01/disk" || !strings.Contains(n.sent[1].Message, "after downtime patch") {
+	if len(n.sent) != 2 || n.sent[1].Key != "web01/disk" || !strings.Contains(n.sent[1].Message, "after its downtime ended") {
 		t.Fatalf("web01/disk should alert when the downtime ends: %+v", n.sent)
 	}
 	var started, ended bool

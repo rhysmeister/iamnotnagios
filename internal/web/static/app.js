@@ -131,12 +131,17 @@ const objLink = (key) => '#/object/' + enc(key);
 const pill = (st, extra = '') => `<span class="pill s-${st} ${extra}">${st}</span>`;
 const dot = (st) => `<span class="dot s-${st}"></span>`;
 const envTag = (e) => `<span class="tag env" style="--env:${esc(envColor(e))}">${esc(e)}</span>`;
+// blocked: the problem is explained by something else (host down,
+// unreachable, a dependency) whose own alert covers it.
+const blocked = (s) => !!(s.host_down || s.unreachable || s.dependency_down);
 function stateTags(s) {
   let t = '';
   if (s.state_type === 'SOFT' && isProblem(s)) t += ` <span class="tag soft" title="Not yet confirmed: attempt ${s.attempt} of ${s.max_attempts}">soft ${s.attempt}/${s.max_attempts}</span>`;
   if (s.acked) t += ` <span class="tag" title="${esc(s.ack_comment || '')}">✓ ack'd by ${esc(s.ack_by)}</span>`;
   if (s.downtime) t += ` <span class="tag" title="${esc(`In downtime ${s.downtime}${s.downtime_end ? ' until ' + dateTime(s.downtime_end) : ''}${s.downtime_comment ? ': ' + s.downtime_comment : ''}. Problems are not notified.`)}">🔧 downtime</span>`;
-  if (s.host_down) t += ' <span class="tag" title="The host itself is down; alerts for this service are suppressed">host down</span>';
+  if (s.unreachable) t += ` <span class="tag" title="${esc(`Unreachable: ${s.blocked_by} is down, so this can't be reached. Its alert covers this one.`)}">unreachable · ${esc(s.blocked_by)} down</span>`;
+  else if (s.dependency_down) t += ` <span class="tag" title="${esc(`Depends on ${s.blocked_by}, which is failing. Its alert covers this one.`)}">depends on ${esc(s.blocked_by)}</span>`;
+  else if (s.host_down) t += ' <span class="tag" title="The host itself is down; alerts for this service are suppressed">host down</span>';
   if (s.error_kind) t += ` <span class="tag err">${esc(s.error_kind)}</span>`;
   if (s.running) t += ' <span class="tag">running…</span>';
   return t;
@@ -310,7 +315,7 @@ function renderShell() {
 function renderChrome() {
   if (!$('#nav')) return;
   const all = [...S.states.values()];
-  const probs = all.filter((s) => isProblem(s) && inEnv(s.environment) && !s.acked && !s.downtime && s.state_type === 'HARD' && !s.host_down);
+  const probs = all.filter((s) => isProblem(s) && inEnv(s.environment) && !s.acked && !s.downtime && s.state_type === 'HARD' && !blocked(s));
   const crit = probs.filter((s) => s.status === 'CRITICAL').length;
   const pb = probs.length ? `<span class="badge ${crit ? '' : 'warn'}">${probs.length}</span>` : '';
   const cfg = (S.data && S.data.config) || {};
@@ -466,7 +471,7 @@ function viewOverview() {
       const checked = states.length - c.PENDING;
       const pct = checked ? Math.round((c.OK / checked) * 100) : 100;
       const probs = states.filter(isProblem);
-      const unhandled = probs.filter((s) => !s.acked && !s.downtime && s.state_type === 'HARD' && !s.host_down);
+      const unhandled = probs.filter((s) => !s.acked && !s.downtime && s.state_type === 'HARD' && !blocked(s));
       const hostsDown = states.filter((s) => s.kind === 'host' && s.status === 'CRITICAL' && s.state_type === 'HARD');
       const worstNow = unhandled.reduce((a, s) => worst(a, s.status), 'OK');
       const glow = { OK: 'color-mix(in srgb, var(--ok) 16%, transparent)', WARNING: 'color-mix(in srgb, var(--warn) 16%, transparent)', CRITICAL: 'color-mix(in srgb, var(--crit) 18%, transparent)', UNKNOWN: 'color-mix(in srgb, var(--unk) 16%, transparent)' }[worstNow];
@@ -492,7 +497,7 @@ function viewOverview() {
         const es = states.filter((s) => s.environment === e.name);
         const ec = counts(es);
         const ew = es.reduce((a, s) => worst(a, s.status), es.length ? 'OK' : 'PENDING');
-        const ep = es.filter((s) => isProblem(s) && !s.host_down).sort(probSort);
+        const ep = es.filter((s) => isProblem(s) && !blocked(s)).sort(probSort);
         const hostsN = D.hosts.filter((h) => h.environment === e.name).length;
         return `<div class="card env-card" style="--env:${esc(e.color)}" data-env="${esc(e.name)}">
           <div class="top"><div><div class="name">${esc(e.name)}</div><div class="desc">${esc(e.description || '')}</div></div><span class="st">${pill(ew)}</span></div>
@@ -522,18 +527,23 @@ function viewOverview() {
   };
 }
 function probSort(a, b) {
-  return ((!!a.acked || !!a.downtime) - (!!b.acked || !!b.downtime)) || (!!a.host_down - !!b.host_down) || ((a.state_type === 'SOFT') - (b.state_type === 'SOFT')) || (RANK[b.status] - RANK[a.status]) ||
+  return ((!!a.acked || !!a.downtime) - (!!b.acked || !!b.downtime)) || (blocked(a) - blocked(b)) || ((a.state_type === 'SOFT') - (b.state_type === 'SOFT')) || (RANK[b.status] - RANK[a.status]) ||
     (a.kind === 'host' ? -1 : 0) - (b.kind === 'host' ? -1 : 0) || (new Date(a.last_state_change) - new Date(b.last_state_change));
 }
 function problemList(probs, limit, selectable) {
   if (!probs.length) return emptyBox('✓', 'No problems. Everything is running smoothly.', true);
   const sorted = probs.slice().sort(probSort);
-  // Group services under their down host.
-  const downHosts = new Set(sorted.filter((p) => p.kind === 'host' && p.status === 'CRITICAL').map((p) => p.key));
+  // Group problems under their root cause: services under their down host,
+  // unreachable hosts and services under the parent that is down, and
+  // services under the dependency that is failing.
+  const listed = new Set(sorted.map((p) => p.key));
+  const causeOf = (p) => ((p.unreachable || p.dependency_down) && listed.has(p.blocked_by) ? p.blocked_by
+    : p.kind === 'service' && p.host_down && listed.has(p.host) ? p.host : '');
   const children = {};
   const top = [];
   for (const p of sorted) {
-    if (p.kind === 'service' && p.host_down && downHosts.has(p.host)) (children[p.host] = children[p.host] || []).push(p);
+    const c = causeOf(p);
+    if (c) (children[c] = children[c] || []).push(p);
     else top.push(p);
   }
   const shown = limit ? top.slice(0, limit) : top;
@@ -542,7 +552,7 @@ function problemList(probs, limit, selectable) {
       <div style="min-width:0"><div class="ttl">${p.kind === 'host' ? `${I.host.replace('<svg', '<svg width="14" height="14"')} ${esc(p.key)} <span class="h">host</span>` : (p.host ? `${esc(p.name)} <span class="h">on ${esc(p.host)}</span>` : `${esc(p.name)}`)} ${envTag(p.environment)}${stateTags(p)}</div>
         <div class="o">${esc(p.output)}</div>${p.hint && !child ? `<div class="hint-line">💡 ${esc(p.hint)}</div>` : ''}</div>
       <div class="meta"><b>${since(p.last_state_change)}</b>checked ${ago(p.last_check)}</div></div>`;
-  let html = shown.map((p) => row(p) + (children[p.key] ? `<div class="prob child" style="cursor:default;--c:transparent"><div></div><div class="dim small">↳ ${children[p.key].length} service(s) on ${esc(p.key)} are failing because the host is down (alerts suppressed): ${children[p.key].map((c) => `<a href="${objLink(c.key)}">${esc(c.name)}</a>`).join(', ')}</div><div></div></div>` : '')).join('');
+  let html = shown.map((p) => row(p) + (children[p.key] ? `<div class="prob child" style="cursor:default;--c:transparent"><div></div><div class="dim small">↳ ${children[p.key].length} more failing because ${esc(p.key)} is ${p.kind === 'host' ? 'down' : 'failing'} (alerts suppressed): ${children[p.key].map((c) => `<a href="${objLink(c.key)}">${esc(c.key)}</a>`).join(', ')}</div><div></div></div>` : '')).join('');
   if (limit && top.length > limit) html += `<div class="prob" data-go="#/problems" style="--c:transparent"><div></div><div class="muted">+ ${top.length - limit} more problems…</div><div></div></div>`;
   return `<div class="plist">${html}</div>`;
 }
@@ -571,6 +581,9 @@ function serviceGroupBars() {
 const SUPPRESSED = {
   acked: ['acknowledged', 'Not notified: the problem was acknowledged'],
   downtime: ['downtime', 'Not notified: the object is in a downtime'],
+  unreachable: ['unreachable', 'Not notified: every parent is down, and their alert covers it'],
+  dependency: ['dependency down', 'Not notified: something it depends on is down, and that alert covers it'],
+  not_notified: ['never notified', 'Not notified: a recovery of a problem nobody was told about'],
   host_down: ['host down', 'Not notified: the host is down and its own alert covers this service'],
 };
 function suppressedTag(r) {
@@ -603,9 +616,9 @@ function viewProblems() {
       let probs = visStates().filter(isProblem);
       const all = probs.length;
       const c = counts(probs);
-      const unh = probs.filter((s) => !s.acked && !s.downtime && s.state_type === 'HARD' && !s.host_down).length;
+      const unh = probs.filter((s) => !s.acked && !s.downtime && s.state_type === 'HARD' && !blocked(s)).length;
       if (S.f.pstate) probs = probs.filter((s) => s.status === S.f.pstate);
-      if (S.f.phandled === 'unhandled') probs = probs.filter((s) => !s.acked && !s.downtime && !s.host_down);
+      if (S.f.phandled === 'unhandled') probs = probs.filter((s) => !s.acked && !s.downtime && !blocked(s));
       if (S.f.pq) { const t = S.f.pq.toLowerCase(); probs = probs.filter((s) => (s.key + ' ' + s.output).toLowerCase().includes(t)); }
       return `<div class="filters">
         ${seg('pstate', [['', 'All', all], ['CRITICAL', 'Critical', c.CRITICAL], ['WARNING', 'Warning', c.WARNING], ['UNKNOWN', 'Unknown', c.UNKNOWN]], S.f.pstate)}
@@ -694,6 +707,8 @@ function viewHost(name) {
         <div class="card"><div class="card-h"><h3>Details</h3></div><div class="card-b"><dl class="kv">
           <dt>Address</dt><dd class="mono">${esc(h.address)}</dd><dt>Environment</dt><dd>${envTag(h.environment)}</dd>
           <dt>Connection</dt><dd>${connLabel(h)}</dd>
+          ${h.parents && h.parents.length ? `<dt>Parents</dt><dd>${h.parents.map((p) => { const ps = S.states.get(p); return `<a href="#/host/${enc(p)}">${esc(p)}</a> ${ps ? pill(ps.status, 'sm') : ''}`; }).join('<br>')}</dd>` : ''}
+          ${h.children && h.children.length ? `<dt>Reaches</dt><dd>${h.children.map((c) => `<a href="#/host/${enc(c)}">${esc(c)}</a>`).join(', ')}</dd>` : ''}
           ${h.tags && h.tags.length ? `<dt>Tags</dt><dd>${h.tags.map((t) => `<span class="tag">${esc(t)}</span>`).join(' ')}</dd>` : ''}
           ${h.notes ? `<dt>Notes</dt><dd>${esc(h.notes)}</dd>` : ''}
           <dt>Defined at</dt><dd>${srcLink(h.src)}${h.registered ? ' <span class="tag">host wizard</span>' : ''}</dd></dl>
@@ -818,6 +833,7 @@ function viewObject(key) {
           <dt>State type</dt><dd>${s.state_type} ${s.state_type === 'SOFT' ? `(attempt ${s.attempt}/${s.max_attempts})` : ''}</dd>
           <dt>Last change</dt><dd>${dateTime(s.last_state_change)}</dd>
           ${s.host ? `<dt>Host</dt><dd><a href="#/host/${enc(s.host)}">${esc(s.host)}</a></dd>` : ''}
+          ${s.depends_on && s.depends_on.length ? `<dt>Depends on</dt><dd>${s.depends_on.map((k) => { const d = S.states.get(k); return `<a href="${objLink(k)}" class="mono small">${esc(k)}</a> ${d ? pill(d.status, 'sm') : ''}`; }).join('<br>')}</dd>` : ''}
           ${s.groups && s.groups.length ? `<dt>Groups</dt><dd>${s.groups.map((g) => `<a class="tag" href="#/${s.kind === 'host' ? 'hostgroup' : 'servicegroup'}/${enc(g)}">${esc(g)}</a>`).join(' ')}</dd>` : ''}
           ${s.description ? `<dt>Description</dt><dd>${esc(s.description)}</dd>` : ''}
           ${s.notes ? `<dt>Notes</dt><dd>${esc(s.notes)}</dd>` : ''}

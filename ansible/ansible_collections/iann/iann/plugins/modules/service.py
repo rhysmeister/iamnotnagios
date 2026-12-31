@@ -93,6 +93,12 @@ options:
       - "Service groups"
     type: list
     elements: str
+  depends_on:
+    description:
+      - "\"service\" on the same host, \"host/service\" or a host: while one fails, this service does not
+        alert. See Dependencies"
+    type: list
+    elements: str
   vars:
     description:
       - "Custom macros, and text shown in the UI; notes_url becomes a Runbook button"
@@ -147,6 +153,7 @@ FIELDS = dict(
     timeout=dict(type="str"),
     run_on=dict(type="str"),
     groups=dict(type="list", elements="str"),
+    depends_on=dict(type="list", elements="str"),
     vars=dict(type="dict"),
     notes=dict(type="str"),
     notes_url=dict(type="str"),
