@@ -75,7 +75,7 @@ func TestEventLogAPI(t *testing.T) {
 	}
 	sec := string(b)
 	sec = sec[strings.Index(sec, "id: 'history'"):]
-	m := regexp.MustCompile(`"https://iann\.example\.com(/api/events\?[^"]+)"`).FindStringSubmatch(sec)
+	m := regexp.MustCompile(`"https://iann\.example\.com(/api/v1/events\?[^"]+)"`).FindStringSubmatch(sec)
 	if m == nil {
 		t.Fatal("events example not found")
 	}

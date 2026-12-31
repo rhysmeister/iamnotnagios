@@ -48,6 +48,12 @@ Full documentation, with diagrams of the architecture, configuration model, stat
 SSH key flow and alert routing, is built into the web UI under **Documentation**
 (`/#/docs`). Its source is `internal/web/static/docs.js`.
 
+**Compatibility.** IANN uses semantic versioning. Within 1.x the YAML configuration,
+`/api/v1/*`, `/api/health`, `/metrics`, the Ansible collection, CLI commands and flags, webhook
+templates and theme variables stay compatible; the web UI and `/api/*` without `v1` may change.
+Deprecated fields keep working, with a warning from `iann validate`, until the next major
+release. Details: **Documentation → Compatibility**.
+
 > **Keep the docs up to date.** Every change to user-visible behaviour (config fields,
 > builtins, state logic, SSH, notifications, roles, CLI) must update `docs.js`, including
 > its diagrams, in the same change. See `CLAUDE.md`.
