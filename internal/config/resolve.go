@@ -260,6 +260,7 @@ func (r *resolver) applyDefaults() {
 		r.errf(Source{}, "defaults", "use 0 < flap_threshold_low < flap_threshold_high <= 100 (e.g. 5 and 20)", "invalid flap thresholds: low %g, high %g", d.FlapThresholdLow, d.FlapThresholdHigh)
 		d.FlapThresholdHigh, d.FlapThresholdLow = 20, 5
 	}
+	r.resolveRenamed()
 	s := &r.cfg.Server
 	if s.Listen == "" {
 		s.Listen = ":8080"

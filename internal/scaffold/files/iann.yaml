@@ -15,8 +15,8 @@ server:
   theme: system               # default UI theme: system (follows the OS) | dark | light | fjord | sand | phosphor | contrast
   # theme_css: themes.css     # your own themes, as [data-theme="ID"] { … } CSS blocks (see Documentation → Themes)
   # base_url: https://iann.example.com   # used for links in alert emails
-  # tls_cert: /etc/iann/tls.crt
-  # tls_key:  /etc/iann/tls.key
+  # tls_cert_file: /etc/iann/tls.crt
+  # tls_key_file:  /etc/iann/tls.key
   # workers: 32               # concurrent checks
   # session_ttl: 12h
   # history_retention: 400d   # how long data/history keeps the event log
@@ -77,7 +77,7 @@ notifications:
   #   host: smtp.example.com
   #   port: 587
   #   tls: starttls           # starttls | tls | none
-  #   username: iann@example.com
+  #   user: iann@example.com
   #   password_env: IANN_SMTP_PASSWORD   # read from the environment
   #   from: "IANN <iann@example.com>"
   # Webhooks send alerts to chat or any HTTP API. Subscriptions use them with

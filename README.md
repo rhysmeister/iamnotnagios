@@ -110,7 +110,7 @@ service_groups:
 
 notifications:
   default_rollup: 5m
-  smtp: { host: smtp.example.com, port: 587, username: iann, password_env: IANN_SMTP_PASSWORD, from: "IANN <iann@example.com>" }
+  smtp: { host: smtp.example.com, port: 587, user: iann, password_env: IANN_SMTP_PASSWORD, from: "IANN <iann@example.com>" }
   webhooks:
     - { name: ops-slack, type: slack, url_env: IANN_SLACK_WEBHOOK }   # slack teams discord google_chat mattermost generic
   subscriptions:
@@ -289,7 +289,7 @@ Config path: `-c`, `$IANN_CONFIG`, `./iann.yaml`, then `/etc/iann/iann.yaml`.
   docker logs iann                                                # the first admin password
   ```
   To build it yourself: `docker build -t iann .`
-- **TLS**: set `server.tls_cert` / `server.tls_key`, or put IANN behind a reverse proxy
+- **TLS**: set `server.tls_cert_file` / `server.tls_key_file`, or put IANN behind a reverse proxy
   (SSE needs proxy buffering disabled; IANN sends `X-Accel-Buffering: no`).
 
 The data directory holds `users.json`, `sessions.json` (hashed tokens), `tokens.json` (API tokens,

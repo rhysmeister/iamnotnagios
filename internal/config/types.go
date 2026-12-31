@@ -48,16 +48,18 @@ func (s Source) String() string {
 }
 
 type Server struct {
-	Listen     string   `yaml:"listen"`
-	DataDir    string   `yaml:"data_dir"`
-	BaseURL    string   `yaml:"base_url"`
-	TLSCert    string   `yaml:"tls_cert"`
-	TLSKey     string   `yaml:"tls_key"`
-	Workers    int      `yaml:"workers"`
-	SessionTTL Duration `yaml:"session_ttl"`
-	Title      string   `yaml:"title"`
-	Theme      string   `yaml:"theme"`     // default UI theme: system (default) or a theme ID
-	ThemeCSS   string   `yaml:"theme_css"` // extra stylesheet with custom themes (relative to the file)
+	Listen      string   `yaml:"listen"`
+	DataDir     string   `yaml:"data_dir"`
+	BaseURL     string   `yaml:"base_url"`
+	TLSCertFile string   `yaml:"tls_cert_file"`
+	TLSKeyFile  string   `yaml:"tls_key_file"`
+	TLSCert     string   `yaml:"tls_cert"` // deprecated: tls_cert_file
+	TLSKey      string   `yaml:"tls_key"`  // deprecated: tls_key_file
+	Workers     int      `yaml:"workers"`
+	SessionTTL  Duration `yaml:"session_ttl"`
+	Title       string   `yaml:"title"`
+	Theme       string   `yaml:"theme"`     // default UI theme: system (default) or a theme ID
+	ThemeCSS    string   `yaml:"theme_css"` // extra stylesheet with custom themes (relative to the file)
 	// SelfCheck adds the iann-health service (default true).
 	SelfCheck *bool `yaml:"self_check"`
 	// Heartbeat pings a dead man's switch while IANN is healthy.
@@ -174,12 +176,14 @@ type Webhook struct {
 type SMTP struct {
 	Host               string `yaml:"host"`
 	Port               int    `yaml:"port"`
-	Username           string `yaml:"username"`
-	Password           string `yaml:"password"`
+	User               string `yaml:"user"`
 	PasswordEnv        string `yaml:"password_env"`
 	From               string `yaml:"from"`
 	TLS                string `yaml:"tls"` // starttls | tls | none
-	InsecureSkipVerify bool   `yaml:"insecure_skip_verify"`
+	Insecure           bool   `yaml:"insecure"`
+	Username           string `yaml:"username"`             // deprecated: user
+	Password           string `yaml:"password"`             // deprecated: password_env
+	InsecureSkipVerify bool   `yaml:"insecure_skip_verify"` // deprecated: insecure
 }
 
 // Subscription routes alerts to email addresses and webhooks. All non-empty match
