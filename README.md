@@ -302,7 +302,10 @@ plus the configuration IANN writes itself: `objects.yaml` (the UI's forms, the A
 **Upgrading**: replace the binary or image and restart. The JSON files carry a format version;
 a newer IANN upgrades older ones in place after copying each to `NAME.vN.bak`, and IANN refuses
 to start on a file written by a newer version. To downgrade, restore the `.bak` files. See
-`CHANGELOG.md` and **Documentation → Troubleshooting → Upgrading IANN**.
+`CHANGELOG.md` and **Documentation → Troubleshooting → Upgrading IANN**. **From 0.x to 1.0**, read
+**Documentation → Upgrading to 1.0** first: `/api/health` now returns 503 when IANN is unhealthy
+(use `?live=1` for liveness probes), `/metrics` needs a token, and `iann-health` is a new service
+that alerts.
 
 ### Releasing
 

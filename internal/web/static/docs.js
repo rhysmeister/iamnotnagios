@@ -377,6 +377,17 @@
     ${arrow('M592 115 L678 115', { col: 'ok', flow: true })}`,
   'One file holds everything IANN needs to start again elsewhere. Files the configuration names outside its directory are listed, not copied.');
 
+  const dUpgrade = svg(960, 250, `
+    ${box(20, 30, 150, 80, '1 · Stop', ['the 0.x IANN'], C.acc)}
+    ${box(200, 30, 160, 80, '2 · iann backup', ['with the new binary', 'pre-1.0.tar.gz'], C.ok)}
+    ${box(390, 30, 160, 80, '3 · iann validate', ['new binary, your config', 'fix deprecations'], C.warn)}
+    ${box(580, 30, 160, 80, '4 · Start 1.0', ['files upgraded', 'NAME.v0.bak kept'], C.ok)}
+    ${box(770, 30, 170, 80, '5 · Check', ['probes, /metrics token', 'iann-health, alerts'], C.acc)}
+    ${line(170, 70, 198, 70, { flow: true })}${line(360, 70, 388, 70, { flow: true })}${line(550, 70, 578, 70, { flow: true })}${line(740, 70, 768, 70, { flow: true })}
+    ${box(390, 160, 350, 70, 'Going back to 0.x', ['stop · put the .v0.bak files back (or iann restore the backup)', 'start the old binary'], C.crit)}
+    ${arrow('M660 112 C660 135 600 140 600 158', { col: 'crit', dashed: true })}`,
+  'Upgrading is replacing the binary. Back up first with the new binary (0.x has no iann backup), validate before starting, then check the few things that behave differently.');
+
   const dScale = svg(960, 210, `
     ${box(20, 60, 190, 90, 'Scheduler', ['every 250 ms: due checks', 'into the queue'], C.acc)}
     ${box(280, 60, 190, 90, 'Queue', ['workers × 4 slots', 'full: checks wait'], C.warn)}
@@ -1697,7 +1708,7 @@ curl -s -H "Authorization: Bearer $IANN_TOKEN" \\
       ])}
       <p>Use <b>Send test</b> on the Notifications page to try an email server or webhook without waiting for a real alert.</p>
       <h3>Upgrading IANN</h3>
-      <p>Replace the binary (or the image) and start it again. IANN keeps its own records in the data directory (<code>server.data_dir</code>, or <code>$IANN_DATA_DIR</code>). Each of these files carries a format version:</p>
+      <p>Coming from 0.x? Read <a href="#/docs/upgrading">Upgrading to 1.0</a> first. Replace the binary (or the image) and start it again. IANN keeps its own records in the data directory (<code>server.data_dir</code>, or <code>$IANN_DATA_DIR</code>). Each of these files carries a format version:</p>
       ${table(['File', 'Holds'], [
         ['<code>users.json</code>', 'Local accounts, roles, password hashes, personal subscriptions'],
         ['<code>sessions.json</code>', 'Signed-in browsers (hashed)'],
@@ -1800,6 +1811,42 @@ IANN_SCALE=1 go test ./test/scale -run Scale -v -timeout 30m          # 2,000 ho
 IANN_SCALE=1 IANN_SCALE_K8S=500 IANN_SCALE_WORKERS=64 go test ./test/scale -run Scale -v -timeout 30m
 `)}
       <p>Run it on your own hardware with your own numbers: <code>IANN_SCALE_HOSTS</code>, <code>IANN_SCALE_SERVICES</code>, <code>IANN_SCALE_INTERVAL</code>, <code>IANN_SCALE_DELAY</code> (check time), <code>IANN_SCALE_PROBLEMS</code> (%), <code>IANN_SCALE_WORKERS</code> and <code>IANN_SCALE_DURATION</code>. It prints a report like the tables above.</p>` },
+    { id: 'upgrading', title: 'Upgrading to 1.0', html: `
+      <p>Going from a 0.x build (such as <code>v0.1.0-rc.1</code>) to 1.0 is replacing the binary or the image. Your configuration keeps working, IANN upgrades its data files itself, and you can go back. A few things behave differently, though, and some of them can page someone or fail a health probe, so read <b>What to check</b> below before you start.</p>
+      ${dUpgrade}
+      <h3>Steps</h3>
+      <ol>
+        <li><b>Stop IANN</b> (<code>systemctl stop iann</code>, or stop the container).</li>
+        <li><b>Back up with the new binary.</b> 0.x has no <code>iann backup</code>, but 1.0's reads a 0.x configuration and data directory:${code(`
+iann backup -c /etc/iann/iann.yaml -o pre-1.0.tar.gz`)}</li>
+        <li><b>Validate with the new binary</b> before starting it: <code>iann validate -c /etc/iann/iann.yaml</code>. Errors stop a start; fix them. Warnings don't, but read them: a field renamed for 1.0 says what to use instead (below).</li>
+        <li><b>Start 1.0.</b> On its first start it upgrades <code>users.json</code>, <code>sessions.json</code>, <code>tokens.json</code> and <code>state.json</code>, after copying each to <code>NAME.v0.bak</code>, and moves the event log out of <code>state.json</code> into <code>data/history/</code> (the log says <i>state: moved N events</i>).</li>
+        <li><b>Check</b> the list below, then watch the Problems page and the <code>iann-health</code> service for a few minutes.</li>
+      </ol>
+      <h3>What to check</h3>
+      ${table(['Area', 'What changed, and what to do'], [
+        ['Health probes', '<code>GET /api/health</code> returns <code>503</code> when IANN is unhealthy (scheduler stopped, checks overdue, queue full, notifications failing, state not saved, configuration errors); it used to always return 200. <b>Point a Kubernetes liveness probe, or anything that restarts IANN on failure, at <code>/api/health?live=1</code></b>, which fails only when the scheduler has stopped. Keep plain <code>/api/health</code> for readiness and monitoring (see Self-monitoring)'],
+        ['<code>/metrics</code>', 'Needs an API token. Give Prometheus one (a <code>read</code> scope is enough), or set <code>server.metrics.public: true</code> (see Prometheus metrics)'],
+        ['<code>iann-health</code>', 'A built-in service that watches IANN itself, notified like any other. Expect it in matching subscriptions; turn it off with <code>server.self_check: false</code>, and consider <code>server.heartbeat</code> for a dead man\'s switch'],
+        ['Flap detection', 'On: a check that changes state too often stops alerting until it settles. Turn it off for a check with <code>flap_detection: false</code>, or for all in <code>defaults</code>'],
+        ['Recoveries', 'Sent only if their problem was notified. A problem held back (host down, downtime, parent, dependency) is notified when the hold ends if it is still there. Nothing to do'],
+        ['Scheduling', 'Checks spread over their interval after the first round instead of running in step. Nothing to do'],
+        ['API tokens', 'Existing tokens keep their user\'s full rights. Replace them with scoped ones (<code>read</code>, <code>results:write</code>, …) when you can (see API tokens)'],
+        ['Disk', 'IANN keeps more: <code>data/history/</code> (400 days by default) and <code>data/audit.log</code> (up to 60 MiB). Set <code>server.history_retention</code> if that is too long, and size the volume'],
+        ['Reverse proxy', 'The audit log and the sign-in limit see the proxy\'s address until you set <code>server.trusted_proxies</code> (see Audit log)'],
+      ])}
+      <h3>Configuration</h3>
+      <p>Nothing you wrote for 0.x stops working. Five fields have new names or are deprecated (see <a href="#/docs/compatibility">Compatibility</a>); the old names work until 2.0, and <code>iann validate</code> says what to write instead:</p>
+      ${code(`
+WARNING [server.tls_cert]: server.tls_cert is deprecated since 1.0 and will be removed in 2.0
+        hint: use server.tls_cert_file`)}
+      <p>Add <code>version: 1</code> to the top of <code>iann.yaml</code> if you like (it's optional). Apart from what the table above lists, what is new in 1.0 (downtimes, dependencies, repeats, escalation, time periods, passive checks…) does nothing until you configure it; see <code>CHANGELOG.md</code> for the full list.</p>
+      <p>Scripts keep working: every API path 0.x had still answers, and <code>/api/v1/…</code> is the stable name for each (see Compatibility).</p>
+      <h3>Going back to 0.x</h3>
+      <p>Stop IANN. Then either put the <code>.v0.bak</code> files back, which loses what changed since the upgrade:${code(`
+cd /etc/iann/data            # server.data_dir
+for f in *.v0.bak; do mv "$f" "\${f%.v0.bak}"; done`)}or restore the backup you took in step 2 into a fresh directory with the 1.0 binary, and point the old one at it:${code(`
+iann restore -to /etc/iann-0.x pre-1.0.tar.gz`)}Then start the 0.x binary. It ignores <code>data/history/</code> and <code>audit.log</code>, which it doesn't know.</p>` },
     { id: 'compatibility', title: 'Compatibility', html: `
       <p>IANN follows <a href="https://semver.org/">semantic versioning</a>. Within 1.x, upgrading means replacing the binary: what is listed as stable below keeps working, so your configuration, scripts, dashboards and playbooks do too. New things are added in minor releases; something stable changes only in 2.0. Every release lists its changes in <code>CHANGELOG.md</code>.</p>
       ${table(['Stable within 1.x', 'What that means'], [
