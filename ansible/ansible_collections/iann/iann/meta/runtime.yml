@@ -16,5 +16,6 @@ action_groups:
     - service_group
     - settings
     - subscription
+    - time_period
     - user
     - webhook

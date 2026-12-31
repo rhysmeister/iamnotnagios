@@ -27,6 +27,11 @@ user-visible change. Before tagging a release, move them under a heading
   still there when the downtime ends is notified then. Operators and admins can schedule
   downtimes (new `downtime` permission).
 - The binary embeds the time zone database, so time zones work in minimal images.
+- **Time periods**: the `time_periods` kind (weekly `schedule`, whole `dates`, `exclude` other
+  periods, `timezone`) and `period:` on subscriptions, which then send only inside it; alerts
+  held back are logged. `catch_up: true` sends the problems still open when the period begins.
+  Users can choose a period (quiet hours) for their own subscriptions. New Ansible module
+  `iann.iann.time_period`.
 - **Escalation**: `escalate:` tiers on a subscription (`after`, `to`, `webhooks`) are told
   when a problem has been notified for `after` and nobody has acknowledged it. They get later
   repeats and the recovery too. Subjects say "unacknowledged for 30m"; webhook alerts carry

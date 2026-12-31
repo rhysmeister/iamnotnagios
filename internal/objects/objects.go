@@ -51,6 +51,7 @@ var Kinds = []*Kind{
 	{Name: "service_groups", Label: "service group", Path: []string{"service_groups"}, Unique: true, Type: reflect.TypeFor[config.ServiceGroup]()},
 	{Name: "kubernetes", Label: "Kubernetes cluster", Path: []string{"kubernetes"}, Unique: true, Type: reflect.TypeFor[config.KubeCluster]()},
 	{Name: "downtimes", Label: "downtime", Path: []string{"downtimes"}, Unique: true, Type: reflect.TypeFor[config.Downtime]()},
+	{Name: "time_periods", Label: "time period", Path: []string{"time_periods"}, Unique: true, Type: reflect.TypeFor[config.TimePeriod]()},
 	{Name: "webhooks", Label: "webhook", Path: []string{"notifications", "webhooks"}, Unique: true, Type: reflect.TypeFor[config.Webhook]()},
 	{Name: "subscriptions", Label: "subscription", Path: []string{"notifications", "subscriptions"}, Type: reflect.TypeFor[config.Subscription]()},
 }

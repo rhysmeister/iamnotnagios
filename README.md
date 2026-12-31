@@ -185,6 +185,11 @@ Dependencies**.
 pause it. `notifications.default_renotify` sets it for all subscriptions. `escalate:` adds
 tiers (`after: 30m`, `to:` / `webhooks:`) that are told while a problem stays unacknowledged.
 
+**Time periods**: `time_periods:` names times such as business hours (`schedule:`, `dates:`,
+`exclude:` other periods, `timezone:`). `period: business-hours` on a subscription sends only
+inside it, and `catch_up: true` sends what is still broken when it begins. Users can pick a
+period for their own subscriptions.
+
 **Roll-ups**: `rollup: 5m` on a subscription sends one digest per window; `rollup: 0s` sends
 each alert immediately. Leave it out to use `notifications.default_rollup`.
 

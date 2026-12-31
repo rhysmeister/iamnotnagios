@@ -15,6 +15,7 @@
       loop:
         - [downtimes, patch-web]
         - [subscriptions, oncall]
+        - [time_periods, business-hours]
         - [webhooks, ops]
         - [service_groups, frontend]
         - [services, iann-port]

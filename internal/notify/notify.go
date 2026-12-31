@@ -16,6 +16,7 @@ import (
 	"net"
 	"net/smtp"
 	"os"
+	"slices"
 	"sort"
 	"strings"
 	"sync"
@@ -53,13 +54,24 @@ type Notifier struct {
 	mu      sync.Mutex
 	model   *config.Model
 	batches map[string]*batch
-	sent    map[string]int // subscription|key|notified-at → last notification number sent
-	tiers   map[string]int // subscription|key|notified-at → escalation tiers reached
+	sent    map[string]int  // subscription|key|notified-at → last notification number sent
+	tiers   map[string]int  // subscription|key|notified-at → escalation tiers reached
+	open    map[string]bool // subscription → its time period was open at the last check (catch_up)
 }
 
 // New creates a Notifier.
 func New() *Notifier {
-	return &Notifier{batches: map[string]*batch{}, sent: map[string]int{}, tiers: map[string]int{}}
+	return &Notifier{batches: map[string]*batch{}, sent: map[string]int{}, tiers: map[string]int{}, open: map[string]bool{}}
+}
+
+// inPeriod reports whether s may send at t: it has no time period, or t is
+// inside it. A period that no longer exists doesn't hold anything back.
+func inPeriod(m *config.Model, s *config.Subscription, t time.Time) bool {
+	if s.Period == "" || m == nil {
+		return true
+	}
+	p := m.TimePeriods[s.Period]
+	return p == nil || p.Active(t)
 }
 
 func followKey(s *config.Subscription, st engine.State) string {
@@ -69,7 +81,7 @@ func followKey(s *config.Subscription, st engine.State) string {
 // tierSub is escalation tier i of s, as a subscription of its own.
 func tierSub(s *config.Subscription, i int) *config.Subscription {
 	t := s.Escalate[i]
-	return &config.Subscription{Name: fmt.Sprintf("%s (escalation %d)", s.Name, i+1), To: t.To, Webhooks: t.Webhooks, States: s.States}
+	return &config.Subscription{Name: fmt.Sprintf("%s (escalation %d)", s.Name, i+1), To: t.To, Webhooks: t.Webhooks, States: s.States, Period: s.Period}
 }
 
 // Reload updates the configuration used for matching and delivery.
@@ -153,6 +165,12 @@ func (n *Notifier) Notify(ev engine.Event, st engine.State, m *config.Model) {
 		if !Matches(s, ev, st, m) {
 			continue
 		}
+		if !inPeriod(m, s, time.Now()) {
+			if m != nil {
+				n.event(fmt.Sprintf("not sent to %s (outside time period %s): %s", s.Name, s.Period, buildSubject(m, []item{{Ev: ev, St: st}})))
+			}
+			continue
+		}
 		if ev.To == status.OK && len(s.Escalate) > 0 {
 			// The tiers the problem escalated to hear that it recovered.
 			k := followKey(s, st)
@@ -197,7 +215,7 @@ func (n *Notifier) followUp(now time.Time) {
 	}
 	var subs []*config.Subscription
 	for _, s := range n.subs() {
-		if s.Renotify > 0 || len(s.Escalate) > 0 {
+		if s.Renotify > 0 || len(s.Escalate) > 0 || s.CatchUp {
 			subs = append(subs, s)
 		}
 	}
@@ -207,6 +225,18 @@ func (n *Notifier) followUp(now time.Time) {
 	if m == nil {
 		return
 	}
+	// Periods that open now, for catch_up.
+	open, opening := map[string]bool{}, map[string]bool{}
+	n.mu.Lock()
+	for _, s := range subs {
+		open[s.Name] = inPeriod(m, s, now)
+		if was, known := n.open[s.Name]; s.CatchUp && known && !was && open[s.Name] {
+			opening[s.Name] = true
+		}
+		n.open[s.Name] = open[s.Name]
+	}
+	n.mu.Unlock()
+	catchUp := map[*config.Subscription][]item{}
 	live := map[string]bool{}
 	if len(subs) > 0 {
 		for _, st := range n.Problems() {
@@ -228,6 +258,11 @@ func (n *Notifier) followUp(now time.Time) {
 						reached++
 					}
 				}
+				if opening[s.Name] {
+					cev := ev
+					cev.Message = fmt.Sprintf("still %s when %s began", st.Status, s.Period)
+					catchUp[s] = append(catchUp[s], item{Ev: cev, St: st, N: 1})
+				}
 				num, repeat := 0, false
 				n.mu.Lock()
 				had, seen := n.tiers[k]
@@ -245,6 +280,9 @@ func (n *Notifier) followUp(now time.Time) {
 					repeat = num > last
 				}
 				n.mu.Unlock()
+				if !open[s.Name] {
+					continue // outside its time period: counted, not sent
+				}
 				if repeat {
 					rev := ev
 					rev.Message = fmt.Sprintf("still %s, notification #%d", st.Status, num)
@@ -266,7 +304,15 @@ func (n *Notifier) followUp(now time.Time) {
 			}
 		}
 	}
+	for s, items := range catchUp {
+		n.deliver(s, items) // one message with everything still open
+	}
 	n.mu.Lock()
+	for name := range n.open {
+		if !open[name] && !slices.ContainsFunc(subs, func(s *config.Subscription) bool { return s.Name == name }) {
+			delete(n.open, name)
+		}
+	}
 	for k := range n.sent {
 		if !live[k] {
 			delete(n.sent, k)

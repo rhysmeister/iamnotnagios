@@ -93,6 +93,15 @@ options:
       - "IANN's default: default_renotify."
       - "A duration such as V(30s), V(5m) or V(1h)."
     type: str
+  period:
+    description:
+      - "A time period: send only inside it (see Time periods)"
+    type: str
+  catch_up:
+    description:
+      - "With period: when it begins, send the problems still open"
+      - "IANN's default: false."
+    type: bool
   escalate:
     description:
       - "Escalation tiers, each with after, to and webhooks (table below): more recipients while the
@@ -140,6 +149,8 @@ FIELDS = dict(
     states=dict(type="list", elements="str"),
     rollup=dict(type="str"),
     renotify=dict(type="str"),
+    period=dict(type="str"),
+    catch_up=dict(type="bool"),
     escalate=dict(type="list", elements="dict"),
     webhooks=dict(type="list", elements="str"),
 )

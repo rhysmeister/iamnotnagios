@@ -16,6 +16,7 @@ module, and global settings and users have one too:
 | `iann.iann.profile` | host profiles |
 | `iann.iann.kubernetes_cluster` | Kubernetes clusters |
 | `iann.iann.downtime` | downtimes (maintenance windows), e.g. around a patching playbook |
+| `iann.iann.time_period` | time periods (business hours, holidays) for subscriptions |
 | `iann.iann.webhook` | webhooks (Slack, Teams, PagerDuty…) |
 | `iann.iann.subscription` | alert subscriptions |
 | `iann.iann.settings` | global sections: defaults, ssh, smtp, auth, server, notifications |

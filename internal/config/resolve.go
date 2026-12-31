@@ -113,6 +113,7 @@ type Model struct {
 	Kube          map[string]*KubeCluster
 	KubeOrder     []string
 	Downtimes     []*Downtime
+	TimePeriods   map[string]*TimePeriod
 	Parents       map[string][]string // host → the hosts it is reached through
 	Children      map[string][]string // host → hosts that have it as a parent
 	Dependents    map[string][]string // object key → keys of services that depend on it
@@ -200,6 +201,7 @@ func Resolve(cfg *Config, files []string) *Model {
 	r.serviceGroups()
 	r.dependencies()
 	r.downtimes()
+	r.timePeriods()
 	r.webhooks()
 	r.subscriptions()
 	r.auth()
@@ -1304,6 +1306,12 @@ func (r *resolver) subscriptions() {
 		}
 		if s.Renotify == 0 && !s.RenotifySet {
 			s.Renotify = r.cfg.Notifications.DefaultRenotify
+		}
+		if s.Period != "" && r.m.TimePeriods[s.Period] == nil {
+			r.errf(s.Src, obj, r.suggest(s.Period, r.timePeriodNames()), "unknown time period %q (define it under time_periods)", s.Period)
+		}
+		if s.CatchUp && s.Period == "" {
+			r.warnf(s.Src, obj, "catch_up works with 'period:'", "catch_up has no effect without a period")
 		}
 		if s.Renotify < 0 || (s.Renotify > 0 && s.Renotify.D() < time.Minute) {
 			r.errf(s.Src, obj, "use at least 1m, or 0s for no repeats", "renotify %s is too short", s.Renotify.D())

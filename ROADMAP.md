@@ -183,10 +183,12 @@ subscriptions:
   - { name: email-team, to: [team@example.com], period: business-hours }
 ```
 
-- [ ] Add the `time_periods:` kind (weekday ranges, dates, exclusions) and a `period:` field on
-      subscriptions. M2.1's recurring `schedule:` reuses the same parser.
-- [ ] Problems that are still HARD when a period opens are notified then (optional `catch_up: true`).
-- [ ] Users can set quiet hours on their own email subscriptions.
+- [x] Add the `time_periods:` kind (weekday ranges, dates, exclusions) and a `period:` field on
+      subscriptions. It shares M2.1's schedule parser. It is a list like `downtimes`
+      (`schedule: ["mon-fri 08:00-18:00"]`), not the map with day keys sketched above, so it
+      fits the API and the Ansible generator.
+- [x] Problems that are still HARD when a period opens are notified then (optional `catch_up: true`).
+- [x] Users can set quiet hours on their own email subscriptions (a configured period).
 
 ### 3.4 Acknowledgement options · P1
 

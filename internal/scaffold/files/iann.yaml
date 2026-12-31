@@ -91,6 +91,7 @@ notifications:
       # escalate:             # still unacknowledged? tell more people
       #   - after: 30m
       #     to: [team-lead@example.com]
+      # period: business-hours # only inside a time period (define it under time_periods:)
       # webhooks: [ops-slack]   # …and post to Slack too
     - name: platform-team-digest
       to: [platform@example.com]

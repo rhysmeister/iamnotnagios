@@ -25,7 +25,20 @@ options:
       - The kind of object, as in IANN's YAML.
     type: str
     required: true
-    choices: [environments, commands, checks, profiles, hosts, host_groups, services, service_groups, kubernetes, downtimes, webhooks, subscriptions]
+    choices:
+      - environments
+      - commands
+      - checks
+      - profiles
+      - hosts
+      - host_groups
+      - services
+      - service_groups
+      - kubernetes
+      - downtimes
+      - time_periods
+      - webhooks
+      - subscriptions
   name:
     description:
       - The object's name.
@@ -74,7 +87,7 @@ created:
 from ansible_collections.iann.iann.plugins.module_utils.iann import clean, ensure_object, new_module
 
 KINDS = ["environments", "commands", "checks", "profiles", "hosts", "host_groups", "services",
-         "service_groups", "kubernetes", "downtimes", "webhooks", "subscriptions"]
+         "service_groups", "kubernetes", "downtimes", "time_periods", "webhooks", "subscriptions"]
 
 
 def main():

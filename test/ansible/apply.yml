@@ -70,6 +70,12 @@
         description: Everything the website needs
         members: ["*/iann-port"]
 
+    - name: Time period
+      iann.iann.time_period:
+        name: business-hours
+        schedule: "mon-fri 08:00-18:00"
+        timezone: Europe/London
+
     - name: Recurring downtime
       iann.iann.downtime:
         name: patch-web
@@ -90,6 +96,8 @@
         environments: [prod]
         states: [CRITICAL, RECOVERY]
         webhooks: [ops]
+        period: business-hours
+        catch_up: true
         renotify: 30m
         escalate:
           - after: 30m

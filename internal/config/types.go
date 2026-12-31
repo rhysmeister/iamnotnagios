@@ -31,6 +31,7 @@ type Config struct {
 	Profiles      map[string]*Profile `yaml:"profiles"`
 	Kubernetes    []*KubeCluster      `yaml:"kubernetes"`
 	Downtimes     []*Downtime         `yaml:"downtimes"`
+	TimePeriods   []*TimePeriod       `yaml:"time_periods"`
 }
 
 // Source records where an object was defined, for precise error messages.
@@ -170,6 +171,8 @@ type Subscription struct {
 	States        []string      `yaml:"states" json:"states,omitempty"`         // WARNING CRITICAL UNKNOWN RECOVERY
 	Rollup        Duration      `yaml:"rollup" json:"rollup"`
 	Renotify      Duration      `yaml:"renotify" json:"renotify"`           // repeat a HARD problem this often until it is acked, recovers or is silenced; 0: never
+	Period        string        `yaml:"period" json:"period,omitempty"`     // a time period: send only inside it
+	CatchUp       bool          `yaml:"catch_up" json:"catch_up,omitempty"` // when the period opens, send the problems still open
 	Escalate      []*Escalation `yaml:"escalate" json:"escalate,omitempty"` // more recipients the longer a problem stays unacknowledged; config only
 	Webhooks      []string      `yaml:"webhooks" json:"webhooks,omitempty"` // names of notifications.webhooks; config only
 	RollupSet     bool          `yaml:"-" json:"-"`                         // rollup was given (0s means immediate, not the default)

@@ -401,6 +401,12 @@ func (s *Server) putSubs(w http.ResponseWriter, r *http.Request, u *auth.User) {
 			httpErr(w, http.StatusBadRequest, "renotify must be at least 1m, or 0s for no repeats")
 			return
 		}
+		if sub.Period != "" {
+			if m := s.Engine.Model(); m == nil || m.TimePeriods[sub.Period] == nil {
+				httpErr(w, http.StatusBadRequest, "unknown time period "+sub.Period)
+				return
+			}
+		}
 		sub.To = nil
 		sub.Webhooks = nil // webhooks are routed in the configuration only
 		sub.Escalate = nil // and so is escalation
@@ -496,6 +502,12 @@ func (s *Server) snapshot(w http.ResponseWriter, r *http.Request, u *auth.User) 
 	}
 	doc["envs"] = envs
 	doc["hosts"] = hosts
+	periods := []string{}
+	for name := range m.TimePeriods {
+		periods = append(periods, name)
+	}
+	sort.Strings(periods)
+	doc["time_periods"] = periods // for quiet hours on users' own subscriptions
 	doc["states"] = states
 	doc["host_groups"] = groupDocs(m.HostGroups, func(h string) bool { return visibleHost[h] })
 	doc["service_groups"] = groupDocs(m.ServiceGroups, func(k string) bool {
