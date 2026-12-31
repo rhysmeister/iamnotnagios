@@ -228,6 +228,11 @@ hashed), `state.json` (states + event log) and `ssh/` (IANN's key, trusted and p
 plus the configuration IANN writes itself: `objects.yaml` (the UI's forms, the API and Ansible),
 `hosts.yaml` (host wizard) and `kubernetes.yaml` (Add cluster).
 
+**Upgrading**: replace the binary or image and restart. The JSON files carry a format version;
+a newer IANN upgrades older ones in place after copying each to `NAME.vN.bak`, and IANN refuses
+to start on a file written by a newer version. To downgrade, restore the `.bak` files. See
+`CHANGELOG.md` and **Documentation → Troubleshooting → Upgrading IANN**.
+
 ### Releasing
 
 Push a version tag for a commit on `main`:
@@ -236,8 +241,10 @@ Push a version tag for a commit on `main`:
 git tag v1.2.3 && git push origin v1.2.3
 ```
 
-`.github/workflows/release.yml` runs the unit tests, then publishes the image as `1.2.3`,
-`1.2` and `latest`. Pre-releases such as `v1.2.3-rc.1` only get their exact version. Tags
+Before tagging, move the `Unreleased` entries in `CHANGELOG.md` under a `## [1.2.3] - DATE`
+heading. `.github/workflows/release.yml` refuses a tag without one, runs the unit tests,
+publishes the image as `1.2.3`, `1.2` and `latest`, and creates the GitHub release with that
+section as its notes. Pre-releases such as `v1.2.3-rc.1` only get their exact version. Tags
 on commits that aren't on `main` are refused.
 
 ## Testing

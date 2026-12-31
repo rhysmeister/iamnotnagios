@@ -13,6 +13,8 @@ import (
 	"strconv"
 	"strings"
 	"time"
+
+	"github.com/iann/iann/internal/datadir"
 )
 
 // TokenPrefix starts every API token, so they are easy to recognise (and to
@@ -35,7 +37,7 @@ type Token struct {
 // Public is the token without its hash.
 func (t Token) Public() Token { t.Hash = ""; return t }
 
-func (s *Store) tokensPath() string { return filepath.Join(s.dir, "tokens.json") }
+func (s *Store) tokensPath() string { return filepath.Join(s.dir, datadir.Tokens.Name) }
 
 // loadTokensLocked (re)reads tokens.json when it changed on disk, so
 // tokens created or revoked with the CLI apply to a running server.
@@ -48,7 +50,7 @@ func (s *Store) loadTokensLocked() {
 		return
 	}
 	s.tokens, s.tokensMod = map[string]*Token{}, mod
-	if b, err := os.ReadFile(s.tokensPath()); err == nil {
+	if b, err := datadir.Read(s.dir, datadir.Tokens); err == nil {
 		var list []*Token
 		if json.Unmarshal(b, &list) == nil {
 			for _, t := range list {
@@ -64,12 +66,7 @@ func (s *Store) saveTokensLocked() error {
 		list = append(list, t)
 	}
 	sort.Slice(list, func(i, j int) bool { return list[i].Created.Before(list[j].Created) })
-	b, _ := json.MarshalIndent(list, "", "  ")
-	tmp := s.tokensPath() + ".tmp"
-	if err := os.WriteFile(tmp, b, 0o600); err != nil {
-		return err
-	}
-	if err := os.Rename(tmp, s.tokensPath()); err != nil {
+	if err := datadir.Write(s.dir, datadir.Tokens, list); err != nil {
 		return err
 	}
 	if fi, err := os.Stat(s.tokensPath()); err == nil {
