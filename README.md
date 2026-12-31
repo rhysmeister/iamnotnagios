@@ -185,6 +185,11 @@ Dependencies**.
 pause it. `notifications.default_renotify` sets it for all subscriptions. `escalate:` adds
 tiers (`after: 30m`, `to:` / `webhooks:`) that are told while a problem stays unacknowledged.
 
+**Monitoring IANN itself**: the built-in `iann-health` service alerts when checks fall behind,
+notifications keep failing or the state can't be saved. `GET /api/health` returns 503 with the
+reasons (`?live=1` for liveness probes, `?verbose=1` for numbers), and `server.heartbeat` pings
+a dead man's switch while IANN is healthy.
+
 **Acknowledgements**: acknowledge a problem until it recovers or for a time (1h…1d), sticky
 across WARNING↔CRITICAL or not. Subscriptions with `states: [..., ACK]` are told who took it
 (webhook alerts carry `by` and `comment`). Operators can also leave **comments** on any check.

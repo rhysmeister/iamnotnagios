@@ -153,3 +153,22 @@ func TestEscalationWithRepeats(t *testing.T) {
 		t.Errorf("want 3 messages, got:\n%s", g)
 	}
 }
+
+func TestDeliveryFailures(t *testing.T) {
+	n := New()
+	m := &config.Model{Cfg: &config.Config{Server: config.Server{Title: "IANN"}}}
+	m.Cfg.Notifications.SMTP = config.SMTP{Host: "127.0.0.1", Port: 1} // nothing listens there
+	n.Reload(m)
+	s := &config.Subscription{Name: "x", To: config.StringList{"a@example.com"}}
+	it := item{Ev: engine.Event{Key: "db01", To: status.Critical}, St: engine.State{Key: "db01"}}
+	for i := 0; i < 3; i++ {
+		n.deliver(s, []item{it})
+	}
+	if c, last := n.Failures(); c != 3 || !strings.HasPrefix(last, "email: ") {
+		t.Errorf("failures = %d %q", c, last)
+	}
+	n.delivered(nil, "email")
+	if c, _ := n.Failures(); c != 0 {
+		t.Errorf("a success should reset the count: %d", c)
+	}
+}

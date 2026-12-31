@@ -211,15 +211,17 @@ subscriptions:
 
 ### 4.1 Self-monitoring · P0
 
-- [ ] **Outbound heartbeat**: `server.heartbeat: { url_env: …, every: 1m }` pings a dead-man's
+- [x] **Outbound heartbeat**: `server.heartbeat: { url_env: …, every: 1m }` pings a dead-man's
       switch (healthchecks.io, Cronitor, PagerDuty heartbeat, Opsgenie heartbeat). It is sent only
-      while the scheduler is healthy, so a hung IANN stops pinging.
-- [ ] **`/api/health` reports real status**: returns `503` and a JSON reason when the scheduler is
-      lagging (oldest overdue check > N× its interval), the work queue is saturated, the last
-      notification attempt failed, or the config is not loading. Also add `/api/health?verbose=1`.
-- [ ] A **built-in `iann` service** (on by default): check latency, queue depth, overdue checks,
-      notification failures and state-save errors. It alerts like any other service.
-- [ ] Repeated notification-delivery failures raise a CRITICAL on the `iann` service, so they
+      while IANN is healthy, so a hung IANN stops pinging.
+- [x] **`/api/health` reports real status**: returns `503` and a JSON reason when the scheduler is
+      lagging (a check more than 3× its interval late), the work queue is saturated, notifications
+      keep failing (3 in a row), the state can't be saved, or the config is not loading. Also
+      `/api/health?verbose=1`, and `?live=1` for liveness probes (scheduler only).
+- [x] A **built-in service** (on by default), named `iann-health` so it doesn't clash with a host
+      called `iann`: overdue checks, lag, queue depth, busy workers, notification failures and
+      state-save errors. It alerts like any other service.
+- [x] Repeated notification-delivery failures raise a CRITICAL on `iann-health`, so they
       no longer stay hidden in the event log.
 
 ### 4.2 Prometheus `/metrics` · P0

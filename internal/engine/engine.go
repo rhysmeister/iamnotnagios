@@ -182,9 +182,18 @@ type Engine struct {
 	started     time.Time
 	activeDT    map[string]string // downtimes in effect: ID → name
 
-	work   chan string
-	subsMu sync.Mutex
-	subs   map[chan Update]struct{}
+	work chan string
+	// Health: when the scheduler last ran, workers started and busy, and
+	// the last state-save error.
+	lastTick counter
+	workers  counter
+	busy     counter
+	saveErr  string
+	// NotifyHealth reports failed deliveries in a row and the last error
+	// (notify.Notifier.Failures).
+	NotifyHealth func() (int, string)
+	subsMu       sync.Mutex
+	subs         map[chan Update]struct{}
 }
 
 // New creates an engine; call Load then Start.
@@ -603,6 +612,7 @@ func (e *Engine) Start(ctx context.Context) {
 		workers = m.Cfg.Server.Workers
 	}
 	e.work = make(chan string, workers*4)
+	e.workers.Store(int64(workers))
 	for i := 0; i < workers; i++ {
 		go e.worker(ctx)
 	}
@@ -612,6 +622,7 @@ func (e *Engine) Start(ctx context.Context) {
 	go e.saver(ctx)
 	e.RefreshDowntimes(time.Now()) // before the first results, so a restart inside a downtime stays quiet
 	go e.downtimer(ctx)
+	go e.heartbeat(ctx)
 	e.mu.Lock()
 	e.addEventLocked(Event{Type: "system", Message: fmt.Sprintf("IANN started with %d workers", workers)})
 	e.mu.Unlock()
@@ -627,6 +638,7 @@ func (e *Engine) scheduler(ctx context.Context) {
 		case <-t.C:
 		}
 		now := time.Now()
+		e.lastTick.Store(now.UnixNano())
 		var due []string
 		e.mu.Lock()
 		if e.model == nil {
@@ -671,6 +683,10 @@ func (e *Engine) worker(ctx context.Context) {
 		if o == nil {
 			continue
 		}
+		if o.Internal == "self" {
+			e.process(o, e.selfResult())
+			continue
+		}
 		if o.Passive {
 			e.collectCluster(ctx, o.Cluster)
 			e.mu.Lock()
@@ -681,7 +697,9 @@ func (e *Engine) worker(ctx context.Context) {
 			e.mu.Unlock()
 			continue
 		}
+		e.busy.Add(1)
 		res := e.Runner.Run(ctx, m, o)
+		e.busy.Add(-1)
 		e.process(o, res)
 	}
 }
@@ -1338,7 +1356,14 @@ func (e *Engine) Save() {
 		log.Printf("state: %v", err)
 		return
 	}
-	if err := datadir.Write(e.DataDir, datadir.State, json.RawMessage(b)); err != nil {
+	err = datadir.Write(e.DataDir, datadir.State, json.RawMessage(b))
+	e.mu.Lock()
+	e.saveErr = ""
+	if err != nil {
+		e.saveErr = err.Error()
+	}
+	e.mu.Unlock()
+	if err != nil {
 		log.Printf("state: write: %v", err)
 	}
 }
@@ -1371,6 +1396,9 @@ func (e *Engine) RunOnce(ctx context.Context, key string) (status.Result, *confi
 	o := m.ObjByKey[key]
 	if o == nil {
 		return status.Result{}, nil, fmt.Errorf("unknown object %q", key)
+	}
+	if o.Internal == "self" {
+		return e.selfResult(), o, nil
 	}
 	if o.Passive {
 		c := m.Kube[o.Cluster]

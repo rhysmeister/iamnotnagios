@@ -58,7 +58,20 @@ type Server struct {
 	Title      string   `yaml:"title"`
 	Theme      string   `yaml:"theme"`     // default UI theme: system (default) or a theme ID
 	ThemeCSS   string   `yaml:"theme_css"` // extra stylesheet with custom themes (relative to the file)
-	Src        Source   `yaml:"-"`
+	// SelfCheck adds the iann-health service (default true).
+	SelfCheck *bool `yaml:"self_check"`
+	// Heartbeat pings a dead man's switch while IANN is healthy.
+	Heartbeat *Heartbeat `yaml:"heartbeat"`
+	Src       Source     `yaml:"-"`
+}
+
+// Heartbeat is an outbound ping to a dead man's switch (healthchecks.io,
+// Cronitor, a PagerDuty or Opsgenie heartbeat): it is sent every Every
+// while IANN is healthy, so the service alerts when IANN stops or hangs.
+type Heartbeat struct {
+	URL    string   `yaml:"url"`
+	URLEnv string   `yaml:"url_env"` // environment variable holding the URL (it often contains a secret)
+	Every  Duration `yaml:"every"`   // default 1m
 }
 
 type Defaults struct {

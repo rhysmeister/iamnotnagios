@@ -57,6 +57,28 @@ type Notifier struct {
 	sent    map[string]int  // subscription|key|notified-at → last notification number sent
 	tiers   map[string]int  // subscription|key|notified-at → escalation tiers reached
 	open    map[string]bool // subscription → its time period was open at the last check (catch_up)
+
+	failures int    // deliveries that failed in a row
+	lastErr  string // the last failure
+}
+
+// Failures reports how many deliveries failed in a row, and the last error.
+func (n *Notifier) Failures() (int, string) {
+	n.mu.Lock()
+	defer n.mu.Unlock()
+	return n.failures, n.lastErr
+}
+
+// delivered records whether a delivery worked.
+func (n *Notifier) delivered(err error, what string) {
+	n.mu.Lock()
+	defer n.mu.Unlock()
+	if err == nil {
+		n.failures, n.lastErr = 0, ""
+		return
+	}
+	n.failures++
+	n.lastErr = what + ": " + err.Error()
 }
 
 // New creates a Notifier.
@@ -439,7 +461,9 @@ func (n *Notifier) deliver(s *config.Subscription, items []item) {
 		n.event(fmt.Sprintf("NOT SENT (no SMTP configured) to %s: %s", strings.Join(s.To, ", "), subject))
 		return
 	}
-	if err := Send(smtpCfg, s.To, subject, text, html); err != nil {
+	err := Send(smtpCfg, s.To, subject, text, html)
+	n.delivered(err, "email")
+	if err != nil {
 		n.event(fmt.Sprintf("FAILED to email %s (%s): %v", strings.Join(s.To, ", "), s.Name, err))
 		return
 	}

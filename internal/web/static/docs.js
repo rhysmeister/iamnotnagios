@@ -303,6 +303,17 @@
     ${arrow('M440 120 C500 120 500 155 558 155', { col: 'warn' })}${arrow('M440 130 C480 140 500 203 558 203', {})}`,
   'An acknowledgement lasts until the problem recovers, unless it expires, the severity changes on a non-sticky ack, or someone removes it.');
 
+  const dSelf = svg(960, 250, `
+    ${box(360, 95, 220, 70, 'IANN', ['scheduler · workers', 'notifier · state'], C.acc)}
+    ${box(20, 20, 250, 66, 'iann-health service', ['a check like any other: alerts', 'through your subscriptions'], C.ok)}
+    ${box(20, 170, 250, 66, 'GET /api/health', ['200 or 503 with reasons', 'for load balancers and probes'], C.vio)}
+    ${box(680, 20, 260, 66, 'Heartbeat', ['every: 1m, only while healthy'], C.warn)}
+    ${box(680, 170, 260, 66, "Dead man's switch", ['healthchecks.io · Cronitor', 'PagerDuty / Opsgenie heartbeat'], C.crit)}
+    ${arrow('M360 115 C320 115 310 55 272 55', { col: 'ok', flow: true })}${arrow('M360 145 C320 145 310 203 272 203', { col: 'vio', flow: true })}
+    ${arrow('M580 115 C620 115 630 55 678 55', { col: 'warn', flow: true })}${line(810, 86, 810, 168, { col: 'crit', dashed: true })}
+    ${label(880, 132, 'no ping? it alerts', 'd-note')}`,
+  'IANN watches itself three ways: a service that alerts like any check, a health endpoint for whatever sits in front of it, and a heartbeat that stops when IANN stops.');
+
   const dFlap = svg(960, 250, `
     <rect x="330" y="22" width="320" height="168" rx="12" class="d-window"/>${label(490, 44, 'flapping: state changes are not notified')}
     <path class="d-arrow" d="M60 190 L900 190" style="stroke:var(--text3)"/>
@@ -1376,6 +1387,28 @@ server:
       ])}
       <p>Everything else is derived from these, and a theme may override it too: <code>--brand-grad</code> (primary buttons), <code>--on-accent</code> and <code>--on-status</code> (text on the gradient and on solid status colours), <code>--err-text</code>, <code>--warn-text</code>, <code>--side-bg</code>, <code>--topbar-bg</code>, <code>--overlay</code>, <code>--syn-key --syn-str --syn-num --syn-var</code> (YAML highlighting), <code>--font</code> and <code>--mono</code>.</p>
       ${callout('tip', '💡 To adjust a built-in theme, use its ID and set only what you want to change: <code>[data-theme="dark"] { --accent: #e11d48; }</code>. A new theme must set every base colour above; <code>iann validate</code> warns if one is missing. Copy a theme from <code>/themes.css</code> as a starting point.')}` },
+    { id: 'self-monitoring', title: 'Monitoring IANN itself', html: `
+      <p>Who watches the watcher? A monitor that has stopped looks just like one with nothing to report. IANN watches itself three ways.</p>
+      ${dSelf}
+      <h3>The iann-health service</h3>
+      <p>Every IANN has a standalone service, <code>iann-health</code>, that checks IANN itself every 30 seconds. It alerts through your subscriptions like any other check.</p>
+      ${table(['State', 'When'], [
+        ['CRITICAL', 'Checks are more than 3× their interval late (the scheduler or the workers can\'t keep up), the last 3 notification deliveries failed (email or webhooks), or the state could not be saved'],
+        ['WARNING', 'The work queue is 90% full, or the configuration on disk has errors (IANN keeps running the last good one)'],
+        ['OK', 'Otherwise. The output and perfdata give the number of checks, overdue checks, lag, queue depth, busy workers and failed deliveries in a row'],
+      ])}
+      <p>Turn it off with <code>server.self_check: false</code>. Failed deliveries used to show only in the event log; now three in a row raise a CRITICAL. A subscription with only webhooks will still hear about failing email, and the other way round.</p>
+      <h3>GET /api/health</h3>
+      <p>No login needed. It returns <code>200 {"ok": true, "reasons": []}</code> when IANN is healthy, and <code>503</code> with the reasons when it isn't: the scheduler has stopped, checks are overdue, the queue is full, notifications are failing, the state can't be saved, or the configuration has errors. <code>?verbose=1</code> adds the numbers (checks, overdue, lag, queue, workers, failures), never host or service names. Use <code>?live=1</code> for a Kubernetes liveness probe: it fails only when the scheduler has stopped, which a restart can fix and a configuration error can't.</p>
+      <h3>Heartbeat to a dead man's switch</h3>
+      <p>The first two can't tell you that IANN has died, or that the machine it runs on has. A <b>heartbeat</b> can: IANN pings a URL every minute, and an outside service such as healthchecks.io, Cronitor, or a PagerDuty or Opsgenie heartbeat alerts you when the pings stop. IANN pings only while it is healthy, so a hung or broken IANN goes quiet too.</p>
+      ${code(`
+server:
+  heartbeat:
+    url_env: IANN_HEARTBEAT_URL   # e.g. https://hc-ping.com/your-uuid; keep it out of the config
+    every: 1m
+`)}
+      <p>The event log records when pings start failing and when they work again (not every ping), and when they are held back because IANN is unhealthy. The URL is never logged.</p>` },
     { id: 'troubleshooting', title: 'Troubleshooting', html: `
       <p>Every failed check is classified. The error kind appears as a red tag next to the check, with a hint about what to do.</p>
       ${table(['Error kind', 'Meaning', 'Usual fix'], [
@@ -1422,7 +1455,7 @@ server:
       ])}
       <p>When a new IANN finds a file in an older format, it first copies it to <code>NAME.vN.bak</code> (<code>N</code> is the old version), then upgrades it. A file written by a <b>newer</b> IANN is never touched: IANN refuses to start and says which file and versions are involved. To go back to an older IANN after an upgrade, stop IANN and put the <code>.bak</code> files back. Changes made since the upgrade are lost. The YAML IANN writes (<code>objects.yaml</code>, <code>hosts.yaml</code>, <code>kubernetes.yaml</code>) and the <code>ssh/</code> directory are not versioned. What changed in each release is in <code>CHANGELOG.md</code>.</p>` },
     { id: 'reference', title: 'Configuration reference', html: `
-      <h3>server</h3>${ref([['listen', 'string', ':8080', 'Address for the web UI'], ['data_dir', 'path', './data', 'State, users and keys (relative to the config file), and the configuration IANN writes itself: <code>kubernetes.yaml</code> (Add cluster), <code>hosts.yaml</code> (host wizard) and <code>objects.yaml</code> (groups and services added in the UI)'], ['title', 'string', 'IANN', 'UI and email title'], ['base_url', 'url', '', 'Used for links in emails'], ['tls_cert / tls_key', 'path', '', 'Serve HTTPS directly'], ['workers', 'int', '32', 'Checks run in parallel'], ['session_ttl', 'duration', '12h', 'Login session lifetime'], ['theme', 'string', 'system', 'Default UI theme: system, dark, light, fjord, sand, phosphor, contrast or a custom ID'], ['theme_css', 'path', '', 'CSS file with your own themes (relative to the config file)']])}
+      <h3>server</h3>${ref([['listen', 'string', ':8080', 'Address for the web UI'], ['data_dir', 'path', './data', 'State, users and keys (relative to the config file), and the configuration IANN writes itself: <code>kubernetes.yaml</code> (Add cluster), <code>hosts.yaml</code> (host wizard) and <code>objects.yaml</code> (groups and services added in the UI)'], ['title', 'string', 'IANN', 'UI and email title'], ['base_url', 'url', '', 'Used for links in emails'], ['tls_cert / tls_key', 'path', '', 'Serve HTTPS directly'], ['workers', 'int', '32', 'Checks run in parallel'], ['session_ttl', 'duration', '12h', 'Login session lifetime'], ['theme', 'string', 'system', 'Default UI theme: system, dark, light, fjord, sand, phosphor, contrast or a custom ID'], ['theme_css', 'path', '', 'CSS file with your own themes (relative to the config file)'], ['self_check', 'bool', 'true', 'The iann-health service (see Monitoring IANN itself)'], ['heartbeat', 'map', '', 'url or url_env, every (default 1m): ping a dead man\'s switch while IANN is healthy']])}
       <h3>auth.oidc</h3>${ref([['issuer', 'url', '', 'Identity provider (https; http only for localhost)'], ['client_id', 'string', '', 'IANN\'s client ID at the provider'], ['client_secret_env / client_secret', 'string', '', 'Environment variable holding the secret (preferred), or the secret. Neither: a public client (PKCE only)'], ['redirect_url', 'url', 'base_url + /api/oidc/callback', 'Callback registered at the provider; the path must be /api/oidc/callback'], ['scopes', 'list', 'openid profile email', 'openid is always added'], ['label', 'string', 'Sign in with SSO', 'Button text'], ['username_claim', 'string', 'preferred_username', 'Claim for the IANN username (email if missing)'], ['groups_claim', 'string', 'groups', 'Claim with the groups; a dotted path works (realm_access.roles)'], ['roles', 'map', '', 'admin / operator / viewer → groups ("*" = everyone). Set: the role follows the groups at each sign-in'], ['default_role', 'string', '', 'Role for people in no listed group; empty refuses them']])}
       <h3>defaults</h3>${ref([['interval', 'duration', '60s', 'Normal check interval'], ['retry_interval', 'duration', '15s', 'Interval while SOFT'], ['max_attempts', 'int', '3', 'Failures before HARD'], ['timeout', 'duration', '30s', 'Per-check timeout'], ['environment', 'string', 'prod (starter) / default', 'For objects that don\'t name one'], ['host_check', 'string', 'host-alive', 'Check for hosts; "none" disables it'], ['connection', 'enum', 'local', 'Connection of hosts that name none and have no connection block: ssh | docker | kubectl | winrm | local (see Connections)'], ['flap_detection', 'bool', 'true', 'Pause the alerts of checks whose results keep changing state (see Flapping)'], ['flap_threshold_high', '%', '20', 'Share of state changes in the last 21 results that starts flapping'], ['flap_threshold_low', '%', '5', 'Share below which flapping stops; lower than flap_threshold_high']])}
       <h3>ssh</h3>${ref([['user', 'string', 'iann', 'Default SSH user'], ['port', 'int', '22', ''], ['key_file', 'path', '', 'Extra private key'], ['password_env', 'string', '', 'Env var holding a password'], ['use_agent', 'bool', 'true', 'Use ssh-agent keys'], ['host_key_policy', 'enum', 'tofu', 'tofu | prompt | strict | insecure'], ['enable_for_all_hosts', 'bool', 'false', 'Deprecated: use defaults.connection: ssh'], ['connect_timeout', 'duration', '10s', '']])}
