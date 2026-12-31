@@ -91,7 +91,7 @@ downtimes:
 ```
 
 - [x] Add the `downtimes:` kind to the config, plus ad-hoc downtimes created at runtime and stored
-      in `data/downtimes.json` (runtime state, like acks: open question 2), with an expiry.
+      in `data/downtimes.json` (runtime state, like acks: open question 2, decided), with an expiry.
 - [x] Problems in downtime still change state and appear in the UI with a 🔧 badge,
       but are not notified. A HARD problem still present **when the window ends** is notified then.
 - [ ] Send notifications when a window starts and ends, behind a subscription option (`downtime: true`).
@@ -123,8 +123,7 @@ services:
       services, with cycle detection in `iann validate` (`file:line`).
 - [x] **UNREACHABLE**: a host that fails while all its parents are down. Its notifications (and
       its services') are suppressed (reason `unreachable`). Implemented as a flag, like
-      `host_down`, not a new status: open question 4 is still open, and the flag is easy to
-      turn into a status later.
+      `host_down`, not a new status (open question 4, decided: it stays a flag).
 - [x] When a parent comes back, recheck its children straight away. Problems held back are
       notified once the hold ends (`releaseHeldLocked`, shared with downtime).
 - [x] UI: show the root cause ("unreachable · core-sw1 down"), and the Problems page groups
@@ -371,12 +370,18 @@ Decide these before the milestone that needs them starts.
    files can be grepped, backed up and shipped, and retention deletes whole files. Range
    queries read only the days they touch. Revisit (behind the same `internal/history` API)
    if reports over 400 days of a large estate get slow.
-2. **Downtime storage (M2.1):** should ad-hoc downtimes live in `data/downtimes.yaml` (config-like,
-   visible in diffs) or in state (runtime-only, like acks)?
+2. ~~**Downtime storage (M2.1):** should ad-hoc downtimes live in `data/downtimes.yaml` (config-like,
+   visible in diffs) or in state (runtime-only, like acks)?~~ *Decided: in state
+   (`data/downtimes.json`), as built.* An ad-hoc downtime is an operator's action, like an ack,
+   not configuration. Downtimes that belong in diffs and reviews are the recurring ones, and those
+   already live in the configuration under `downtimes:`.
 3. ~~**Token scopes (M5.1):** add scopes to existing tokens as `admin` (backward compatible), or require
    them to be issued again?~~ Decided: existing tokens stay unscoped, which means `admin`.
-4. **Is UNREACHABLE a new status value** (that changes `/metrics`, templates and the UI colours),
-   or a flag on DOWN? Nagios makes it a state; a flag is less disruptive.
+4. ~~**Is UNREACHABLE a new status value** (that changes `/metrics`, templates and the UI colours),
+   or a flag on DOWN? Nagios makes it a state; a flag is less disruptive.~~ *Decided: a flag, as
+   built.* A new status would change `iann_object_status`, notification templates, webhook
+   payloads, the UI colours and every theme for 1.0. The flag (`unreachable`, with its root cause)
+   already suppresses alerts and shows in the UI, the API and the `iann_check_unreachable` gauge.
 5. **Config `version:` (M1.2, deferred to M7.3):** should it go only in the main `iann.yaml`,
    or in every included file and in the files IANN writes (`data/objects.yaml`, `hosts.yaml`)?
    Is it exposed through `/api/v1/config` and Ansible, or is it file-only? A schema version is
