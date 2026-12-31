@@ -22,7 +22,7 @@ extends_documentation_fragment:
 options:
   section:
     description:
-      - V(server) is IANN's C(server) block, except C(listen), C(data_dir), C(tls_cert) and C(tls_key), which IANN reads
+      - V(server) is IANN's C(server) block, except C(listen), C(data_dir), C(tls_cert_file) and C(tls_key_file), which IANN reads
         at start-up and which must be in your configuration file.
       - V(auth) holds C(oidc) (single sign-on); V(defaults) the check defaults; V(ssh) the global SSH settings;
         V(docker), V(kubectl) and V(winrm) the defaults of those connection types;
@@ -60,7 +60,7 @@ EXAMPLES = r"""
     settings:
       host: smtp.example.com
       port: 587
-      username: iann
+      user: iann
       password_env: IANN_SMTP_PASSWORD
       from: iann@example.com
 """

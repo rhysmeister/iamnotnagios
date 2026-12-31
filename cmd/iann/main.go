@@ -583,7 +583,7 @@ func cmdServe(args []string) error {
 	if *listen != "" {
 		addr = *listen
 	}
-	tlsOn := m.Cfg.Server.TLSCert != "" && m.Cfg.Server.TLSKey != ""
+	tlsOn := m.Cfg.Server.TLSCertFile != "" && m.Cfg.Server.TLSKeyFile != ""
 	auditLog, err := audit.Open(dd)
 	if err != nil {
 		return fmt.Errorf("audit log: %w", err)
@@ -607,7 +607,7 @@ func cmdServe(args []string) error {
 	}
 	log.Printf("IANN %s listening on %s://%s (config %s, data %s)", version, scheme, host, *cfg, dd)
 	if tlsOn {
-		err = hs.ListenAndServeTLS(m.Cfg.Server.TLSCert, m.Cfg.Server.TLSKey)
+		err = hs.ListenAndServeTLS(m.Cfg.Server.TLSCertFile, m.Cfg.Server.TLSKeyFile)
 	} else {
 		err = hs.ListenAndServe()
 	}

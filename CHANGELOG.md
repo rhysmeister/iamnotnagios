@@ -8,6 +8,16 @@ user-visible change. Before tagging a release, move them under a heading
 
 ## [Unreleased]
 
+### Deprecated
+
+- Renamed for consistency before 1.0. The old names still work until 2.0; `iann validate`
+  warns about them, and setting both names to different values is an error.
+  - `server.tls_cert` / `server.tls_key` → `server.tls_cert_file` / `server.tls_key_file`
+  - `notifications.smtp.username` → `notifications.smtp.user`
+  - `notifications.smtp.insecure_skip_verify` → `notifications.smtp.insecure`
+- `notifications.smtp.password`, the only secret that can be written in the file: use
+  `password_env`.
+
 ### Added
 
 - **Schedule downtime** on host group and service group pages, for the members you can see.

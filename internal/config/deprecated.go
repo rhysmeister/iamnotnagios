@@ -17,6 +17,45 @@ type Deprecation struct {
 // section lists the same (a test checks).
 var Deprecations = []Deprecation{
 	{Field: "ssh.enable_for_all_hosts", Since: "1.0", Remove: "2.0", Use: "defaults: { connection: ssh }"},
+	{Field: "server.tls_cert", Since: "1.0", Remove: "2.0", Use: "server.tls_cert_file"},
+	{Field: "server.tls_key", Since: "1.0", Remove: "2.0", Use: "server.tls_key_file"},
+	{Field: "notifications.smtp.username", Since: "1.0", Remove: "2.0", Use: "notifications.smtp.user"},
+	{Field: "notifications.smtp.password", Since: "1.0", Remove: "2.0", Use: "notifications.smtp.password_env"},
+	{Field: "notifications.smtp.insecure_skip_verify", Since: "1.0", Remove: "2.0", Use: "notifications.smtp.insecure"},
+}
+
+// renamed moves a deprecated field's value to its new name and warns. Both
+// set to different values is an error; the new name wins.
+func renamed[T comparable](r *resolver, field string, old, cur *T) {
+	var zero T
+	if *old == zero {
+		return
+	}
+	r.deprecated(Source{}, field)
+	switch {
+	case *cur == zero:
+		*cur = *old
+	case *cur != *old:
+		for _, d := range Deprecations {
+			if d.Field == field {
+				r.errf(Source{}, field, "remove "+field, "%s and %s are both set, to different values", field, d.Use)
+			}
+		}
+	}
+	*old = zero
+}
+
+// resolveRenamed applies the 1.0 field renames.
+func (r *resolver) resolveRenamed() {
+	s, m := &r.cfg.Server, &r.cfg.Notifications.SMTP
+	renamed(r, "server.tls_cert", &s.TLSCert, &s.TLSCertFile)
+	renamed(r, "server.tls_key", &s.TLSKey, &s.TLSKeyFile)
+	renamed(r, "notifications.smtp.username", &m.Username, &m.User)
+	renamed(r, "notifications.smtp.insecure_skip_verify", &m.InsecureSkipVerify, &m.Insecure)
+	if m.Password != "" {
+		// Still used (Password is kept), but a secret in the file is warned about.
+		r.deprecated(Source{}, "notifications.smtp.password")
+	}
 }
 
 // deprecated warns that field is in use. It panics for a field missing from

@@ -331,8 +331,8 @@ in full every 30 seconds, and per-object history is short.
       webhook template fields) and what isn't (UI internals, `/api/*` without `v1`).
 - [x] Deprecation policy: deprecated fields warn in `iann validate` for at least one minor release
       before they are removed (in a major).
-- [ ] Review every config field name once before freezing it. Renames are cheap now and
-      expensive after 1.0. *Reviewed; the candidates need a decision: open question 7.*
+- [x] Review every config field name once before freezing it. Renames are cheap now and
+      expensive after 1.0. *Done: four renames and one deprecation (open question 7).*
 - [ ] Bump the collection's `galaxy.yml` to `1.0.0` alongside the release, and publish to Galaxy.
       *At release time (M7.4); publishing needs the maintainer's Galaxy account.*
 
@@ -391,7 +391,7 @@ Decide these before the milestone that needs them starts.
    sign-in event record the TCP peer, which is the proxy when there is one. Add a
    `server.trusted_proxies` list (CIDRs) and honour `X-Forwarded-For` only from those?
    Trusting the header from anyone would let a client forge its address.
-7. **Field names to settle before 1.0 (M7.3):** the review of every YAML field found these
+7. ~~**Field names to settle before 1.0 (M7.3):**~~ *Decided: as suggested below.* The review of every YAML field found these
    inconsistencies. Each rename would keep the old name as a deprecated alias (warned by
    `iann validate`, removed in 2.0), so nobody's configuration breaks:
    - `notifications.smtp.insecure_skip_verify`, where `winrm`, `kubernetes[]` and hosts' `winrm`

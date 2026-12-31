@@ -74,7 +74,7 @@ type NotificationSettings struct {
 
 // Sections, in the order they are written.
 var Sections = []*Section{
-	{Name: "server", Label: "server", Path: []string{"server"}, Type: reflect.TypeFor[config.Server](), Fixed: []string{"listen", "data_dir", "tls_cert", "tls_key"}},
+	{Name: "server", Label: "server", Path: []string{"server"}, Type: reflect.TypeFor[config.Server](), Fixed: []string{"listen", "data_dir", "tls_cert_file", "tls_key_file", "tls_cert", "tls_key"}},
 	{Name: "auth", Label: "sign-in", Path: []string{"auth"}, Type: reflect.TypeFor[config.Auth]()},
 	{Name: "defaults", Label: "defaults", Path: []string{"defaults"}, Type: reflect.TypeFor[config.Defaults]()},
 	{Name: "ssh", Label: "SSH", Path: []string{"ssh"}, Type: reflect.TypeFor[config.SSHGlobal]()},

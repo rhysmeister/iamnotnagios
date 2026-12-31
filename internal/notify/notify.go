@@ -637,7 +637,7 @@ func Send(c config.SMTP, to []string, subject, text, html string) error {
 	fmt.Fprintf(&msg, "--%s\r\nContent-Type: text/html; charset=utf-8\r\n\r\n%s\r\n--%s--\r\n", boundary, html, boundary)
 
 	addr := net.JoinHostPort(c.Host, fmt.Sprint(port))
-	tlsCfg := &tls.Config{ServerName: c.Host, InsecureSkipVerify: c.InsecureSkipVerify}
+	tlsCfg := &tls.Config{ServerName: c.Host, InsecureSkipVerify: c.Insecure}
 	var conn net.Conn
 	var err error
 	d := net.Dialer{Timeout: 15 * time.Second}
@@ -665,8 +665,8 @@ func Send(c config.SMTP, to []string, subject, text, html string) error {
 			return fmt.Errorf("server %s does not support STARTTLS (set tls: none or tls: tls)", addr)
 		}
 	}
-	if c.Username != "" {
-		if err := cl.Auth(smtp.PlainAuth("", c.Username, pw, c.Host)); err != nil {
+	if c.User != "" {
+		if err := cl.Auth(smtp.PlainAuth("", c.User, pw, c.Host)); err != nil {
 			return fmt.Errorf("authentication failed: %w", err)
 		}
 	}
