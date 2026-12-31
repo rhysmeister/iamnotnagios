@@ -2,6 +2,7 @@ package web
 
 import (
 	"net/http"
+	"time"
 
 	"github.com/iann/iann/internal/auth"
 	"github.com/iann/iann/internal/engine"
@@ -39,6 +40,7 @@ func (s *Server) createToken(w http.ResponseWriter, r *http.Request, u *auth.Use
 		return
 	}
 	s.Engine.AddEvent(engine.Event{Type: "system", User: u.Username, Message: "created API token " + t.Name})
+	auditAs(r, "", t.Name, "expires "+map[bool]string{true: "never", false: t.Expires.Format(time.RFC3339)}[t.Expires.IsZero()])
 	writeJSON(w, map[string]any{"token": secret, "info": t})
 }
 

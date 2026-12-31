@@ -565,6 +565,7 @@ func (s *Server) hostsRegister(w http.ResponseWriter, r *http.Request, u *auth.U
 		s.Engine.AddEvent(engine.Event{Type: "config", Host: reg.Name, Env: nm.Hosts[reg.Name].Environment, User: u.Username,
 			Message: fmt.Sprintf("host %s registered with the host wizard (%d services)", reg.Name, results[i].Services)})
 	}
+	auditAs(r, "", keyList(added), fmt.Sprintf("%d of %d added", len(added), len(regs)))
 	writeJSON(w, map[string]any{"ok": len(added) == len(regs), "results": results, "added": added, "file": s.hostsFile()})
 }
 

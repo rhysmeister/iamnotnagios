@@ -238,11 +238,11 @@ subscriptions:
 
 ### 4.3 Audit log · P1
 
-- [ ] Add an append-only `data/audit.log` (JSON lines) that records: config changes (UI, API or
+- [x] Add an append-only `data/audit.log` (JSON lines) that records: config changes (UI, API or
       Ansible, with a diff summary), acks, downtimes, rechecks, user, role and token changes,
       logins (successful and failed, local and OIDC) and SSH host-key approvals.
-- [ ] Each entry records the user, the auth method (session, token name or OIDC) and the source IP.
-- [ ] Add an Audit page for admins with filters, plus `GET /api/v1/audit`. Rotate by size.
+- [x] Each entry records the user, the auth method (session, token name or OIDC) and the source IP.
+- [x] Add an Audit page for admins with filters, plus `GET /api/v1/audit`. Rotate by size.
 
 ---
 
@@ -368,3 +368,7 @@ Decide these before the milestone that needs them starts.
    Is it exposed through `/api/v1/config` and Ansible, or is it file-only? A schema version is
    only useful once there is a first incompatible change to the YAML, which the 1.0 field review
    (M7.3) will tell us.
+6. **Client IP behind a reverse proxy (M4.3):** the audit log, the login rate limiter and the
+   sign-in event record the TCP peer, which is the proxy when there is one. Add a
+   `server.trusted_proxies` list (CIDRs) and honour `X-Forwarded-For` only from those?
+   Trusting the header from anyone would let a client forge its address.

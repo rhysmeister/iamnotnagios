@@ -1,6 +1,7 @@
 package web
 
 import (
+	"fmt"
 	"net/http"
 	"strconv"
 	"strings"
@@ -103,6 +104,7 @@ func (s *Server) addDowntime(w http.ResponseWriter, r *http.Request, u *auth.Use
 		httpErr(w, http.StatusBadRequest, err.Error())
 		return
 	}
+	auditAs(r, "", keyList(en.Keys), fmt.Sprintf("%s → %s %s", en.Start.Format(time.RFC3339), en.End.Format(time.RFC3339), en.Comment))
 	writeJSON(w, en)
 }
 

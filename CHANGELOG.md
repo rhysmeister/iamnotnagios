@@ -27,6 +27,12 @@ user-visible change. Before tagging a release, move them under a heading
   still there when the downtime ends is notified then. Operators and admins can schedule
   downtimes (new `downtime` permission).
 - The binary embeds the time zone database, so time zones work in minimal images.
+- **Audit log**: every request that changes something (configuration through the UI, API or
+  Ansible, acks, comments, downtimes, rechecks, users, roles, tokens, SSH host keys, host
+  registration) and every sign-in (password or OIDC, successful or not) and sign-out is recorded
+  in `data/audit.log`, with the user, auth method, IP, target, a summary and the result. It is
+  rotated at 10 MiB (5 files). Admins read it on the new Audit log page or with
+  `GET /api/v1/audit`.
 - **Prometheus `/metrics`**: check states and flags, durations, perfdata with warn, crit,
   min and max, and internals (scheduler lag, queue, workers, notifications by channel, config
   reloads, SSH connections). Needs an API token unless `server.metrics.public: true`;

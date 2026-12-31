@@ -323,6 +323,18 @@
     ${label(135, 170, 'no history kept in IANN', 'd-note')}${label(480, 170, 'history and alert rules', 'd-note')}${label(825, 170, 'graphs, from perfdata', 'd-note')}`,
   'Prometheus pulls from IANN; Grafana reads from Prometheus. IANN keeps no time series of its own.');
 
+  const dAudit = svg(960, 260, `
+    ${box(20, 20, 220, 56, 'Web UI', ['session'], C.acc)}
+    ${box(20, 100, 220, 56, 'API · Ansible · scripts', ['token:NAME'], C.vio)}
+    ${box(20, 180, 220, 56, 'Sign-in', ['password · oidc'], C.warn)}
+    ${box(360, 90, 230, 76, 'Every change', ['who · how · from where', 'what · result'], C.ok)}
+    ${box(710, 20, 230, 56, 'data/audit.log', ['JSON lines · 10 MiB × 5'], C.acc)}
+    ${box(710, 100, 230, 56, 'Audit log page', ['admins · filters'], C.ok)}
+    ${box(710, 180, 230, 56, 'GET /api/v1/audit', ['or tail the file to a SIEM'], C.vio)}
+    ${arrow('M242 48 C300 48 300 112 358 112', { col: 'acc', flow: true })}${arrow('M242 128 L358 128', { col: 'vio', flow: true })}${arrow('M242 208 C300 208 300 144 358 144', { col: 'warn', flow: true })}
+    ${arrow('M592 112 C650 112 650 48 708 48', { col: 'ok', flow: true })}${line(825, 76, 825, 98, { col: 'acc' })}${line(825, 156, 825, 178, { col: 'acc' })}`,
+  'Everything that changes something is recorded, whichever way it came in, with the outcome. Reading is not.');
+
   const dFlap = svg(960, 250, `
     <rect x="330" y="22" width="320" height="168" rx="12" class="d-window"/>${label(490, 44, 'flapping: state changes are not notified')}
     <path class="d-arrow" d="M60 190 L900 190" style="stroke:var(--text3)"/>
@@ -1180,7 +1192,7 @@ services:
         ['Schedule and end downtimes (not the ones in the configuration)', '', '✓', '✓'],
         ['Test SSH connections, view configuration', '', '✓', '✓'],
         ['Approve host keys, install SSH keys', '', '', '✓'],
-        ['Reload config, send test emails and webhooks, manage users', '', '', '✓'],
+        ['Reload config, send test emails and webhooks, manage users, read the audit log', '', '', '✓'],
         ['Add, test and remove Kubernetes clusters', '', '', '✓'],
         ['Discover, register and remove hosts with the host wizard', '', '', '✓'],
         ['Add, change and delete host groups, services and service groups in the UI', '', '', '✓'],
@@ -1455,6 +1467,28 @@ scrape_configs:
       <h3>Grafana</h3>
       <p>Import <code>contrib/grafana/iann-dashboard.json</code> and pick your Prometheus data source. It shows IANN's health, counts by state, a table of problems, a perfdata graph you filter by environment, host, service and label, check durations, scheduler lag, the queue and notifications.</p>
       <p>Some useful queries: problems nobody is handling, <code>(iann_check_state &gt; 0) unless on(key) (iann_check_acknowledged == 1 or iann_check_in_downtime == 1)</code>; disk usage as a share of its critical threshold, <code>iann_perfdata{service="disk"} / on(key, label) iann_perfdata_crit</code>.</p>` },
+    { id: 'audit', title: 'Audit log', html: `
+      <p>IANN records every request that changes something, whether it succeeded or not, in an append-only audit log. Reading pages and the API is not recorded. Admins see it under <b>Audit log</b> in the sidebar.</p>
+      ${dAudit}
+      ${table(['Field', 'What'], [
+        ['<code>time</code>', 'When, in UTC'],
+        ['<code>user</code>', 'Who. For a failed sign-in, the user name that was tried'],
+        ['<code>auth</code>', 'How: <code>password</code> or <code>oidc</code> for sign-ins, <code>session</code> for the web UI, <code>token:NAME</code> for the API (so changes made by Ansible show as <code>token:ansible</code>, or whatever you named its token)'],
+        ['<code>ip</code>', 'The client\'s address, as IANN sees it. Behind a reverse proxy, that is the proxy'],
+        ['<code>action</code>', 'What was done (see below)'],
+        ['<code>target</code>', 'What it was done to: <code>hosts/web01</code>, <code>settings/notifications</code>, check keys, a user, a token or a host:port'],
+        ['<code>detail</code>', 'A summary: the fields a configuration change touched (<code>created</code>, <code>changed: address, groups</code>), an ack\'s comment and expiry, a role change, a key fingerprint. For a failure, the error. Never a password or a secret'],
+        ['<code>status</code>, <code>ok</code>', 'The HTTP status, and whether it worked. Refusals (403) are recorded too'],
+      ])}
+      <p>Actions: <code>login</code>, <code>logout</code>; <code>config.put</code>, <code>config.delete</code>, <code>config.reload</code> (UI, API and Ansible); <code>ack</code>, <code>unack</code>, <code>comment</code>, <code>delete_comment</code>, <code>recheck</code>, <code>check.run</code>; <code>downtime.add</code>, <code>downtime.remove</code>; <code>user.create</code>, <code>user.update</code>, <code>user.delete</code>, <code>user.reset_password</code>, <code>user.set_password</code>, <code>password.change</code>, <code>profile.update</code>, <code>subscriptions.update</code>; <code>token.create</code>, <code>token.revoke</code>; <code>ssh.approve</code>, <code>ssh.reject</code>, <code>ssh.forget</code>, <code>ssh.install_key</code>, <code>connection.diagnose</code>; <code>hosts.discover</code>, <code>hosts.register</code>, <code>hosts.remove</code>; <code>k8s.add</code>, <code>k8s.remove</code>, <code>k8s.test</code>; <code>notifications.test</code>.</p>
+      <h3>The file</h3>
+      <p>The log is <code>data/audit.log</code>: one JSON object per line, readable only by IANN's user. At 10 MiB it moves to <code>audit.log.1</code>, and so on up to <code>audit.log.5</code>; the oldest is deleted. To keep it longer or ship it to a SIEM, tail the file with your log shipper.</p>
+      <h3>The API</h3>
+      <p><code>GET /api/v1/audit</code> needs an admin. It returns entries newest first, filtered by <code>user</code>, <code>action</code> (exact, or a prefix ending in a dot such as <code>config.</code>), <code>q</code> (text anywhere), <code>since</code> and <code>until</code> (RFC 3339, or back from now: <code>24h</code>, <code>7d</code>), <code>failed=1</code> and <code>limit</code> (default 200, at most 5000).</p>
+      ${code(`
+curl -s -H "Authorization: Bearer $IANN_TOKEN" \\
+  "https://iann.example.com/api/v1/audit?action=config.&since=7d"
+`)}` },
     { id: 'troubleshooting', title: 'Troubleshooting', html: `
       <p>Every failed check is classified. The error kind appears as a red tag next to the check, with a hint about what to do.</p>
       ${table(['Error kind', 'Meaning', 'Usual fix'], [
@@ -1496,6 +1530,7 @@ scrape_configs:
         ['<code>users.json</code>', 'Local accounts, roles, password hashes, personal subscriptions'],
         ['<code>sessions.json</code>', 'Signed-in browsers (hashed)'],
         ['<code>tokens.json</code>', 'API tokens (hashed)'],
+        ['<code>audit.log</code>', 'The audit log (JSON lines; <code>audit.log.1</code>…<code>.5</code> are older)'],
         ['<code>state.json</code>', 'Check states, history and the event log'],
         ['<code>downtimes.json</code>', 'Ad-hoc downtimes (the UI, the API and <code>iann downtime</code>)'],
       ])}

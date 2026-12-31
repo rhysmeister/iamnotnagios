@@ -20,6 +20,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/iann/iann/internal/audit"
 	"github.com/iann/iann/internal/auth"
 	"github.com/iann/iann/internal/config"
 	"github.com/iann/iann/internal/downtime"
@@ -43,6 +44,8 @@ type Server struct {
 	Notifier *notify.Notifier
 	Secure   bool
 	Version  string
+	Audit    *audit.Log // nil: nothing is audited
+	routes   []string   // patterns of authenticated routes (tests)
 	// OIDCClient talks to the identity provider (tests replace it).
 	OIDCClient *http.Client
 
@@ -78,9 +81,15 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("GET /metrics", s.metrics)
 
 	h := func(pattern string, act auth.Action, fn func(http.ResponseWriter, *http.Request, *auth.User)) {
-		mux.Handle(pattern, s.authed(act, fn))
+		s.routes = append(s.routes, pattern)
+		var hd http.Handler = s.authed(act, fn)
+		if !strings.HasPrefix(pattern, "GET ") {
+			hd = s.audited(pattern, hd) // everything that changes something
+		}
+		mux.Handle(pattern, hd)
 	}
 	h("GET /api/me", auth.ActView, s.me)
+	h("GET /api/v1/audit", auth.ActManageUsers, s.auditLog)
 	h("POST /api/me/password", "", s.changePassword)
 	h("PUT /api/me/profile", auth.ActView, s.updateProfile)
 	h("GET /api/me/subscriptions", auth.ActView, s.getSubs)
@@ -208,6 +217,9 @@ func (s *Server) authed(act auth.Action, fn func(http.ResponseWriter, *http.Requ
 				return
 			}
 			r = r.WithContext(context.WithValue(r.Context(), tokenKey{}, tok))
+			if n := noteOf(r); n != nil {
+				n.user, n.auth = u.Username, "token:"+tok.Name
+			}
 		} else {
 			c, err := r.Cookie(cookieName)
 			if err != nil {
@@ -218,6 +230,9 @@ func (s *Server) authed(act auth.Action, fn func(http.ResponseWriter, *http.Requ
 			if u, ok = s.Users.Lookup(c.Value); !ok {
 				httpErr(w, http.StatusUnauthorized, "session expired")
 				return
+			}
+			if n := noteOf(r); n != nil {
+				n.user, n.auth = u.Username, "session"
 			}
 		}
 		if u.MustChangePW && act != "" && r.URL.Path != "/api/me" {
@@ -309,6 +324,7 @@ func (s *Server) login(w http.ResponseWriter, r *http.Request) {
 	}
 	ip := clientIP(r)
 	if !s.limiter.Allow(ip) || !s.limiter.Allow("u:"+req.Username) {
+		s.audit(audit.Entry{User: req.Username, Auth: "password", IP: ip, Action: "login", Detail: "refused: too many failed attempts", Status: http.StatusTooManyRequests})
 		httpErr(w, http.StatusTooManyRequests, "too many failed attempts, try again in a few minutes")
 		return
 	}
@@ -317,6 +333,7 @@ func (s *Server) login(w http.ResponseWriter, r *http.Request) {
 		s.limiter.Fail(ip)
 		s.limiter.Fail("u:" + req.Username)
 		log.Printf("auth: failed login for %q from %s", req.Username, ip)
+		s.audit(audit.Entry{User: req.Username, Auth: "password", IP: ip, Action: "login", Detail: err.Error(), Status: http.StatusUnauthorized})
 		time.Sleep(300 * time.Millisecond)
 		httpErr(w, http.StatusUnauthorized, err.Error())
 		return
@@ -327,11 +344,15 @@ func (s *Server) login(w http.ResponseWriter, r *http.Request) {
 	http.SetCookie(w, &http.Cookie{Name: cookieName, Value: tok, Path: "/", HttpOnly: true, Secure: s.Secure,
 		SameSite: http.SameSiteStrictMode, MaxAge: int(s.Users.TTL.Seconds())})
 	s.Engine.AddEvent(engine.Event{Type: "system", User: u.Username, Message: "logged in from " + ip})
+	s.audit(audit.Entry{User: u.Username, Auth: "password", IP: ip, Action: "login", Status: http.StatusOK, OK: true})
 	writeJSON(w, s.meDoc(&u))
 }
 
 func (s *Server) logout(w http.ResponseWriter, r *http.Request) {
 	if c, err := r.Cookie(cookieName); err == nil {
+		if u, ok := s.Users.Lookup(c.Value); ok {
+			s.audit(audit.Entry{User: u.Username, Auth: "session", IP: clientIP(r), Action: "logout", Status: http.StatusOK, OK: true})
+		}
 		s.Users.EndSession(c.Value)
 	}
 	http.SetCookie(w, &http.Cookie{Name: cookieName, Value: "", Path: "/", MaxAge: -1, HttpOnly: true, Secure: s.Secure, SameSite: http.SameSiteStrictMode})
@@ -675,6 +696,23 @@ func (s *Server) action(w http.ResponseWriter, r *http.Request, u *auth.User) {
 			keys = append(keys, k)
 		}
 	}
+	detail := req.Comment
+	if req.Expires != "" {
+		detail = strings.TrimPrefix(detail+"; for "+req.Expires, "; ")
+	}
+	if req.Action == "delete_comment" {
+		detail = "comment " + req.ID
+	}
+	if req.Filter != nil {
+		detail = strings.TrimPrefix(detail+fmt.Sprintf("; by filter, %d matched", len(keys)), "; ")
+	}
+	if req.Action != "" {
+		target := keys
+		if len(target) == 0 {
+			target = req.Keys // what was asked for, though none matched
+		}
+		auditAs(r, req.Action, keyList(target), detail)
+	}
 	if len(keys) == 0 {
 		httpErr(w, http.StatusNotFound, "no matching objects")
 		return
@@ -918,6 +956,7 @@ func (s *Server) sshApprove(w http.ResponseWriter, r *http.Request, u *auth.User
 		return
 	}
 	s.Engine.AddEvent(engine.Event{Type: "ssh", User: u.Username, Message: fmt.Sprintf("approved SSH host key %s for %s", req.Fingerprint, req.HostPort)})
+	auditAs(r, "", req.HostPort, req.Fingerprint)
 	s.Engine.RecheckHostPort(req.HostPort)
 	writeJSON(w, map[string]bool{"ok": true})
 }
@@ -1063,6 +1102,7 @@ func (s *Server) createUser(w http.ResponseWriter, r *http.Request, u *auth.User
 		return
 	}
 	s.Engine.AddEvent(engine.Event{Type: "system", User: u.Username, Message: fmt.Sprintf("created user %s (%s)", req.Username, req.Role)})
+	auditAs(r, "", req.Username, fmt.Sprintf("role %s", req.Role))
 	resp := map[string]any{"ok": true}
 	if generated {
 		resp["password"] = pw
@@ -1077,10 +1117,24 @@ func (s *Server) updateUser(w http.ResponseWriter, r *http.Request, u *auth.User
 		httpErr(w, http.StatusBadRequest, "bad request")
 		return
 	}
+	var changes []string
 	err := s.Users.Update(name, func(x *auth.User) error {
+		if x.Role != req.Role {
+			changes = append(changes, fmt.Sprintf("role %s → %s", x.Role, req.Role))
+		}
+		if strings.Join(x.Environments, ",") != strings.Join(req.Environments, ",") {
+			changes = append(changes, fmt.Sprintf("environments [%s] → [%s]", strings.Join(x.Environments, ", "), strings.Join(req.Environments, ", ")))
+		}
+		if x.Disabled != req.Disabled {
+			changes = append(changes, map[bool]string{true: "disabled", false: "enabled"}[req.Disabled])
+		}
+		if x.Name != req.Name || x.Email != req.Email {
+			changes = append(changes, "name or email")
+		}
 		x.Name, x.Email, x.Role, x.Environments, x.Disabled = req.Name, req.Email, req.Role, req.Environments, req.Disabled
 		return nil
 	})
+	auditAs(r, "", "", strings.Join(changes, "; "))
 	if err != nil {
 		httpErr(w, http.StatusBadRequest, err.Error())
 		return
