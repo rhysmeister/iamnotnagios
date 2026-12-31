@@ -19,6 +19,7 @@ server:
   # tls_key:  /etc/iann/tls.key
   # workers: 32               # concurrent checks
   # session_ttl: 12h
+  # metrics: { public: false } # GET /metrics for Prometheus; needs an API token unless public
   # heartbeat:                # ping a dead man's switch (healthchecks.io, Cronitor…) while healthy
   #   url_env: IANN_HEARTBEAT_URL
   #   every: 1m

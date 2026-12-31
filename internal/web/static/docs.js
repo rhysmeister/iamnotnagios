@@ -314,6 +314,15 @@
     ${label(880, 132, 'no ping? it alerts', 'd-note')}`,
   'IANN watches itself three ways: a service that alerts like any check, a health endpoint for whatever sits in front of it, and a heartbeat that stops when IANN stops.');
 
+  const dMetrics = svg(960, 200, `
+    ${box(20, 60, 230, 80, 'IANN', ['GET /metrics', 'states · perfdata · internals'], C.acc)}
+    ${box(365, 60, 230, 80, 'Prometheus', ['scrapes every 30s', 'with an API token'], C.warn)}
+    ${box(710, 60, 230, 80, 'Grafana', ['contrib/grafana/', 'iann-dashboard.json'], C.ok)}
+    ${arrow('M363 100 L252 100', { col: 'warn', flow: true })}${label(308, 88, 'pull', 'd-note')}
+    ${arrow('M708 100 L597 100', { col: 'ok', flow: true })}${label(652, 88, 'PromQL', 'd-note')}
+    ${label(135, 170, 'no history kept in IANN', 'd-note')}${label(480, 170, 'history and alert rules', 'd-note')}${label(825, 170, 'graphs, from perfdata', 'd-note')}`,
+  'Prometheus pulls from IANN; Grafana reads from Prometheus. IANN keeps no time series of its own.');
+
   const dFlap = svg(960, 250, `
     <rect x="330" y="22" width="320" height="168" rx="12" class="d-window"/>${label(490, 44, 'flapping: state changes are not notified')}
     <path class="d-arrow" d="M60 190 L900 190" style="stroke:var(--text3)"/>
@@ -1409,6 +1418,43 @@ server:
     every: 1m
 `)}
       <p>The event log records when pings start failing and when they work again (not every ping), and when they are held back because IANN is unhealthy. The URL is never logged.</p>` },
+    { id: 'metrics', title: 'Prometheus metrics', html: `
+      <p><code>GET /metrics</code> serves every check's state and performance data, plus IANN's own internals, in the Prometheus text format. Prometheus keeps the history and Grafana draws the graphs. Any plugin that prints perfdata becomes a graph, with no time-series database in IANN.</p>
+      ${dMetrics}
+      <h3>Scraping</h3>
+      <p>The endpoint needs an API token for a user with the <b>view</b> permission. A viewer restricted to some environments sees only those. Create a user such as <code>prometheus</code> with the viewer role, give it a token (<b>Users</b> → <b>API tokens</b>), and save the token in a file Prometheus can read:</p>
+      ${code(`
+scrape_configs:
+  - job_name: iann
+    metrics_path: /metrics
+    scheme: https
+    authorization:
+      credentials_file: /etc/prometheus/iann.token
+    static_configs:
+      - targets: ['iann.example.com:8080']
+`)}
+      <p>On a trusted network, <code>server.metrics.public: true</code> serves the endpoint without a token, and then it shows every environment. <code>server.metrics.enabled: false</code> turns it off (404).</p>
+      <h3>What is exported</h3>
+      ${table(['Metric', 'Labels', 'Value'], [
+        ['<code>iann_check_state</code>', 'key, host, service, env, kind', '0 OK, 1 WARNING, 2 CRITICAL, 3 UNKNOWN. Pending checks are left out'],
+        ['<code>iann_check_hard</code>', '〃', '1 when the state is HARD, 0 while SOFT'],
+        ['<code>iann_check_acknowledged</code><br><code>iann_check_in_downtime</code><br><code>iann_check_flapping</code><br><code>iann_check_unreachable</code>', '〃', '1 or 0. Unreachable includes a dependency being down'],
+        ['<code>iann_check_duration_seconds</code>', '〃', 'How long the last run took'],
+        ['<code>iann_check_last_run_timestamp_seconds</code>', '〃', 'When it last ran (Unix time)'],
+        ['<code>iann_perfdata</code>', 'key, host, service, env, label, uom', 'Each perfdata value, in its own unit'],
+        ['<code>iann_perfdata_warn</code><br><code>_crit</code><br><code>_min</code><br><code>_max</code>', '〃', 'Its thresholds and bounds. A threshold appears only when it is one number (<code>80</code><br><code>80:</code><br><code>~:80</code>), not a range such as <code>10:20</code>'],
+        ['<code>iann_healthy</code>', '', '1 when <code>GET /api/health</code> would say OK'],
+        ['<code>iann_checks</code><br><code>iann_checks_overdue</code><br><code>iann_scheduler_lag_seconds</code>', '', 'See Monitoring IANN itself'],
+        ['<code>iann_queue_depth</code><br><code>iann_queue_capacity</code><br><code>iann_workers</code><br><code>iann_workers_busy</code>', '', 'The work queue and workers'],
+        ['<code>iann_notifications_total</code>', 'channel, result', 'Deliveries since start: channel <code>email</code> or <code>webhook NAME</code>, result <code>sent</code> or <code>failed</code>'],
+        ['<code>iann_config_reloads_total</code>', 'result', 'Configuration loads: <code>ok</code> or <code>failed</code>'],
+        ['<code>iann_config_errors</code>', '', 'Errors in the configuration on disk'],
+        ['<code>iann_ssh_connections</code>', '', 'Open pooled SSH connections'],
+        ['<code>iann_build_info</code><br><code>iann_start_time_seconds</code>', 'version', 'Version, and when IANN started'],
+      ])}
+      <h3>Grafana</h3>
+      <p>Import <code>contrib/grafana/iann-dashboard.json</code> and pick your Prometheus data source. It shows IANN's health, counts by state, a table of problems, a perfdata graph you filter by environment, host, service and label, check durations, scheduler lag, the queue and notifications.</p>
+      <p>Some useful queries: problems nobody is handling, <code>(iann_check_state &gt; 0) unless on(key) (iann_check_acknowledged == 1 or iann_check_in_downtime == 1)</code>; disk usage as a share of its critical threshold, <code>iann_perfdata{service="disk"} / on(key, label) iann_perfdata_crit</code>.</p>` },
     { id: 'troubleshooting', title: 'Troubleshooting', html: `
       <p>Every failed check is classified. The error kind appears as a red tag next to the check, with a hint about what to do.</p>
       ${table(['Error kind', 'Meaning', 'Usual fix'], [
@@ -1455,7 +1501,7 @@ server:
       ])}
       <p>When a new IANN finds a file in an older format, it first copies it to <code>NAME.vN.bak</code> (<code>N</code> is the old version), then upgrades it. A file written by a <b>newer</b> IANN is never touched: IANN refuses to start and says which file and versions are involved. To go back to an older IANN after an upgrade, stop IANN and put the <code>.bak</code> files back. Changes made since the upgrade are lost. The YAML IANN writes (<code>objects.yaml</code>, <code>hosts.yaml</code>, <code>kubernetes.yaml</code>) and the <code>ssh/</code> directory are not versioned. What changed in each release is in <code>CHANGELOG.md</code>.</p>` },
     { id: 'reference', title: 'Configuration reference', html: `
-      <h3>server</h3>${ref([['listen', 'string', ':8080', 'Address for the web UI'], ['data_dir', 'path', './data', 'State, users and keys (relative to the config file), and the configuration IANN writes itself: <code>kubernetes.yaml</code> (Add cluster), <code>hosts.yaml</code> (host wizard) and <code>objects.yaml</code> (groups and services added in the UI)'], ['title', 'string', 'IANN', 'UI and email title'], ['base_url', 'url', '', 'Used for links in emails'], ['tls_cert / tls_key', 'path', '', 'Serve HTTPS directly'], ['workers', 'int', '32', 'Checks run in parallel'], ['session_ttl', 'duration', '12h', 'Login session lifetime'], ['theme', 'string', 'system', 'Default UI theme: system, dark, light, fjord, sand, phosphor, contrast or a custom ID'], ['theme_css', 'path', '', 'CSS file with your own themes (relative to the config file)'], ['self_check', 'bool', 'true', 'The iann-health service (see Monitoring IANN itself)'], ['heartbeat', 'map', '', 'url or url_env, every (default 1m): ping a dead man\'s switch while IANN is healthy']])}
+      <h3>server</h3>${ref([['listen', 'string', ':8080', 'Address for the web UI'], ['data_dir', 'path', './data', 'State, users and keys (relative to the config file), and the configuration IANN writes itself: <code>kubernetes.yaml</code> (Add cluster), <code>hosts.yaml</code> (host wizard) and <code>objects.yaml</code> (groups and services added in the UI)'], ['title', 'string', 'IANN', 'UI and email title'], ['base_url', 'url', '', 'Used for links in emails'], ['tls_cert / tls_key', 'path', '', 'Serve HTTPS directly'], ['workers', 'int', '32', 'Checks run in parallel'], ['session_ttl', 'duration', '12h', 'Login session lifetime'], ['theme', 'string', 'system', 'Default UI theme: system, dark, light, fjord, sand, phosphor, contrast or a custom ID'], ['theme_css', 'path', '', 'CSS file with your own themes (relative to the config file)'], ['self_check', 'bool', 'true', 'The iann-health service (see Monitoring IANN itself)'], ['heartbeat', 'map', '', 'url or url_env, every (default 1m): ping a dead man\'s switch while IANN is healthy'], ['metrics', 'map', 'enabled', 'enabled (default true), public (default false: needs an API token). See Prometheus metrics']])}
       <h3>auth.oidc</h3>${ref([['issuer', 'url', '', 'Identity provider (https; http only for localhost)'], ['client_id', 'string', '', 'IANN\'s client ID at the provider'], ['client_secret_env / client_secret', 'string', '', 'Environment variable holding the secret (preferred), or the secret. Neither: a public client (PKCE only)'], ['redirect_url', 'url', 'base_url + /api/oidc/callback', 'Callback registered at the provider; the path must be /api/oidc/callback'], ['scopes', 'list', 'openid profile email', 'openid is always added'], ['label', 'string', 'Sign in with SSO', 'Button text'], ['username_claim', 'string', 'preferred_username', 'Claim for the IANN username (email if missing)'], ['groups_claim', 'string', 'groups', 'Claim with the groups; a dotted path works (realm_access.roles)'], ['roles', 'map', '', 'admin / operator / viewer → groups ("*" = everyone). Set: the role follows the groups at each sign-in'], ['default_role', 'string', '', 'Role for people in no listed group; empty refuses them']])}
       <h3>defaults</h3>${ref([['interval', 'duration', '60s', 'Normal check interval'], ['retry_interval', 'duration', '15s', 'Interval while SOFT'], ['max_attempts', 'int', '3', 'Failures before HARD'], ['timeout', 'duration', '30s', 'Per-check timeout'], ['environment', 'string', 'prod (starter) / default', 'For objects that don\'t name one'], ['host_check', 'string', 'host-alive', 'Check for hosts; "none" disables it'], ['connection', 'enum', 'local', 'Connection of hosts that name none and have no connection block: ssh | docker | kubectl | winrm | local (see Connections)'], ['flap_detection', 'bool', 'true', 'Pause the alerts of checks whose results keep changing state (see Flapping)'], ['flap_threshold_high', '%', '20', 'Share of state changes in the last 21 results that starts flapping'], ['flap_threshold_low', '%', '5', 'Share below which flapping stops; lower than flap_threshold_high']])}
       <h3>ssh</h3>${ref([['user', 'string', 'iann', 'Default SSH user'], ['port', 'int', '22', ''], ['key_file', 'path', '', 'Extra private key'], ['password_env', 'string', '', 'Env var holding a password'], ['use_agent', 'bool', 'true', 'Use ssh-agent keys'], ['host_key_policy', 'enum', 'tofu', 'tofu | prompt | strict | insecure'], ['enable_for_all_hosts', 'bool', 'false', 'Deprecated: use defaults.connection: ssh'], ['connect_timeout', 'duration', '10s', '']])}

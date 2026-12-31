@@ -131,6 +131,13 @@ func (m *Manager) SetConfig(c config.SSHGlobal) {
 	m.mu.Unlock()
 }
 
+// Connections is how many SSH connections are open (pooled).
+func (m *Manager) Connections() int {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	return len(m.clients)
+}
+
 // PublicKey returns IANN's public key in authorized_keys format.
 func (m *Manager) PublicKey() string { return m.pubLine }
 

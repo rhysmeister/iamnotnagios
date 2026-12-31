@@ -27,6 +27,10 @@ user-visible change. Before tagging a release, move them under a heading
   still there when the downtime ends is notified then. Operators and admins can schedule
   downtimes (new `downtime` permission).
 - The binary embeds the time zone database, so time zones work in minimal images.
+- **Prometheus `/metrics`**: check states and flags, durations, perfdata with warn, crit,
+  min and max, and internals (scheduler lag, queue, workers, notifications by channel, config
+  reloads, SSH connections). Needs an API token unless `server.metrics.public: true`;
+  `server.metrics.enabled: false` turns it off. A Grafana dashboard ships in `contrib/grafana/`.
 - **Self-monitoring**: a built-in `iann-health` service (on by default, `server.self_check`)
   goes CRITICAL when checks are more than 3× their interval late, three notification deliveries
   in a row fail, or the state can't be saved, and WARNING on configuration errors or a nearly full

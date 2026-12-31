@@ -62,8 +62,19 @@ type Server struct {
 	SelfCheck *bool `yaml:"self_check"`
 	// Heartbeat pings a dead man's switch while IANN is healthy.
 	Heartbeat *Heartbeat `yaml:"heartbeat"`
-	Src       Source     `yaml:"-"`
+	// Metrics is GET /metrics, in the Prometheus text format.
+	Metrics Metrics `yaml:"metrics"`
+	Src     Source  `yaml:"-"`
 }
+
+// Metrics configures GET /metrics.
+type Metrics struct {
+	Enabled *bool `yaml:"enabled"` // default true
+	Public  bool  `yaml:"public"`  // no token needed (every environment is shown)
+}
+
+// On reports whether /metrics is served.
+func (m Metrics) On() bool { return m.Enabled == nil || *m.Enabled }
 
 // Heartbeat is an outbound ping to a dead man's switch (healthchecks.io,
 // Cronitor, a PagerDuty or Opsgenie heartbeat): it is sent every Every
