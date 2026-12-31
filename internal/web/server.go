@@ -26,6 +26,7 @@ import (
 	"github.com/iann/iann/internal/downtime"
 	"github.com/iann/iann/internal/engine"
 	"github.com/iann/iann/internal/notify"
+	"github.com/iann/iann/internal/ping"
 	"github.com/iann/iann/internal/sshx"
 	"github.com/iann/iann/internal/status"
 	"github.com/iann/iann/internal/themes"
@@ -45,7 +46,8 @@ type Server struct {
 	Secure   bool
 	Version  string
 	Audit    *audit.Log // nil: nothing is audited
-	routes   []string   // patterns of authenticated routes (tests)
+	Pings    *ping.Store
+	routes   []string // patterns of authenticated routes (tests)
 	// OIDCClient talks to the identity provider (tests replace it).
 	OIDCClient *http.Client
 
@@ -79,6 +81,9 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("GET "+config.OIDCCallbackPath, s.oidcCallback)
 	mux.HandleFunc("GET /api/health", s.health)
 	mux.HandleFunc("GET /metrics", s.metrics)
+	for _, p := range []string{"GET /api/v1/ping/{secret}", "POST /api/v1/ping/{secret}", "GET /api/v1/ping/{secret}/{status}", "POST /api/v1/ping/{secret}/{status}"} {
+		mux.HandleFunc(p, s.pingResult) // the secret in the URL is the credential
+	}
 
 	h := func(pattern string, act auth.Action, fn func(http.ResponseWriter, *http.Request, *auth.User)) {
 		s.routes = append(s.routes, pattern)
@@ -99,6 +104,9 @@ func (s *Server) Handler() http.Handler {
 	h("GET /api/events", auth.ActView, s.events)
 	h("POST /api/action", auth.ActView, s.action)
 	h("POST /api/v1/results", auth.ActRecheck, s.submitResults)
+	h("GET /api/v1/ping-urls", auth.ActView, s.pingURLs)
+	h("POST /api/v1/ping-urls", auth.ActRecheck, s.createPingURL)
+	h("DELETE /api/v1/ping-urls/{id}", auth.ActRecheck, s.removePingURL)
 	h("GET /api/downtimes", auth.ActView, s.listDowntimes)
 	h("POST /api/downtimes", auth.ActDowntime, s.addDowntime)
 	h("DELETE /api/downtimes/{id}", auth.ActDowntime, s.removeDowntime)
@@ -191,7 +199,8 @@ func (s *Server) secure(next http.Handler) http.Handler {
 			// Custom header cannot be sent cross-origin without a CORS preflight, which we never grant.
 			// API clients authenticate with a bearer token instead of a cookie: a
 			// browser never sends one on its own, so there is nothing to forge.
-			if r.Header.Get("X-IANN") != "1" && bearer(r) == "" {
+			// Ping URLs carry their own secret and use no cookie: nothing to forge.
+			if r.Header.Get("X-IANN") != "1" && bearer(r) == "" && !strings.HasPrefix(r.URL.Path, "/api/v1/ping/") {
 				httpErr(w, http.StatusForbidden, "missing X-IANN header (CSRF protection)")
 				return
 			}

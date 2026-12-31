@@ -336,9 +336,9 @@
   'Everything that changes something is recorded, whichever way it came in, with the outcome. Reading is not.');
 
   const dPassive = svg(960, 250, `
-    ${box(20, 20, 230, 60, 'Cron job · backup', ['iann submit db01/backup OK …'], C.acc)}
+    ${box(20, 20, 230, 60, 'Cron job · backup', ['iann submit … or curl its ping URL'], C.acc)}
     ${box(20, 100, 230, 60, 'Any script', ['POST /api/v1/results'], C.vio)}
-    ${box(20, 180, 230, 50, 'Token', ['results:write'], C.warn)}
+    ${box(20, 180, 230, 50, 'Token or ping URL', ['results:write · one service'], C.warn)}
     ${box(360, 60, 240, 90, 'db01/nightly-backup', ['passive: true', 'freshness: 26h'], C.ok)}
     ${box(710, 20, 230, 60, 'Result → state', ['SOFT/HARD, notifications,', 'acks, downtime: as any check'], C.ok)}
     ${box(710, 120, 230, 70, 'No result in 26h', ['CRITICAL (stale):', '"no result received for 26h"'], C.crit)}
@@ -1468,7 +1468,20 @@ else
   iann submit db01/nightly-backup CRITICAL "backup failed (exit $?)"
 fi
 `)}
-      <p><code>iann submit KEY STATUS [OUTPUT]</code> takes <code>-url</code> and <code>-token</code> instead of the environment variables. An output of <code>-</code> reads standard input, so <code>backup.sh 2&gt;&amp;1 | iann submit db01/nightly-backup OK -</code> sends the job's own output.</p>` },
+      <p><code>iann submit KEY STATUS [OUTPUT]</code> takes <code>-url</code> and <code>-token</code> instead of the environment variables. An output of <code>-</code> reads standard input, so <code>backup.sh 2&gt;&amp;1 | iann submit db01/nightly-backup OK -</code> sends the job's own output.</p>
+      <h3>Ping URLs</h3>
+      <p>For the simplest cron jobs, a passive service can have a <b>ping URL</b>: no token, no JSON, just <code>curl</code>. On the service's page, <b>Create ping URL</b> (operators and admins, or <code>POST /api/v1/ping-urls</code> with <code>{"key": "db01/nightly-backup"}</code>). The URL is shown once and stored hashed. <b>New URL</b> replaces it, so a leaked URL is easy to rotate. Anyone with the URL can report results for that one service, and nothing else.</p>
+      ${code(`
+0 2 * * *  backup.sh && curl -fsS https://iann.example.com/api/v1/ping/SECRET >/dev/null \\
+                     || curl -fsS https://iann.example.com/api/v1/ping/SECRET/fail >/dev/null
+`)}
+      ${table(['Request', 'Result'], [
+        ['<code>GET</code> or <code>POST /api/v1/ping/SECRET</code>', 'OK'],
+        ['<code>/api/v1/ping/SECRET/fail</code>', 'CRITICAL'],
+        ['<code>/api/v1/ping/SECRET/0</code> … <code>/api/v1/ping/SECRET/3</code>, or a name such as <code>/api/v1/ping/SECRET/warning</code>', 'That state'],
+        ['A <code>POST</code> body (up to 10 KiB)', 'The output, as plugin output: perfdata after <code>|</code>, more lines are long output. Without one: "ping received"'],
+      ])}
+      <p>Pings are recorded in the audit log as <code>results.ping</code>.</p>` },
     { id: 'self-monitoring', title: 'Monitoring IANN itself', html: `
       <p>Who watches the watcher? A monitor that has stopped looks just like one with nothing to report. IANN watches itself three ways.</p>
       ${dSelf}
@@ -1593,6 +1606,7 @@ curl -s -H "Authorization: Bearer $IANN_TOKEN" \\
         ['<code>sessions.json</code>', 'Signed-in browsers (hashed)'],
         ['<code>tokens.json</code>', 'API tokens (hashed)'],
         ['<code>audit.log</code>', 'The audit log (JSON lines; <code>audit.log.1</code>…<code>.5</code> are older)'],
+        ['<code>pings.json</code>', 'Ping URLs of passive services (hashed)'],
         ['<code>state.json</code>', 'Check states, history and the event log'],
         ['<code>downtimes.json</code>', 'Ad-hoc downtimes (the UI, the API and <code>iann downtime</code>)'],
       ])}

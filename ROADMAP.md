@@ -269,7 +269,7 @@ curl -H "Authorization: Bearer $IANN_TOKEN" -X POST $IANN_URL/api/v1/results \
       passive objects for Kubernetes: generalise that.
 - [x] Add `POST /api/v1/results` (single result or batch), with a token scope (`results:write`) so a
       cron job's token can't change config.
-- [ ] Add `iann submit HOST/SERVICE STATUS "output"` for scripts (done), and a ping URL for the simplest
+- [x] Add `iann submit HOST/SERVICE STATUS "output"` for scripts, and a ping URL for the simplest
       cron jobs (`/api/v1/ping/{token}`: success on hit, `/fail` for failure).
 - [x] Add the token scopes themselves (`read`, `results:write`, `config:write`, `admin`), which is
       also needed for M4.2 and M6. Added `actions:write` too (ack, comment, recheck, downtimes)

@@ -187,7 +187,8 @@ tiers (`after: 30m`, `to:` / `webhooks:`) that are told while a problem stays un
 
 **Passive checks**: `passive: true` services run nothing; cron jobs and scripts submit results
 with `POST /api/v1/results` or `iann submit HOST/SERVICE STATUS "output"`, using a token with the
-`results:write` scope. With `freshness: 26h`, no result for that long is CRITICAL.
+`results:write` scope, or a plain `curl` of the service's secret ping URL. With `freshness: 26h`,
+no result for that long is CRITICAL.
 
 **Monitoring IANN itself**: the built-in `iann-health` service alerts when checks fall behind,
 notifications keep failing or the state can't be saved. `GET /api/health` returns 503 with the
@@ -282,7 +283,7 @@ Config path: `-c`, `$IANN_CONFIG`, `./iann.yaml`, then `/etc/iann/iann.yaml`.
   (SSE needs proxy buffering disabled; IANN sends `X-Accel-Buffering: no`).
 
 The data directory holds `users.json`, `sessions.json` (hashed tokens), `tokens.json` (API tokens,
-hashed), `state.json` (states + event log), `downtimes.json` (ad-hoc downtimes), `audit.log` (who changed what; rotated at 10 MiB) and `ssh/` (IANN's key, trusted and pending host keys),
+hashed), `state.json` (states + event log), `downtimes.json` (ad-hoc downtimes), `audit.log` (who changed what; rotated at 10 MiB), `pings.json` (ping URLs, hashed) and `ssh/` (IANN's key, trusted and pending host keys),
 plus the configuration IANN writes itself: `objects.yaml` (the UI's forms, the API and Ansible),
 `hosts.yaml` (host wizard) and `kubernetes.yaml` (Add cluster).
 

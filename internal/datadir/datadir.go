@@ -34,10 +34,11 @@ var (
 	Tokens    = &File{Name: "tokens.json", Pretty: true}
 	State     = &File{Name: "state.json"}
 	Downtimes = &File{Name: "downtimes.json", Pretty: true}
+	Pings     = &File{Name: "pings.json", Pretty: true}
 )
 
 // Files lists every versioned file, for Migrate.
-var Files = []*File{Users, Sessions, Tokens, State, Downtimes}
+var Files = []*File{Users, Sessions, Tokens, State, Downtimes, Pings}
 
 // Version is the format version this IANN writes.
 func (f *File) Version() int { return 1 + len(f.Upgrades) }

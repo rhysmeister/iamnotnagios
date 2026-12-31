@@ -805,10 +805,26 @@ function perfBlock(perf) {
     return `<div class="m"><div class="l" title="${esc(p.label)}">${esc(p.label)}</div><div class="v">${+p.value.toFixed(2)}<span class="dim small"> ${esc(p.uom || '')}</span></div>${bar}${p.warn || p.crit ? `<div class="dim small">warn ${esc(p.warn || '–')} · crit ${esc(p.crit || '–')}</div>` : ''}</div>`;
   }).join('')}</div>`;
 }
+// Ping URLs of a passive service, for its page.
+function loadPings(key) {
+  api('GET', '/api/v1/ping-urls?key=' + enc(key)).then((list) => { S.cache.pings = { key, list }; refresh(); }).catch(() => {});
+}
+function pingRow(key) {
+  const list = S.cache.pings && S.cache.pings.key === key ? S.cache.pings.list : null;
+  if (!list) return '<span class="dim">…</span>';
+  const mk = can('recheck') ? `<button class="btn sm" data-act="ping-create" data-key="${esc(key)}">${list.length ? 'New URL' : 'Create ping URL'}</button>` : '';
+  if (!list.length) return `<span class="dim">none</span> ${mk}`;
+  const p = list[0];
+  return `<span class="small">made ${dateTime(p.created)} by ${esc(p.created_by)} · last used ${p.last_used ? dateTime(p.last_used) : 'never'}</span> ${mk}${can('recheck') ? ` <button class="btn sm danger" data-act="ping-remove" data-key="${esc(key)}" data-id="${esc(p.id)}">Remove</button>` : ''}`;
+}
 function viewObject(key) {
   return {
     head: '',
-    mount() { api('GET', '/api/events?limit=100&key=' + enc(key)).then((evs) => { S.cache.objEvents = { key, evs }; refresh(); }).catch(() => {}); },
+    mount() {
+      api('GET', '/api/events?limit=100&key=' + enc(key)).then((evs) => { S.cache.objEvents = { key, evs }; refresh(); }).catch(() => {});
+      const s = S.states.get(key);
+      if (s && s.passive && !s.cluster) loadPings(key);
+    },
     body() {
       const s = S.states.get(key);
       if (!s) return emptyBox('?', `Unknown check ${esc(key)}`);
@@ -830,7 +846,7 @@ function viewObject(key) {
       <div class="card detail-hero s-${s.status}"><div class="big-state">${STATE_ICON[s.status]}</div>
         <div style="min-width:0"><h2>${esc(s.kind === 'host' ? s.host + ' (host check)' : s.name)} ${pill(s.status, 'solid')} ${envTag(s.environment)}${stateTags(s)}</h2>
         <div class="o">${esc(s.output)}</div>
-        <div class="dim small" style="margin-top:6px">${s.status === 'PENDING' ? 'Waiting for first result' : `${s.status} for ${since(s.last_state_change)} · last checked ${ago(s.last_check)} · next ${ago(s.next_check)}`}${s.acked ? ` · acknowledged by ${esc(s.ack_by)}${s.ack_comment ? ': “' + esc(s.ack_comment) + '”' : ''}${s.ack_expires ? ` until ${dateTime(s.ack_expires)}` : ''}${s.ack_not_sticky ? ' (until the severity changes)' : ''}` : ''}</div></div>
+        <div class="dim small" style="margin-top:6px">${s.status === 'PENDING' ? 'Waiting for first result' : `${s.status} for ${since(s.last_state_change)} · ${passive ? `last result ${ago(s.last_check)}${s.freshness && s.last_check ? ` · stale ${ago(new Date(new Date(s.last_check).getTime() + s.freshness * 1000).toISOString())}` : ''}` : `last checked ${ago(s.last_check)} · next ${ago(s.next_check)}`}`}${s.acked ? ` · acknowledged by ${esc(s.ack_by)}${s.ack_comment ? ': “' + esc(s.ack_comment) + '”' : ''}${s.ack_expires ? ` until ${dateTime(s.ack_expires)}` : ''}${s.ack_not_sticky ? ' (until the severity changes)' : ''}` : ''}</div></div>
         <div class="row" style="justify-content:flex-end;max-width:360px">${acts}</div></div>
       ${isProblem(s) || s.error_kind ? `<div class="mt">${errorPanel(s)}</div>` : ''}
       ${t ? testPanel(t) : ''}
@@ -852,6 +868,7 @@ function viewObject(key) {
           <dt>Duration</dt><dd>${s.duration_ms ? s.duration_ms.toFixed(1) + ' ms' : '—'}</dd>
           ${passive ? `<dt>Results</dt><dd>submitted: <span class="mono small">POST /api/v1/results</span> or <span class="mono small">iann submit ${esc(key)} OK "…"</span> · ${s.freshness ? `stale after <b>${dur(s.freshness)}</b> without one` : 'no freshness: never stale'} · ${s.max_attempts} result${s.max_attempts > 1 ? 's' : ''} before alerting <a class="small" href="#/docs/passive">passive checks</a></dd>`
     : `<dt>Interval</dt><dd>every ${dur(s.interval)} · ${s.max_attempts} attempt${s.max_attempts > 1 ? 's' : ''} before alerting</dd>`}
+          ${passive ? `<dt>Ping URL</dt><dd>${pingRow(key)}</dd>` : ''}
           <dt>State type</dt><dd>${s.state_type} ${s.state_type === 'SOFT' ? `(attempt ${s.attempt}/${s.max_attempts})` : ''}</dd>
           <dt>State changes</dt><dd>${Math.round(s.flap_percent || 0)}% of recent results${s.flapping ? ' · <b>flapping</b>, alerts paused' : ''} <a class="small" href="#/docs/flapping">flap detection</a></dd>
           <dt>Last change</dt><dd>${dateTime(s.last_state_change)}</dd>
@@ -1346,6 +1363,21 @@ async function doAction(el) {
         break;
       case 'downtime': downtimeDialog([key]); break;
       case 'downtime-host': downtimeDialog([el.dataset.host], true); break;
+      case 'ping-create': {
+        const had = (S.cache.pings && S.cache.pings.key === el.dataset.key ? S.cache.pings.list : []).length;
+        if (had && !(await confirmBox('Make a new ping URL?', 'The current URL stops working at once: update whatever uses it.', 'Make a new one', true))) break;
+        const r = await api('POST', '/api/v1/ping-urls', { key: el.dataset.key });
+        modal({ title: 'Ping URL', body: `<p>Copy it now: it is shown only once. Anyone with it can report results for <b>${esc(el.dataset.key)}</b>, and nothing else.</p>
+          <div class="keybox"><code id="pingurl">${esc(r.url)}</code><button class="btn" data-act="copy" data-target="pingurl">Copy</button></div>
+          <p class="dim small">OK: <span class="mono">curl -fsS URL</span> · failed: <span class="mono">URL/fail</span> · a state: <span class="mono">URL/0</span>…<span class="mono">/3</span> · POST a body to send output. See <a href="#/docs/passive">Passive checks</a>.</p>`, foot: '<button class="btn primary" data-close>Done</button>' });
+        loadPings(el.dataset.key);
+        break;
+      }
+      case 'ping-remove':
+        if (await confirmBox('Remove the ping URL?', 'Whatever uses it can no longer report.', 'Remove', true)) {
+          await api('DELETE', '/api/v1/ping-urls/' + enc(el.dataset.id)); toast('Ping URL removed', 'ok'); loadPings(el.dataset.key);
+        }
+        break;
       case 'remove-downtime':
         if (await confirmBox('End this downtime now?', 'Problems on its hosts and services alert again. Any problem nobody was told about is notified now.', 'End downtime', true)) {
           await api('DELETE', '/api/downtimes/' + enc(el.dataset.id)); toast('Downtime ended', 'ok'); S.cache.downtimes = null; refresh();
