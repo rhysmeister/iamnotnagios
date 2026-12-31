@@ -156,6 +156,7 @@ var referenceHeadings = map[string][]string{
 	reflect.TypeFor[config.HostKubectl]().String():    {"hosts[].kubectl", "kubectl"},
 	reflect.TypeFor[config.HostWinRM]().String():      {"hosts[].winrm", "winrm"},
 	reflect.TypeFor[config.KubeThresholds]().String(): {"kubernetes[].thresholds"},
+	reflect.TypeFor[config.Escalation]().String():     {"notifications.subscriptions[].escalate[]"},
 }
 
 type refRow struct{ def, desc string }

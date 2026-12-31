@@ -862,15 +862,15 @@ func markNotified(st *State, now time.Time) {
 	}
 }
 
-// Repeatable returns the HARD problems whose notification may be repeated
-// (renotify): notified, and not acknowledged, in a downtime, flapping,
-// unreachable or waiting for a dependency or their host.
-func (e *Engine) Repeatable() []State {
+// NotifiedProblems returns the HARD problems that were notified and haven't
+// recovered, with their flags (acked, downtime, unreachable…) worked out:
+// the notifier repeats and escalates those that Repeatable says may be.
+func (e *Engine) NotifiedProblems() []State {
 	e.mu.RLock()
 	defer e.mu.RUnlock()
 	var out []State
 	for k, st := range e.states {
-		if !st.Notified || !hardProblem(st) || st.Acked {
+		if !st.Notified || !hardProblem(st) {
 			continue
 		}
 		o := e.model.ObjByKey[k]
@@ -879,13 +879,17 @@ func (e *Engine) Repeatable() []State {
 		}
 		c := *st
 		e.flagsLocked(o, &c)
-		if c.Downtime != "" || c.Flapping || c.Unreachable || c.DependencyDown || c.HostDown {
-			continue
-		}
 		c.History = nil
 		out = append(out, c)
 	}
 	return out
+}
+
+// Repeatable reports whether a notified problem may be notified again
+// (renotify, escalation): it is not acknowledged, in a downtime, flapping,
+// unreachable or waiting for a dependency or its host.
+func Repeatable(st State) bool {
+	return !st.Acked && st.Downtime == "" && !st.Flapping && !st.Unreachable && !st.DependencyDown && !st.HostDown
 }
 
 // lastNotifiedStatusLocked is the state last notified for key.

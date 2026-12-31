@@ -274,6 +274,16 @@
     ${box(700, 58, 220, 68, 'Downtime ends', ['web01 still CRITICAL → notified'], C.crit)}${line(650, 92, 698, 92, { col: 'crit' })}`,
   'Problems in a downtime are checked and shown, but not notified. A problem still there when it ends is notified then. db01 is not covered, so it alerts as usual.');
 
+  const dEscalate = svg(960, 200, `
+    <path class="d-arrow" d="M40 80 L900 80" style="stroke:var(--text3)"/>
+    ${label(60, 112, '0', 'd-note')}${label(300, 112, '30m', 'd-note')}${label(540, 112, '1h', 'd-note')}${label(860, 112, '2h', 'd-note')}
+    ${dot(60, 80, C.crit, 11)}${label(40, 50, 'CRITICAL → oncall (pagerduty)', 'd-lbl', 'start')}
+    ${dot(300, 80, C.warn, 11)}${label(300, 50, 'tier 1 → team lead')}
+    ${dot(540, 80, C.crit, 8)}${label(540, 50, 'repeat #2 → oncall + team lead', 'd-note')}
+    ${dot(860, 80, C.vio, 11)}${label(860, 50, 'tier 2 → ops managers')}
+    ${box(250, 136, 460, 50, 'Acknowledged or recovered?', ['no more repeats or tiers; a recovery goes to everyone who was told'], C.ok)}`,
+  'renotify: 1h with two tiers. Tiers count from the first notification, and only while nobody has acknowledged the problem.');
+
   const dFlap = svg(960, 250, `
     <rect x="330" y="22" width="320" height="168" rx="12" class="d-window"/>${label(490, 44, 'flapping: state changes are not notified')}
     <path class="d-arrow" d="M60 190 L900 190" style="stroke:var(--text3)"/>
@@ -899,6 +909,22 @@ notifications:
 `)}
       <p>Match criteria: <code>environments</code>, <code>hosts</code>, <code>host_groups</code>, <code>services</code>, <code>service_groups</code>, <code>namespaces</code> (Kubernetes), <code>states</code> (WARNING, CRITICAL, UNKNOWN, RECOVERY). Every user can also manage their own subscriptions under <b>Notifications</b>. These go to their profile email and are limited to the environments they can see.</p>
       <p><b>Roll-up:</b> <code>rollup: 5m</code> collects a subscription's alerts and sends one digest when the window closes. <code>rollup: 0s</code> sends every alert as soon as it happens. Leave <code>rollup</code> out to use <code>notifications.default_rollup</code>. Digests still waiting are sent when IANN shuts down.</p>
+      <h3>Escalation</h3>
+      <p>When nobody responds, tell more people. Each tier of <code>escalate</code> adds recipients once the problem has been notified for <code>after</code> and is still not acknowledged.</p>
+      ${dEscalate}
+      ${code(`
+notifications:
+  subscriptions:
+    - name: oncall
+      webhooks: [pagerduty]
+      renotify: 1h
+      escalate:
+        - after: 30m                 # still unacknowledged after 30 minutes
+          to: [team-lead@example.com]
+        - after: 2h
+          webhooks: [ops-managers-teams]
+`)}
+      <p>A tier gets the problem once when it is reached, with <i>unacknowledged for 30m</i> in the subject (and <code>escalation: 1</code> in webhook alerts). After that it also gets the subscription's repeats. <b>Acknowledging stops the escalation</b>, and so do a downtime, flapping or a blocked problem, as for repeats. When the problem recovers, the recovery goes to every tier it reached (if the subscription's <code>states</code> include RECOVERY). Tiers are listed in order, each with a later <code>after</code>. Escalation is set in the configuration only, not on users' own subscriptions. After a restart, tiers whose time had already passed aren't sent again, and a recovery goes only to the tiers reached since the restart.</p>
       <p><b>Repeats:</b> <code>renotify: 30m</code> sends a HARD problem again every 30 minutes until it is acknowledged or recovers. Repeats stop while the problem is in a downtime, flapping, unreachable or waiting for a dependency or its host, and resume afterwards. The subject ends with <code>#2</code>, <code>#3</code>…, and webhooks get the number in each alert's <code>notification</code> field. Repeats count from when the problem was first notified (a change from WARNING to CRITICAL starts again at #1). After a restart IANN waits for the next repeat that is due rather than catching up. <code>notifications.default_renotify</code> sets it for subscriptions that don't, and <code>renotify: 0s</code> turns it off for one. The default is never.</p>
       <h3>When IANN stays silent</h3>
       <p>Before matching subscriptions, IANN decides whether a HARD change should be sent at all. Only HARD changes are notified: SOFT changes never are, and neither is a new check's first OK result. A recovery is sent only if its problem was notified. A problem is held back when:</p>
@@ -959,7 +985,7 @@ notifications:
       ])}
       <h3>Webhook fields</h3>
       ${ref([['name', 'string', '', 'Subscriptions refer to it'], ['type', 'enum', 'generic', 'slack | teams | discord | google_chat | mattermost | generic'], ['url / url_env', 'string', '', 'The endpoint, or the environment variable holding it. Use url_env: these URLs are secrets'], ['headers', 'map', '', 'Extra HTTP headers. Values may use ${NAME} for environment variables'], ['timeout', 'duration', '10s', 'Per attempt'], ['method', 'enum', 'POST', 'generic only: POST | PUT | PATCH'], ['body', 'template', 'JSON', 'generic only: Go template for the request body'], ['content_type', 'string', 'application/json', 'generic only']])}
-      <p><b>The generic message</b>, sent as JSON when there is no <code>body</code> and available in a body template: <code>.Title</code> (the email subject), <code>.Summary</code>, <code>.Server</code>, <code>.Subscription</code>, <code>.Worst</code> (most severe state), <code>.Count</code>, <code>.Link</code>, <code>.Test</code> and <code>.Alerts</code>. Each alert has <code>.Key .Kind .Host .Service .Environment .State .Previous .Output .Hint .ErrorKind .Link .NotesURL .Changes .Notification .Time</code>. <code>.Notification</code> is 1 for the first notification of a problem and 2, 3… for <a href="#/docs/notifications">repeats</a>. <code>.State</code> is CRITICAL, WARNING, UNKNOWN or RECOVERY. Template functions: <code>json</code> (encode safely; use it for every string), <code>env</code>, <code>upper</code>, <code>lower</code>, <code>truncate N</code>.</p>
+      <p><b>The generic message</b>, sent as JSON when there is no <code>body</code> and available in a body template: <code>.Title</code> (the email subject), <code>.Summary</code>, <code>.Server</code>, <code>.Subscription</code>, <code>.Worst</code> (most severe state), <code>.Count</code>, <code>.Link</code>, <code>.Test</code> and <code>.Alerts</code>. Each alert has <code>.Key .Kind .Host .Service .Environment .State .Previous .Output .Hint .ErrorKind .Link .NotesURL .Changes .Notification .Escalation .Time</code>. <code>.Notification</code> is 1 for the first notification of a problem and 2, 3… for <a href="#/docs/notifications">repeats</a>. <code>.State</code> is CRITICAL, WARNING, UNKNOWN or RECOVERY. Template functions: <code>json</code> (encode safely; use it for every string), <code>env</code>, <code>upper</code>, <code>lower</code>, <code>truncate N</code>.</p>
       <p><b>Delivery:</b> chat formats show up to 10 alerts and count the rest. Network errors, HTTP 429 and 5xx are retried twice (honouring <code>Retry-After</code>); other errors are not. Errors in the Events log never include the URL. Admins can send a test message from the <b>Notifications</b> page. Webhooks are set in the configuration only; personal subscriptions in the UI are email.</p>
       ${callout('warn', '⚠ With a roll-up, one message covers several alerts. Services that track incidents by key, like PagerDuty, should use <code>rollup: 0s</code> so each message is a single alert.')}` },
     { id: 'downtime', title: 'Downtime', html: `
@@ -1347,7 +1373,8 @@ server:
       <h3>notifications.smtp</h3>${ref([['host', 'string', '', 'No host = alerts are logged, not emailed'], ['port', 'int', '587 / 465 / 25', 'By tls mode'], ['tls', 'enum', 'starttls if offered', 'starttls | tls | none'], ['username', 'string', '', ''], ['password / password_env', 'string', '', 'Prefer password_env'], ['from', 'string', 'iann@HOSTNAME', ''], ['insecure_skip_verify', 'bool', 'false', 'Accept any certificate']])}
       <h3>notifications.webhooks[]</h3>${ref([['name', 'string', '', 'Subscriptions refer to it'], ['type', 'enum', 'generic', 'slack | teams | discord | google_chat | mattermost | generic'], ['url / url_env', 'string', '', 'One of the two; url_env names an environment variable'], ['headers', 'map', '', 'Values may use ${NAME}'], ['timeout', 'duration', '10s', 'Per attempt'], ['method, body, content_type', '', 'POST, JSON, application/json', 'generic only']])}
       <p>See <a href="#/docs/notifications">Notifications</a> for the formats and the body template.</p>
-      <h3>notifications.subscriptions[]</h3>${ref([['name', 'string', 'subscription-N', 'Shown in the UI and in Events'], ['to', 'list', '', 'Email addresses'], ['webhooks', 'list', '', 'Webhook names. A subscription needs to, webhooks or both'], ['environments, hosts, host_groups, services, service_groups, namespaces', 'list', 'all', 'Match criteria (globs). All given must match'], ['states', 'list', 'all', 'WARNING, CRITICAL, UNKNOWN, RECOVERY'], ['rollup', 'duration', 'default_rollup', '0s = send immediately'], ['renotify', 'duration', 'default_renotify', 'Repeat a HARD problem this often until it is acknowledged or recovers; 0s = never. At least 1m']])}
+      <h3>notifications.subscriptions[]</h3>${ref([['name', 'string', 'subscription-N', 'Shown in the UI and in Events'], ['to', 'list', '', 'Email addresses'], ['webhooks', 'list', '', 'Webhook names. A subscription needs to, webhooks or both'], ['environments, hosts, host_groups, services, service_groups, namespaces', 'list', 'all', 'Match criteria (globs). All given must match'], ['states', 'list', 'all', 'WARNING, CRITICAL, UNKNOWN, RECOVERY'], ['rollup', 'duration', 'default_rollup', '0s = send immediately'], ['renotify', 'duration', 'default_renotify', 'Repeat a HARD problem this often until it is acknowledged or recovers; 0s = never. At least 1m'], ['escalate', 'list', '', 'Escalation tiers, each with after, to and webhooks (table below): more recipients while the problem stays unacknowledged']])}
+      <h3>notifications.subscriptions[].escalate[]</h3>${ref([['after', 'duration', '', 'How long after the first notification, still unacknowledged, the tier is told. Later than the tier before'], ['to', 'list', '', 'Email addresses'], ['webhooks', 'list', '', 'Webhook names. A tier needs to, webhooks or both']])}
       <p>Durations accept <code>30s</code>, <code>5m</code>, <code>1h30m</code> or a bare number of seconds. Unknown fields are errors, with a suggestion for what you probably meant.</p>` },
     { id: 'cli', title: 'CLI reference', html: `
       ${table(['Command', 'Does'], [

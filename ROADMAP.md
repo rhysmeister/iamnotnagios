@@ -170,8 +170,9 @@ subscriptions:
         webhooks: [ops-managers-teams]
 ```
 
-- [ ] Add escalation tiers on a subscription, driven by how long a problem stays unacknowledged
-      and still a problem. Acknowledging stops the escalation.
+- [x] Add escalation tiers on a subscription, driven by how long a problem stays unacknowledged
+      and still a problem. Acknowledging stops the escalation. Tiers also get later repeats and
+      the recovery. Config only (not on users' own subscriptions).
 
 ### 3.3 Time periods · P1
 

@@ -403,6 +403,7 @@ func (s *Server) putSubs(w http.ResponseWriter, r *http.Request, u *auth.User) {
 		}
 		sub.To = nil
 		sub.Webhooks = nil // webhooks are routed in the configuration only
+		sub.Escalate = nil // and so is escalation
 	}
 	if err := s.Users.Update(u.Username, func(x *auth.User) error { x.Subscriptions = subs; return nil }); err != nil {
 		httpErr(w, http.StatusBadRequest, err.Error())

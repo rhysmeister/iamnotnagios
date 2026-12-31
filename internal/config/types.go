@@ -159,21 +159,30 @@ type SMTP struct {
 // criteria must match (AND); values within one criterion are OR'ed and may
 // use shell globs (web*, *-prod).
 type Subscription struct {
-	Name          string     `yaml:"name" json:"name"`
-	To            StringList `yaml:"to" json:"to"`
-	Environments  []string   `yaml:"environments" json:"environments,omitempty"`
-	Hosts         []string   `yaml:"hosts" json:"hosts,omitempty"`
-	HostGroups    []string   `yaml:"host_groups" json:"host_groups,omitempty"`
-	Services      []string   `yaml:"services" json:"services,omitempty"`
-	ServiceGroups []string   `yaml:"service_groups" json:"service_groups,omitempty"`
-	Namespaces    []string   `yaml:"namespaces" json:"namespaces,omitempty"` // Kubernetes namespaces
-	States        []string   `yaml:"states" json:"states,omitempty"`         // WARNING CRITICAL UNKNOWN RECOVERY
-	Rollup        Duration   `yaml:"rollup" json:"rollup"`
-	Renotify      Duration   `yaml:"renotify" json:"renotify"`           // repeat a HARD problem this often until it is acked, recovers or is silenced; 0: never
-	Webhooks      []string   `yaml:"webhooks" json:"webhooks,omitempty"` // names of notifications.webhooks; config only
-	RollupSet     bool       `yaml:"-" json:"-"`                         // rollup was given (0s means immediate, not the default)
-	RenotifySet   bool       `yaml:"-" json:"-"`                         // renotify was given (0s means never, not the default)
-	Src           Source     `yaml:"-" json:"-"`
+	Name          string        `yaml:"name" json:"name"`
+	To            StringList    `yaml:"to" json:"to"`
+	Environments  []string      `yaml:"environments" json:"environments,omitempty"`
+	Hosts         []string      `yaml:"hosts" json:"hosts,omitempty"`
+	HostGroups    []string      `yaml:"host_groups" json:"host_groups,omitempty"`
+	Services      []string      `yaml:"services" json:"services,omitempty"`
+	ServiceGroups []string      `yaml:"service_groups" json:"service_groups,omitempty"`
+	Namespaces    []string      `yaml:"namespaces" json:"namespaces,omitempty"` // Kubernetes namespaces
+	States        []string      `yaml:"states" json:"states,omitempty"`         // WARNING CRITICAL UNKNOWN RECOVERY
+	Rollup        Duration      `yaml:"rollup" json:"rollup"`
+	Renotify      Duration      `yaml:"renotify" json:"renotify"`           // repeat a HARD problem this often until it is acked, recovers or is silenced; 0: never
+	Escalate      []*Escalation `yaml:"escalate" json:"escalate,omitempty"` // more recipients the longer a problem stays unacknowledged; config only
+	Webhooks      []string      `yaml:"webhooks" json:"webhooks,omitempty"` // names of notifications.webhooks; config only
+	RollupSet     bool          `yaml:"-" json:"-"`                         // rollup was given (0s means immediate, not the default)
+	RenotifySet   bool          `yaml:"-" json:"-"`                         // renotify was given (0s means never, not the default)
+	Src           Source        `yaml:"-" json:"-"`
+}
+
+// Escalation is a tier of a subscription: once a problem has been notified
+// for After and is still unacknowledged, it is also sent to To and Webhooks.
+type Escalation struct {
+	After    Duration   `yaml:"after" json:"after"`
+	To       StringList `yaml:"to" json:"to,omitempty"`
+	Webhooks []string   `yaml:"webhooks" json:"webhooks,omitempty"`
 }
 
 type Environment struct {

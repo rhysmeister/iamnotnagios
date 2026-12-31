@@ -182,7 +182,8 @@ Dependencies**.
 
 **Repeats**: `renotify: 30m` on a subscription sends a HARD problem again every 30 minutes
 (subject `#2`, `#3`…) until it is acknowledged or recovers; downtime, flapping and dependencies
-pause it. `notifications.default_renotify` sets it for all subscriptions.
+pause it. `notifications.default_renotify` sets it for all subscriptions. `escalate:` adds
+tiers (`after: 30m`, `to:` / `webhooks:`) that are told while a problem stays unacknowledged.
 
 **Roll-ups**: `rollup: 5m` on a subscription sends one digest per window; `rollup: 0s` sends
 each alert immediately. Leave it out to use `notifications.default_rollup`.

@@ -30,6 +30,10 @@ type item struct {
 	Ev engine.Event
 	St engine.State
 	N  int // notification number: 0 or 1 for the first, 2 for the first repeat (renotify)
+	// Tier is the escalation tier (1 for the first) this was sent to, and
+	// After how long the problem had been unacknowledged when it escalated.
+	Tier  int
+	After time.Duration
 }
 
 type batch struct {
@@ -42,19 +46,30 @@ type batch struct {
 type Notifier struct {
 	UserSubs func() []*config.Subscription
 	OnEvent  func(engine.Event)
-	// Repeatable lists the problems that may be notified again (renotify):
-	// engine.Engine.Repeatable.
-	Repeatable func() []engine.State
+	// Problems lists the notified problems that haven't recovered, for
+	// repeats and escalation: engine.Engine.NotifiedProblems.
+	Problems func() []engine.State
 
 	mu      sync.Mutex
 	model   *config.Model
 	batches map[string]*batch
 	sent    map[string]int // subscription|key|notified-at → last notification number sent
+	tiers   map[string]int // subscription|key|notified-at → escalation tiers reached
 }
 
 // New creates a Notifier.
 func New() *Notifier {
-	return &Notifier{batches: map[string]*batch{}, sent: map[string]int{}}
+	return &Notifier{batches: map[string]*batch{}, sent: map[string]int{}, tiers: map[string]int{}}
+}
+
+func followKey(s *config.Subscription, st engine.State) string {
+	return s.Name + "|" + st.Key + "|" + st.NotifiedAt.Format(time.RFC3339Nano)
+}
+
+// tierSub is escalation tier i of s, as a subscription of its own.
+func tierSub(s *config.Subscription, i int) *config.Subscription {
+	t := s.Escalate[i]
+	return &config.Subscription{Name: fmt.Sprintf("%s (escalation %d)", s.Name, i+1), To: t.To, Webhooks: t.Webhooks, States: s.States}
 }
 
 // Reload updates the configuration used for matching and delivery.
@@ -138,11 +153,23 @@ func (n *Notifier) Notify(ev engine.Event, st engine.State, m *config.Model) {
 		if !Matches(s, ev, st, m) {
 			continue
 		}
+		if ev.To == status.OK && len(s.Escalate) > 0 {
+			// The tiers the problem escalated to hear that it recovered.
+			k := followKey(s, st)
+			n.mu.Lock()
+			reached := n.tiers[k]
+			delete(n.tiers, k)
+			delete(n.sent, k)
+			n.mu.Unlock()
+			for i := 0; i < reached && i < len(s.Escalate); i++ {
+				go n.deliver(tierSub(s, i), []item{{Ev: ev, St: st, N: 1, Tier: i + 1}})
+			}
+		}
 		if s.Rollup == 0 {
-			go n.deliver(s, []item{{ev, st, 1}})
+			go n.deliver(s, []item{{Ev: ev, St: st, N: 1}})
 			continue
 		}
-		n.batch(s, item{ev, st, 1})
+		n.batch(s, item{Ev: ev, St: st, N: 1})
 	}
 }
 
@@ -158,17 +185,19 @@ func (n *Notifier) batch(s *config.Subscription, it item) {
 	n.mu.Unlock()
 }
 
-// renotify repeats HARD problems on subscriptions with renotify set:
-// notification #N is due renotify×(N-1) after the problem was first
-// notified. A problem seen for the first time late (after a restart, or a
-// new subscription) waits for its next repeat rather than catching up.
-func (n *Notifier) renotify(now time.Time) {
-	if n.Repeatable == nil {
+// followUp repeats and escalates notified problems that nobody has
+// acknowledged. Repeat #N (renotify) is due renotify×(N-1) after the
+// problem was first notified; escalation tier i once it has been notified
+// for its after. A problem first seen late (after a restart, or a new
+// subscription) waits for the next repeat or tier rather than catching up.
+// Repeats also go to the tiers already reached.
+func (n *Notifier) followUp(now time.Time) {
+	if n.Problems == nil {
 		return
 	}
 	var subs []*config.Subscription
 	for _, s := range n.subs() {
-		if s.Renotify > 0 {
+		if s.Renotify > 0 || len(s.Escalate) > 0 {
 			subs = append(subs, s)
 		}
 	}
@@ -180,31 +209,59 @@ func (n *Notifier) renotify(now time.Time) {
 	}
 	live := map[string]bool{}
 	if len(subs) > 0 {
-		for _, st := range n.Repeatable() {
+		for _, st := range n.Problems() {
 			ev := engine.Event{Type: "state", StateType: "HARD", Key: st.Key, Kind: st.Kind, Host: st.Host, Name: st.Name, Env: st.Environment,
 				From: st.Status, To: st.Status, Output: st.Output, Time: now}
 			for _, s := range subs {
 				if !Matches(s, ev, st, m) {
 					continue
 				}
-				k := s.Name + "|" + st.Key + "|" + st.NotifiedAt.Format(time.RFC3339Nano)
+				k := followKey(s, st)
 				live[k] = true
-				num := 1 + int(now.Sub(st.NotifiedAt)/s.Renotify.D())
-				n.mu.Lock()
-				last, seen := n.sent[k]
-				if !seen {
-					last = num
-				}
-				n.sent[k] = max(last, num)
-				n.mu.Unlock()
-				if num <= last {
+				if !engine.Repeatable(st) {
 					continue
 				}
-				ev.Message = fmt.Sprintf("still %s, notification #%d", st.Status, num)
-				if s.Rollup == 0 {
-					n.deliver(s, []item{{ev, st, num}})
-				} else {
-					n.batch(s, item{ev, st, num})
+				age := now.Sub(st.NotifiedAt)
+				reached := 0
+				for _, t := range s.Escalate {
+					if t != nil && age >= t.After.D() {
+						reached++
+					}
+				}
+				num, repeat := 0, false
+				n.mu.Lock()
+				had, seen := n.tiers[k]
+				if !seen {
+					had = reached
+				}
+				n.tiers[k] = max(had, reached)
+				if s.Renotify > 0 {
+					num = 1 + int(age/s.Renotify.D())
+					last, seen := n.sent[k]
+					if !seen {
+						last = num
+					}
+					n.sent[k] = max(last, num)
+					repeat = num > last
+				}
+				n.mu.Unlock()
+				if repeat {
+					rev := ev
+					rev.Message = fmt.Sprintf("still %s, notification #%d", st.Status, num)
+					if s.Rollup == 0 {
+						n.deliver(s, []item{{Ev: rev, St: st, N: num}})
+					} else {
+						n.batch(s, item{Ev: rev, St: st, N: num})
+					}
+					for i := 0; i < had; i++ {
+						n.deliver(tierSub(s, i), []item{{Ev: rev, St: st, N: num, Tier: i + 1, After: s.Escalate[i].After.D()}})
+					}
+				}
+				for i := had; i < reached; i++ {
+					after := s.Escalate[i].After.D()
+					eev := ev
+					eev.Message = fmt.Sprintf("still %s and unacknowledged after %s: escalated", st.Status, shortDur(after))
+					n.deliver(tierSub(s, i), []item{{Ev: eev, St: st, N: max(num, 1), Tier: i + 1, After: after}})
 				}
 			}
 		}
@@ -215,7 +272,24 @@ func (n *Notifier) renotify(now time.Time) {
 			delete(n.sent, k)
 		}
 	}
+	for k := range n.tiers {
+		if !live[k] {
+			delete(n.tiers, k)
+		}
+	}
 	n.mu.Unlock()
+}
+
+// shortDur is 30m rather than 30m0s.
+func shortDur(d time.Duration) string {
+	s := d.String()
+	if strings.HasSuffix(s, "m0s") {
+		s = strings.TrimSuffix(s, "0s")
+	}
+	if strings.HasSuffix(s, "h0m") {
+		s = strings.TrimSuffix(s, "0m")
+	}
+	return s
 }
 
 // Run flushes rollup batches when their window closes.
@@ -228,7 +302,7 @@ func (n *Notifier) Run(ctx context.Context) {
 			n.flush(true)
 			return
 		case <-t.C:
-			n.renotify(time.Now())
+			n.followUp(time.Now())
 			n.flush(false)
 		}
 	}
@@ -318,12 +392,17 @@ func label(it item) string {
 	return it.Ev.To.String()
 }
 
-// repeatMark is " #3" on the third notification of a problem (renotify).
+// repeatMark is " #3" on the third notification of a problem (renotify),
+// and says when it was escalated.
 func repeatMark(it item) string {
+	m := ""
 	if it.N > 1 {
-		return fmt.Sprintf(" #%d", it.N)
+		m = fmt.Sprintf(" #%d", it.N)
 	}
-	return ""
+	if it.Tier > 0 && it.Ev.To != status.OK {
+		m += fmt.Sprintf(" · unacknowledged for %s", shortDur(it.After))
+	}
+	return m
 }
 
 func buildSubject(m *config.Model, list []item) string {

@@ -32,8 +32,9 @@ type Alert struct {
 	ErrorKind    string    `json:"error_kind,omitempty"`
 	Link         string    `json:"link,omitempty"` // needs server.base_url
 	NotesURL     string    `json:"notes_url,omitempty"`
-	Changes      int       `json:"changes"`      // state changes in the roll-up window (1 when immediate)
-	Notification int       `json:"notification"` // 1 for the first notification of this problem, 2, 3… for repeats (renotify)
+	Changes      int       `json:"changes"`              // state changes in the roll-up window (1 when immediate)
+	Notification int       `json:"notification"`         // 1 for the first notification of this problem, 2, 3… for repeats (renotify)
+	Escalation   int       `json:"escalation,omitempty"` // the escalation tier (1 for the first) this was sent to
 	Time         time.Time `json:"time"`
 }
 
@@ -66,6 +67,7 @@ func buildMessage(m *config.Model, s *config.Subscription, list []item, changes 
 			a.Changes = 1
 		}
 		a.Notification = max(it.N, 1)
+		a.Escalation = it.Tier
 		if it.St.Kind == "service" {
 			a.Service = it.St.Name
 		}

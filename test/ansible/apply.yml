@@ -90,6 +90,12 @@
         environments: [prod]
         states: [CRITICAL, RECOVERY]
         webhooks: [ops]
+        renotify: 30m
+        escalate:
+          - after: 30m
+            to: [lead@example.com]
+          - after: 2h
+            webhooks: [ops]
 
     - name: Generic module for any kind
       iann.iann.config_object:

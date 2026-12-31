@@ -149,8 +149,10 @@ func TestRepeatable(t *testing.T) {
 	e.result(t, "web01/app", status.Critical) // held: depends on postgres
 	keys := func() string {
 		var ks []string
-		for _, st := range e.Repeatable() {
-			ks = append(ks, st.Key)
+		for _, st := range e.NotifiedProblems() {
+			if Repeatable(st) {
+				ks = append(ks, st.Key)
+			}
 		}
 		return strings.Join(ks, " ")
 	}

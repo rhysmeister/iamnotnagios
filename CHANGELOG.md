@@ -27,6 +27,10 @@ user-visible change. Before tagging a release, move them under a heading
   still there when the downtime ends is notified then. Operators and admins can schedule
   downtimes (new `downtime` permission).
 - The binary embeds the time zone database, so time zones work in minimal images.
+- **Escalation**: `escalate:` tiers on a subscription (`after`, `to`, `webhooks`) are told
+  when a problem has been notified for `after` and nobody has acknowledged it. They get later
+  repeats and the recovery too. Subjects say "unacknowledged for 30m"; webhook alerts carry
+  `escalation`.
 - **Repeat notifications**: `renotify: 30m` on a subscription (or
   `notifications.default_renotify`) sends a HARD problem again until it is acknowledged or
   recovers. Repeats pause in a downtime, while flapping, unreachable or waiting for a

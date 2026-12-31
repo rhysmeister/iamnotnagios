@@ -88,6 +88,9 @@ notifications:
       states: [CRITICAL, RECOVERY]
       rollup: 0s              # page immediately
       # renotify: 30m         # ...and again every 30 minutes until acknowledged
+      # escalate:             # still unacknowledged? tell more people
+      #   - after: 30m
+      #     to: [team-lead@example.com]
       # webhooks: [ops-slack]   # …and post to Slack too
     - name: platform-team-digest
       to: [platform@example.com]

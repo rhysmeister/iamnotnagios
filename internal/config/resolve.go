@@ -1258,6 +1258,35 @@ func (r *resolver) subscriptions() {
 				r.errf(s.Src, obj, "", "invalid email address %q", addr)
 			}
 		}
+		var prev time.Duration
+		for n, esc := range s.Escalate {
+			if esc == nil {
+				continue
+			}
+			tier := fmt.Sprintf("escalate[%d]", n)
+			if esc.After.D() <= 0 {
+				r.errf(s.Src, obj, "e.g. 'after: 30m': how long the problem has been unacknowledged", "%s needs 'after'", tier)
+			} else if esc.After.D() <= prev {
+				r.errf(s.Src, obj, "list the tiers in order, each later than the one before", "%s: after %s is not later than the tier before (%s)", tier, esc.After.D(), prev)
+			}
+			prev = max(prev, esc.After.D())
+			if len(esc.To) == 0 && len(esc.Webhooks) == 0 {
+				r.errf(s.Src, obj, "add 'to:' or 'webhooks:' to the tier", "%s has no recipients", tier)
+			}
+			if len(esc.To) > 0 {
+				emailSubs = true
+			}
+			for _, addr := range esc.To {
+				if !strings.Contains(addr, "@") {
+					r.errf(s.Src, obj, "", "%s: invalid email address %q", tier, addr)
+				}
+			}
+			for _, w := range esc.Webhooks {
+				if !hooks[w] {
+					r.errf(s.Src, obj, r.suggest(w, hookNames), "%s: unknown webhook %q (define it under notifications.webhooks)", tier, w)
+				}
+			}
+		}
 		for _, st := range s.States {
 			switch strings.ToUpper(st) {
 			case "OK", "RECOVERY", "WARNING", "CRITICAL", "UNKNOWN":
