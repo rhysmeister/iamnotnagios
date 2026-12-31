@@ -2,6 +2,7 @@ package config
 
 import (
 	"fmt"
+	"net/netip"
 	"net/url"
 	"os"
 	"path"
@@ -270,6 +271,15 @@ func (r *resolver) applyDefaults() {
 	}
 	if s.Workers <= 0 {
 		s.Workers = 32
+	}
+	s.TrustedNets = nil
+	for _, p := range s.TrustedProxies {
+		n, err := ParseNet(p)
+		if err != nil {
+			r.errf(s.Src, "server.trusted_proxies", "use a CIDR (10.0.0.0/8) or an address (10.0.0.5)", "invalid trusted proxy %q", p)
+			continue
+		}
+		s.TrustedNets = append(s.TrustedNets, n)
 	}
 	if s.SessionTTL == 0 {
 		s.SessionTTL = Duration(12 * time.Hour)
@@ -1380,4 +1390,17 @@ func Expand(s string, macros map[string]string) (string, []string) {
 		return tok
 	})
 	return strings.ReplaceAll(out, esc, "$"), unknown
+}
+
+// ParseNet reads a CIDR, or a single address as a one-address network.
+func ParseNet(s string) (netip.Prefix, error) {
+	if strings.Contains(s, "/") {
+		p, err := netip.ParsePrefix(s)
+		return p.Masked(), err
+	}
+	a, err := netip.ParseAddr(s)
+	if err != nil {
+		return netip.Prefix{}, err
+	}
+	return netip.PrefixFrom(a.Unmap(), a.Unmap().BitLen()), nil
 }

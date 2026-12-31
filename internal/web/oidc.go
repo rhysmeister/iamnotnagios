@@ -206,7 +206,7 @@ func (s *Server) oidcCallback(w http.ResponseWriter, r *http.Request) {
 		s.oidcFail(w, r, "the identity provider refused the sign-in ("+msg+")")
 		return
 	}
-	ip := clientIP(r)
+	ip := s.clientIP(r)
 	ext, groups, err := s.oidcExchange(r.Context(), o, st, q.Get("code"))
 	if err != nil {
 		log.Printf("oidc: sign-in from %s failed: %v", ip, err)
@@ -249,7 +249,7 @@ func (s *Server) oidcFinish(w http.ResponseWriter, to string) {
 // oidcFail records a failed single sign-on and returns to the sign-in page,
 // which shows msg.
 func (s *Server) oidcFail(w http.ResponseWriter, r *http.Request, msg string, user ...string) {
-	e := audit.Entry{Auth: "oidc", IP: clientIP(r), Action: "login", Detail: msg, Status: http.StatusUnauthorized}
+	e := audit.Entry{Auth: "oidc", IP: s.clientIP(r), Action: "login", Detail: msg, Status: http.StatusUnauthorized}
 	if len(user) > 0 {
 		e.User = user[0]
 	}

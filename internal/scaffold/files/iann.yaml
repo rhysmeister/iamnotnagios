@@ -20,6 +20,7 @@ server:
   # tls_cert_file: /etc/iann/tls.crt
   # tls_key_file:  /etc/iann/tls.key
   # workers: 32               # concurrent checks
+  # trusted_proxies: [10.0.0.0/8]   # reverse proxies whose X-Forwarded-For is believed
   # session_ttl: 12h
   # history_retention: 400d   # how long data/history keeps the event log
   # metrics: { public: false } # GET /metrics for Prometheus; needs an API token unless public

@@ -20,6 +20,8 @@ user-visible change. Before tagging a release, move them under a heading
 
 ### Added
 
+- `server.trusted_proxies`: behind a reverse proxy, the audit log, sessions and the sign-in rate
+  limit use the client's address from `X-Forwarded-For`, believed only from the listed proxies.
 - `version: 1` at the top of the main configuration file: optional, and it says which format the
   configuration is written for. A newer version than IANN reads is an error. It is ignored, with a
   warning, in an included file.
