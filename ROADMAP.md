@@ -368,3 +368,7 @@ Decide these before the milestone that needs them starts.
    Is it exposed through `/api/v1/config` and Ansible, or is it file-only? A schema version is
    only useful once there is a first incompatible change to the YAML, which the 1.0 field review
    (M7.3) will tell us.
+6. **Client IP behind a reverse proxy (M4.3):** the audit log, the login rate limiter and the
+   sign-in event record the TCP peer, which is the proxy when there is one. Add a
+   `server.trusted_proxies` list (CIDRs) and honour `X-Forwarded-For` only from those?
+   Trusting the header from anyone would let a client forge its address.
