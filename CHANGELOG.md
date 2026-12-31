@@ -10,6 +10,15 @@ user-visible change. Before tagging a release, move them under a heading
 
 ### Added
 
+- **History**: the event log and the times each object enters and leaves a downtime are
+  appended to `data/history/` (JSON lines, one file per day), and kept for
+  `server.history_retention` (default `400d`). `state.json` holds only the current state;
+  events in an older one move to the history on the first start. The Events page and
+  `GET /api/events` filter on the server over the whole history (`type`, `problems`,
+  `suppressed`, `key`, `q`, `since`, `until`) and page with `before`. Host and service pages
+  have a **Timeline** of HARD states over 24h, 7 or 30 days (`GET /api/timeline`).
+  Durations accept days (`7d`).
+
 - The event log marks a HARD state change that was not notified, with the reason
   (acknowledged, host down), and the Events page has a **Not notified** filter. The
   reason is in the `suppressed` field of `/api/events`.

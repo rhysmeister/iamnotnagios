@@ -37,6 +37,12 @@ func (r *resolver) selfCheck() {
 			r.errf(s.Src, "server.heartbeat", "", "heartbeat every %s is too often (at least 10s)", hb.Every.D())
 		}
 	}
+	if s.HistoryRetention == 0 {
+		s.HistoryRetention = Duration(400 * 24 * time.Hour)
+	}
+	if s.HistoryRetention.D() < 24*time.Hour {
+		r.errf(s.Src, "server.history_retention", "e.g. 90d or 400d", "history_retention %s is too short (at least 1d)", s.HistoryRetention.D())
+	}
 	if s.SelfCheck != nil && !*s.SelfCheck {
 		return
 	}

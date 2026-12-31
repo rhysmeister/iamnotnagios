@@ -16,6 +16,7 @@ import (
 	"path/filepath"
 	"slices"
 	"sort"
+	"strconv"
 	"strings"
 	"sync"
 	"time"
@@ -102,6 +103,7 @@ func (s *Server) Handler() http.Handler {
 	h("GET /api/snapshot", auth.ActView, s.snapshot)
 	h("GET /api/stream", auth.ActView, s.stream)
 	h("GET /api/events", auth.ActView, s.events)
+	h("GET /api/timeline", auth.ActView, s.timeline)
 	h("POST /api/action", auth.ActView, s.action)
 	h("POST /api/v1/results", auth.ActRecheck, s.submitResults)
 	h("GET /api/v1/ping-urls", auth.ActView, s.pingURLs)
@@ -594,18 +596,24 @@ func (s *Server) snapshot(w http.ResponseWriter, r *http.Request, u *auth.User) 
 func filterEvents(evs []engine.Event, u *auth.User) []engine.Event {
 	out := make([]engine.Event, 0, len(evs))
 	for _, e := range evs {
-		if e.Env != "" && !u.CanSeeEnv(e.Env) {
-			continue
+		if eventVisible(e, u) {
+			out = append(out, e)
 		}
-		if e.Type == "system" && u.Role != auth.RoleAdmin {
-			continue
-		}
-		if e.Type == "config" && !u.Can(auth.ActViewConfig) {
-			continue
-		}
-		out = append(out, e)
 	}
 	return out
+}
+
+// eventVisible reports whether u may see an event.
+func eventVisible(e engine.Event, u *auth.User) bool {
+	switch {
+	case e.Env != "" && !u.CanSeeEnv(e.Env):
+		return false
+	case e.Type == "system" && u.Role != auth.RoleAdmin:
+		return false
+	case e.Type == "config" && !u.Can(auth.ActViewConfig):
+		return false
+	}
+	return true
 }
 
 func (s *Server) stream(w http.ResponseWriter, r *http.Request, u *auth.User) {
@@ -665,13 +673,35 @@ func (s *Server) stream(w http.ResponseWriter, r *http.Request, u *auth.User) {
 	}
 }
 
+// events is GET /api/events: the event log from the history, oldest first,
+// filtered on the server. For the next page, pass before= the smallest id
+// you have; fewer than limit events means there are no more.
 func (s *Server) events(w http.ResponseWriter, r *http.Request, u *auth.User) {
-	limit := 500
-	fmt.Sscanf(r.URL.Query().Get("limit"), "%d", &limit)
-	if limit <= 0 || limit > 5000 {
-		limit = 500
+	v := r.URL.Query()
+	q := engine.EventQuery{Limit: 500, Key: v.Get("key"), Type: v.Get("type"), Text: v.Get("q"),
+		Problems: v.Get("problems") == "1", Suppressed: v.Get("suppressed") == "1",
+		Visible: func(e engine.Event) bool { return eventVisible(e, u) }}
+	if n, err := strconv.Atoi(v.Get("limit")); err == nil && n > 0 {
+		q.Limit = min(n, 5000)
 	}
-	writeJSON(w, filterEvents(s.Engine.Events(limit, r.URL.Query().Get("key")), u))
+	if b, err := strconv.ParseInt(v.Get("before"), 10, 64); err == nil {
+		q.Before = b
+	}
+	for name, dst := range map[string]*time.Time{"since": &q.Since, "until": &q.Until} {
+		if x := v.Get(name); x != "" {
+			t, err := parseWhen(x, time.Now())
+			if err != nil {
+				httpErr(w, http.StatusBadRequest, name+": "+err.Error())
+				return
+			}
+			*dst = t
+		}
+	}
+	out := s.Engine.QueryEvents(q)
+	if out == nil {
+		out = []engine.Event{}
+	}
+	writeJSON(w, out)
 }
 
 func (s *Server) visibleKey(u *auth.User, key string) bool {

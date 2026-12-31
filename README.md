@@ -283,7 +283,7 @@ Config path: `-c`, `$IANN_CONFIG`, `./iann.yaml`, then `/etc/iann/iann.yaml`.
   (SSE needs proxy buffering disabled; IANN sends `X-Accel-Buffering: no`).
 
 The data directory holds `users.json`, `sessions.json` (hashed tokens), `tokens.json` (API tokens,
-hashed), `state.json` (states + event log), `downtimes.json` (ad-hoc downtimes), `audit.log` (who changed what; rotated at 10 MiB), `pings.json` (ping URLs, hashed) and `ssh/` (IANN's key, trusted and pending host keys),
+hashed), `state.json` (current states), `history/` (the event log and downtime history, one JSON-lines file a day, kept for `server.history_retention`, default 400d), `downtimes.json` (ad-hoc downtimes), `audit.log` (who changed what; rotated at 10 MiB), `pings.json` (ping URLs, hashed) and `ssh/` (IANN's key, trusted and pending host keys),
 plus the configuration IANN writes itself: `objects.yaml` (the UI's forms, the API and Ansible),
 `hosts.yaml` (host wizard) and `kubernetes.yaml` (Add cluster).
 

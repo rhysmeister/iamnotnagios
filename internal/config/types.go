@@ -62,6 +62,8 @@ type Server struct {
 	SelfCheck *bool `yaml:"self_check"`
 	// Heartbeat pings a dead man's switch while IANN is healthy.
 	Heartbeat *Heartbeat `yaml:"heartbeat"`
+	// HistoryRetention is how long data/history keeps events (default 400d).
+	HistoryRetention Duration `yaml:"history_retention"`
 	// Metrics is GET /metrics, in the Prometheus text format.
 	Metrics Metrics `yaml:"metrics"`
 	Src     Source  `yaml:"-"`
@@ -379,9 +381,15 @@ func (d *Duration) UnmarshalYAML(n *yaml.Node) error {
 		*d = Duration(time.Duration(i) * time.Second)
 		return nil
 	}
+	if days, ok := strings.CutSuffix(s, "d"); ok {
+		if i, err := strconv.Atoi(days); err == nil && i >= 0 {
+			*d = Duration(time.Duration(i) * 24 * time.Hour)
+			return nil
+		}
+	}
 	v, err := time.ParseDuration(s)
 	if err != nil {
-		return typeErr("line %d: invalid duration %q (use e.g. 30s, 5m, 1h)", n.Line, s)
+		return typeErr("line %d: invalid duration %q (use e.g. 30s, 5m, 1h, 7d)", n.Line, s)
 	}
 	*d = Duration(v)
 	return nil

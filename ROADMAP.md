@@ -285,11 +285,11 @@ curl -H "Authorization: Bearer $IANN_TOKEN" -X POST $IANN_URL/api/v1/results \
 Today the event log is capped at 5,000 entries and stored in `state.json`, which is rewritten
 in full every 30 seconds, and per-object history is short.
 
-- [ ] Move events and state changes into an append-only store (`data/history/` as JSON lines
+- [x] Move events and state changes into an append-only store (`data/history/` as JSON lines
       split by day, or an embedded database with no CGO). Keep `state.json` for current state only.
-- [ ] Add retention (`server.history_retention: 400d`) and a migration of existing events
+- [x] Add retention (`server.history_retention: 400d`) and a migration of existing events
       (through M1.2).
-- [ ] The object page shows a state timeline for 24h, 7d and 30d, and the event log is paginated
+- [x] The object page shows a state timeline for 24h, 7d and 30d, and the event log is paginated
       with server-side filters.
 
 ### 6.2 Availability reports · P1
@@ -357,8 +357,12 @@ Not committed. Ordered roughly by demand.
 
 Decide these before the milestone that needs them starts.
 
-1. **History store (M6.1):** JSON lines split by day, or an embedded database with no CGO (e.g. bbolt)?
-   JSON lines are easy to inspect and back up. A database makes range queries simpler.
+1. ~~**History store (M6.1):** JSON lines split by day, or an embedded database with no CGO (e.g. bbolt)?
+   JSON lines are easy to inspect and back up. A database makes range queries simpler.~~
+   *Decided: JSON lines, one file per stream and day, in `data/history/`.* No new dependency,
+   files can be grepped, backed up and shipped, and retention deletes whole files. Range
+   queries read only the days they touch. Revisit (behind the same `internal/history` API)
+   if reports over 400 days of a large estate get slow.
 2. **Downtime storage (M2.1):** should ad-hoc downtimes live in `data/downtimes.yaml` (config-like,
    visible in diffs) or in state (runtime-only, like acks)?
 3. ~~**Token scopes (M5.1):** add scopes to existing tokens as `admin` (backward compatible), or require
