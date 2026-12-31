@@ -75,6 +75,7 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("GET /api/oidc/login", s.oidcLogin)
 	mux.HandleFunc("GET "+config.OIDCCallbackPath, s.oidcCallback)
 	mux.HandleFunc("GET /api/health", s.health)
+	mux.HandleFunc("GET /metrics", s.metrics)
 
 	h := func(pattern string, act auth.Action, fn func(http.ResponseWriter, *http.Request, *auth.User)) {
 		mux.Handle(pattern, s.authed(act, fn))

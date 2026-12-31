@@ -186,9 +186,11 @@ type Engine struct {
 	// Health: when the scheduler last ran, workers started and busy, and
 	// the last state-save error.
 	lastTick counter
-	workers  counter
-	busy     counter
-	saveErr  string
+	// Reloads that loaded, and that failed (for /metrics).
+	reloadsOK, reloadsFailed counter
+	workers                  counter
+	busy                     counter
+	saveErr                  string
 	// NotifyHealth reports failed deliveries in a row and the last error
 	// (notify.Notifier.Failures).
 	NotifyHealth func() (int, string)
@@ -268,6 +270,7 @@ func (e *Engine) Reload(by string) config.Problems {
 	e.fingerprint = e.computeFingerprint(m)
 	if m == nil || probs.HasErrors() {
 		e.addEventLocked(Event{Type: "config", User: by, Message: fmt.Sprintf("configuration has %d error(s); still running the previous configuration", probs.Errors())})
+		e.reloadsFailed.Add(1)
 		e.reloadFlag = true
 		e.mu.Unlock()
 		for _, p := range probs {
@@ -292,6 +295,7 @@ func (e *Engine) Reload(by string) config.Problems {
 		msg += fmt.Sprintf(", %d warning(s)", len(probs))
 	}
 	e.addEventLocked(Event{Type: "config", User: by, Message: msg})
+	e.reloadsOK.Add(1)
 	e.reloadFlag = true
 	e.mu.Unlock()
 	if e.SSH != nil {

@@ -226,14 +226,14 @@ subscriptions:
 
 ### 4.2 Prometheus `/metrics` · P0
 
-- [ ] Add `GET /metrics` (token or anonymous, set by `server.metrics: { enabled, public }`):
+- [x] Add `GET /metrics` (token or anonymous, set by `server.metrics: { enabled, public }`):
   - `iann_check_state{host,service,env}` (0–3), `iann_check_duration_seconds`,
-    `iann_check_last_run_timestamp`
+    `iann_check_last_run_timestamp_seconds`
   - `iann_perfdata{host,service,label,uom}`: perfdata parsed with warn, crit, min and max as labels
     or series, which gives users Grafana graphs without a time-series database
   - internals: scheduler lag, queue depth, workers busy, notifications sent and failed by channel,
     config reloads and errors, SSH pool size
-- [ ] Docs: a Grafana dashboard JSON in `contrib/grafana/` and a scrape-config example
+- [x] Docs: a Grafana dashboard JSON in `contrib/grafana/` and a scrape-config example
       (with a doc-example test).
 
 ### 4.3 Audit log · P1

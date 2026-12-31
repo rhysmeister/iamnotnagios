@@ -58,8 +58,21 @@ type Notifier struct {
 	tiers   map[string]int  // subscription|key|notified-at → escalation tiers reached
 	open    map[string]bool // subscription → its time period was open at the last check (catch_up)
 
-	failures int    // deliveries that failed in a row
-	lastErr  string // the last failure
+	failures int                  // deliveries that failed in a row
+	lastErr  string               // the last failure
+	counts   map[string]*[2]int64 // channel ("email" or "webhook NAME") → sent, failed
+}
+
+// Deliveries reports, per channel ("email", "webhook NAME"), how many
+// deliveries worked and failed since IANN started.
+func (n *Notifier) Deliveries() map[string][2]int64 {
+	n.mu.Lock()
+	defer n.mu.Unlock()
+	out := make(map[string][2]int64, len(n.counts))
+	for k, v := range n.counts {
+		out[k] = *v
+	}
+	return out
 }
 
 // Failures reports how many deliveries failed in a row, and the last error.
@@ -73,10 +86,20 @@ func (n *Notifier) Failures() (int, string) {
 func (n *Notifier) delivered(err error, what string) {
 	n.mu.Lock()
 	defer n.mu.Unlock()
+	if n.counts == nil {
+		n.counts = map[string]*[2]int64{}
+	}
+	c := n.counts[what]
+	if c == nil {
+		c = &[2]int64{}
+		n.counts[what] = c
+	}
 	if err == nil {
+		c[0]++
 		n.failures, n.lastErr = 0, ""
 		return
 	}
+	c[1]++
 	n.failures++
 	n.lastErr = what + ": " + err.Error()
 }

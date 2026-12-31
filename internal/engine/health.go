@@ -213,3 +213,6 @@ func ping(ctx context.Context, c *http.Client, url string) error {
 	}
 	return nil
 }
+
+// Reloads reports how many configuration loads worked and failed since start.
+func (e *Engine) Reloads() (ok, failed int64) { return e.reloadsOK.Load(), e.reloadsFailed.Load() }

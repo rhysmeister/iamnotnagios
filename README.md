@@ -190,6 +190,10 @@ notifications keep failing or the state can't be saved. `GET /api/health` return
 reasons (`?live=1` for liveness probes, `?verbose=1` for numbers), and `server.heartbeat` pings
 a dead man's switch while IANN is healthy.
 
+**Prometheus metrics**: `GET /metrics` exports every check's state, its perfdata (with
+thresholds) and IANN's internals, for an API token (or anyone, with `server.metrics.public`).
+Import `contrib/grafana/iann-dashboard.json` into Grafana for graphs.
+
 **Acknowledgements**: acknowledge a problem until it recovers or for a time (1h…1d), sticky
 across WARNING↔CRITICAL or not. Subscriptions with `states: [..., ACK]` are told who took it
 (webhook alerts carry `by` and `comment`). Operators can also leave **comments** on any check.
