@@ -375,7 +375,9 @@ func (n *Notifier) sendWebhooks(m *config.Model, s *config.Subscription, msg Mes
 		wg.Add(1)
 		go func() {
 			defer wg.Done()
-			if err := Post(context.Background(), w, msg); err != nil {
+			err := Post(context.Background(), w, msg)
+			n.delivered(err, "webhook "+w.Name)
+			if err != nil {
 				n.event(fmt.Sprintf("FAILED webhook %s (%s): %v", w.Name, s.Name, err))
 				return
 			}

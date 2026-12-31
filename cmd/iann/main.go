@@ -546,6 +546,7 @@ func cmdServe(args []string) error {
 	notifier.UserSubs = users.AllSubscriptions
 	notifier.OnEvent = eng.AddEvent
 	notifier.Problems = eng.NotifiedProblems
+	eng.NotifyHealth = notifier.Failures
 	eng.Notifier = notifier
 	ssh.OnKeyApproved = eng.RecheckHostPort
 	eng.Reload("startup")

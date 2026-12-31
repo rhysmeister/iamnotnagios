@@ -3,6 +3,7 @@ package web
 import (
 	"bytes"
 	"encoding/json"
+	"fmt"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -169,5 +170,26 @@ func TestSnapshotHostWithoutGroups(t *testing.T) {
 		if h.Groups == nil {
 			t.Errorf("%s: groups is null", h.Name)
 		}
+	}
+}
+
+func TestHealthEndpoint(t *testing.T) {
+	s := actionServer(t) // not started: the scheduler has not run
+	get := func(q string) (int, map[string]any) {
+		w := httptest.NewRecorder()
+		s.health(w, httptest.NewRequest(http.MethodGet, "/api/health"+q, nil))
+		var out map[string]any
+		_ = json.Unmarshal(w.Body.Bytes(), &out)
+		return w.Code, out
+	}
+	c, out := get("")
+	if c != http.StatusServiceUnavailable || out["ok"] != false || !strings.Contains(fmt.Sprint(out["reasons"]), "scheduler has stopped") {
+		t.Errorf("health: %d %v", c, out)
+	}
+	if c, out := get("?verbose=1"); c != http.StatusServiceUnavailable || out["checks"] == nil {
+		t.Errorf("verbose: %d %v", c, out)
+	}
+	if c, _ := get("?live=1"); c != http.StatusServiceUnavailable {
+		t.Errorf("live: %d", c)
 	}
 }

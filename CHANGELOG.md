@@ -27,6 +27,11 @@ user-visible change. Before tagging a release, move them under a heading
   still there when the downtime ends is notified then. Operators and admins can schedule
   downtimes (new `downtime` permission).
 - The binary embeds the time zone database, so time zones work in minimal images.
+- **Self-monitoring**: a built-in `iann-health` service (on by default, `server.self_check`)
+  goes CRITICAL when checks are more than 3× their interval late, three notification deliveries
+  in a row fail, or the state can't be saved, and WARNING on configuration errors or a nearly full
+  queue. `server.heartbeat` (`url` or `url_env`, `every`) pings a dead man's switch while IANN is
+  healthy.
 - **Acknowledgement options**: an ack can expire (1h, 4h, 8h, 1d, or `expires` in the API) and
   can be non-sticky (a change of severity ends it). When an ack expires, repeats resume and a
   problem nobody was told about is notified. Subscriptions with `ACK` in `states` are told who
@@ -67,6 +72,11 @@ user-visible change. Before tagging a release, move them under a heading
   rejects unknown parents and dependencies and loops.
 
 ### Changed
+
+- `GET /api/health` reports real health: `503` with `reasons` when the scheduler has stopped,
+  checks are overdue, the queue is full, notifications keep failing, the state can't be saved
+  or the configuration has errors. `?live=1` fails only when the scheduler has stopped;
+  `?verbose=1` adds the numbers.
 
 - A recovery is sent only if its problem was notified. Before, services on a down host,
   for example, sent a recovery for a problem that was never mentioned.

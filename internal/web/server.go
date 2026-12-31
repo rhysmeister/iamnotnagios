@@ -74,7 +74,7 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("GET /api/auth/methods", s.authMethods)
 	mux.HandleFunc("GET /api/oidc/login", s.oidcLogin)
 	mux.HandleFunc("GET "+config.OIDCCallbackPath, s.oidcCallback)
-	mux.HandleFunc("GET /api/health", func(w http.ResponseWriter, r *http.Request) { writeJSON(w, map[string]any{"ok": true}) })
+	mux.HandleFunc("GET /api/health", s.health)
 
 	h := func(pattern string, act auth.Action, fn func(http.ResponseWriter, *http.Request, *auth.User)) {
 		mux.Handle(pattern, s.authed(act, fn))
@@ -246,6 +246,31 @@ func bearer(r *http.Request) string {
 func viaToken(r *http.Request) (auth.Token, bool) {
 	t, ok := r.Context().Value(tokenKey{}).(auth.Token)
 	return t, ok
+}
+
+// health is IANN's own health, for load balancers, probes and monitors: 200
+// when it checks on time, saves its state, delivers notifications and loads
+// its configuration, else 503 with the reasons. ?live=1 fails only when the
+// scheduler has stopped (for liveness probes: a restart fixes that, not a
+// configuration error). ?verbose=1 adds the numbers. No login is needed,
+// so it says nothing about hosts or services.
+func (s *Server) health(w http.ResponseWriter, r *http.Request) {
+	h := s.Engine.Health(time.Now())
+	ok := h.OK
+	if r.URL.Query().Get("live") == "1" {
+		ok = h.Live
+	}
+	var out any = map[string]any{"ok": ok, "reasons": h.Reasons}
+	if r.URL.Query().Get("verbose") == "1" {
+		h.OK = ok
+		out = h
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.Header().Set("Cache-Control", "no-store")
+	if !ok {
+		w.WriteHeader(http.StatusServiceUnavailable)
+	}
+	_ = json.NewEncoder(w).Encode(out)
 }
 
 func writeJSON(w http.ResponseWriter, v any) {

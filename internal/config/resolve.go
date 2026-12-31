@@ -162,8 +162,9 @@ type Object struct {
 	RetryInterval time.Duration `json:"retry_interval"`
 	Timeout       time.Duration `json:"timeout"`
 	MaxAttempts   int           `json:"max_attempts"`
-	RunOn         string        `json:"run_on"`            // local | remote
-	Passive       bool          `json:"passive,omitempty"` // results are submitted by a collector (Kubernetes)
+	RunOn         string        `json:"run_on"`             // local | remote
+	Passive       bool          `json:"passive,omitempty"`  // results are submitted by a collector (Kubernetes)
+	Internal      string        `json:"internal,omitempty"` // "self": the built-in iann-health service
 	Cluster       string        `json:"cluster,omitempty"`
 	K8sKind       string        `json:"k8s_kind,omitempty"`
 	Namespace     string        `json:"namespace,omitempty"`
@@ -195,6 +196,7 @@ func Resolve(cfg *Config, files []string) *Model {
 	r.checks()
 	r.hosts()
 	r.kubernetes()
+	r.selfCheck()
 	r.hostGroups()
 	r.services()
 	r.applyProfiles()
