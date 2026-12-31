@@ -294,10 +294,12 @@ in full every 30 seconds, and per-object history is short.
 
 ### 6.2 Availability reports · P1
 
-- [ ] Calculate the percentage of time in OK, WARNING, CRITICAL, UNKNOWN and DOWN, per object, group
+- [x] Calculate the percentage of time in OK, WARNING, CRITICAL, UNKNOWN and DOWN, per object, group
       and environment, over any range. Downtime is **excluded** (or shown separately).
-- [ ] Add a Reports page in the UI with CSV export and `GET /api/v1/reports/availability`.
-- [ ] Optional: email a scheduled report every month to a subscription.
+- [x] Add a Reports page in the UI with CSV export and `GET /api/v1/reports/availability`.
+- [ ] Optional: email a scheduled report every month to a subscription. *Deferred after 1.0:* it
+      needs a report schedule in the configuration and an HTML email template; the CSV link and
+      the API cover a cron job meanwhile.
 
 ---
 

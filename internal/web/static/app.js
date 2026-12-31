@@ -56,6 +56,7 @@ const I = {
   x: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round"><path d="M18 6 6 18M6 6l12 12"/></svg>',
   q: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round"><path d="M9.1 9a3 3 0 0 1 5.8 1c0 2-3 3-3 3M12 17h.01"/></svg>',
   play: '<svg viewBox="0 0 24 24" fill="currentColor"><path d="M7 4v16l13-8z"/></svg>',
+  report: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M3 3v18h18"/><path d="M7 15v2M11 10v7M15 6v11M19 12v5"/></svg>',
   shield: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z"/><path d="M9 12l2 2 4-4"/></svg>',
   clock: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round"><circle cx="12" cy="12" r="9"/><path d="M12 7v5l3 2"/></svg>',
   book: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M2 4h6a4 4 0 0 1 4 4v13a3 3 0 0 0-3-3H2z"/><path d="M22 4h-6a4 4 0 0 0-4 4v13a3 3 0 0 1 3-3h7z"/></svg>',
@@ -339,6 +340,7 @@ function renderChrome() {
     navItem('#/k8s', K8S_ICON, 'Kubernetes', k8sB),
     navItem('#/events', I.events, 'Events'),
     navItem('#/downtimes', I.wrench, 'Downtimes', dtB),
+    navItem('#/reports', I.report, 'Reports'),
     '<div class="sep"></div><div class="lbl">Manage</div>',
     can('test_ssh') ? navItem('#/ssh', I.key, 'SSH & Keys', sshB) : '',
     can('view_config') ? navItem('#/config', I.config, 'Configuration', cfgB) : '',
@@ -414,6 +416,7 @@ const routes = [
   [/^#\/servicegroup\/(.+)$/, (m) => viewGroup('service', decodeURIComponent(m[1]))],
   [/^#\/events$/, () => viewEvents()],
   [/^#\/downtimes$/, () => viewDowntimes()],
+  [/^#\/reports$/, () => viewReports()],
   [/^#\/ssh$/, () => viewSSH()],
   [/^#\/config$/, () => viewConfig()],
   [/^#\/notifications$/, () => viewNotifications()],
@@ -1005,6 +1008,53 @@ function viewDowntimes() {
 
 // ───────────────────────────────────────────────────────────── audit
 const AUDIT_GROUPS = [['', 'All'], ['login', 'Sign-ins'], ['config.', 'Configuration'], ['ack', 'Acks'], ['downtime.', 'Downtimes'], ['recheck', 'Rechecks'], ['user.', 'Users'], ['token.', 'Tokens'], ['ssh.', 'SSH keys']];
+// viewReports is the availability report: the share of time in each HARD
+// state, per object or group, over a period (GET /api/v1/reports/availability).
+const REPORT_RANGES = [['7d', 'Last 7 days'], ['30d', 'Last 30 days'], ['month', 'This month'], ['lastmonth', 'Last month'], ['90d', 'Last 90 days']];
+const REPORT_BY = [['object', 'Hosts & services'], ['host_group', 'Host groups'], ['service_group', 'Service groups'], ['environment', 'Environments']];
+function reportQuery() {
+  const p = new URLSearchParams({ by: S.f.rby || 'object' });
+  const r = S.f.rrange || '30d', now = new Date();
+  if (r === 'month') p.set('since', new Date(now.getFullYear(), now.getMonth(), 1).toISOString());
+  else if (r === 'lastmonth') { p.set('since', new Date(now.getFullYear(), now.getMonth() - 1, 1).toISOString()); p.set('until', new Date(now.getFullYear(), now.getMonth(), 1).toISOString()); }
+  else p.set('since', r);
+  if (S.f.rkind) p.set('kind', S.f.rkind);
+  return p;
+}
+function viewReports() {
+  const pctCell = (v, cls) => `<td class="num">${v ? `<span class="s-${cls}" style="color:var(--c)">${v.toFixed(Number.isInteger(v) ? 0 : 2)}%</span>` : '<span class="dim">–</span>'}</td>`;
+  return {
+    head: pageHead('Reports', 'Availability: the share of time each check spent in each HARD state. Time in downtime and time without results are shown apart and not counted.'),
+    body() {
+      const q = reportQuery(), sig = q.toString();
+      // Months move with the clock; a cached report is fine for a minute.
+      if (!S.cache.rep || S.cache.rep.sig !== sig || Date.now() - S.cache.rep.at > 60000) {
+        if (S.cache.repLoading !== sig) {
+          S.cache.repLoading = sig;
+          api('GET', '/api/v1/reports/availability?' + sig).then((d) => { S.cache.rep = { sig, d, at: Date.now() }; S.cache.repLoading = null; refresh(); })
+            .catch((e) => { S.cache.repLoading = null; toast(esc(e.message), 'err'); });
+        }
+      }
+      const rep = S.cache.rep && S.cache.rep.sig === sig ? S.cache.rep.d : null;
+      const by = S.f.rby || 'object';
+      const filters = `<div class="filters">${seg('rrange', REPORT_RANGES, S.f.rrange || '30d')}${seg('rby', REPORT_BY, by)}
+        ${seg('rkind', [['', 'All'], ['host', 'Host checks'], ['service', 'Services']], S.f.rkind || '')}
+        <input type="search" placeholder="Filter…" data-f="rq" value="${esc(S.f.rq || '')}">
+        <a class="btn sm" href="/api/v1/reports/availability?${esc(sig)}&format=csv" download>Download CSV</a></div>`;
+      if (!rep) return filters + `<div class="card"><div class="card-b">${spinner}</div></div>`;
+      const link = (r) => by === 'object' ? `<a href="#/object/${enc(r.name)}">${esc(r.name)}</a>` : by === 'host_group' ? `<a href="#/hostgroup/${enc(r.name)}">${esc(r.name)}</a>` : by === 'service_group' ? `<a href="#/servicegroup/${enc(r.name)}">${esc(r.name)}</a>` : esc(r.name || '(none)');
+      const rows = rep.rows.filter((r) => !S.f.rq || r.name.toLowerCase().includes(S.f.rq.toLowerCase()));
+      const counted = (r) => r.ok + r.warning + r.critical + r.unknown;
+      const head = `<tr><th>${REPORT_BY.find((b) => b[0] === by)[1].replace(/s$/, '').replace('Hosts & service', 'Check')}</th>${by === 'object' ? '<th>Environment</th>' : '<th class="num">Checks</th>'}<th style="width:22%">Availability</th><th class="num">OK</th><th class="num">Warning</th><th class="num">Critical</th><th class="num">Unknown</th><th class="num">Downtime</th><th class="num">No data</th></tr>`;
+      const body = rows.map((r) => `<tr><td>${link(r)}</td>${by === 'object' ? `<td>${esc(r.environment || '')}</td>` : `<td class="num">${r.objects}</td>`}
+        <td>${counted(r) ? `<div class="avail"><div class="avail-bar"><span class="s-OK" style="width:${r.ok_pct}%"></span><span class="s-WARNING" style="width:${r.warning_pct}%"></span><span class="s-UNKNOWN" style="width:${r.unknown_pct}%"></span><span class="s-CRITICAL" style="width:${r.critical_pct}%"></span></div><b>${r.availability.toFixed(Number.isInteger(r.availability) ? 0 : 2)}%</b></div>` : '<span class="dim">no data</span>'}</td>
+        ${pctCell(r.ok_pct, 'OK')}${pctCell(r.warning_pct, 'WARNING')}${pctCell(r.critical_pct, 'CRITICAL')}${pctCell(r.unknown_pct, 'UNKNOWN')}
+        <td class="num">${r.downtime ? dur(r.downtime) : '<span class="dim">–</span>'}</td><td class="num">${r.no_data ? dur(r.no_data) : '<span class="dim">–</span>'}</td></tr>`).join('');
+      return filters + `<div class="card"><div class="card-h"><h3>${dateTime(rep.from)} – ${dateTime(rep.to)}</h3><span class="dim small">${rows.length} row${rows.length === 1 ? '' : 's'} · worst first · availability is the share of counted time in OK</span></div>
+        <div class="card-b flush">${rows.length ? `<div class="table-wrap"><table class="tbl"><thead>${head}</thead><tbody>${body}</tbody></table></div>` : emptyBox('📊', 'Nothing to report')}</div></div>`;
+    },
+  };
+}
 function viewAudit() {
   S.f.asince = S.f.asince || '7d';
   S.f.aact = S.f.aact || '';

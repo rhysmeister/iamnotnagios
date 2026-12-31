@@ -104,6 +104,7 @@ func (s *Server) Handler() http.Handler {
 	h("GET /api/stream", auth.ActView, s.stream)
 	h("GET /api/events", auth.ActView, s.events)
 	h("GET /api/timeline", auth.ActView, s.timeline)
+	h("GET /api/v1/reports/availability", auth.ActView, s.availability)
 	h("POST /api/action", auth.ActView, s.action)
 	h("POST /api/v1/results", auth.ActRecheck, s.submitResults)
 	h("GET /api/v1/ping-urls", auth.ActView, s.pingURLs)

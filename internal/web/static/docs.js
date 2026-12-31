@@ -357,6 +357,16 @@
     ${arrow('M622 50 L718 50', { col: 'vio', flow: true })}${arrow('M622 150 L718 150', { col: 'crit', dashed: true })}`,
   'Every event is appended to a file for its day. Nothing is rewritten; old days are deleted after the retention period.');
 
+  const seg = (sx, w, col, t, o = '') => `<rect x="${sx}" y="40" width="${w}" height="34" rx="3" fill="${col}" ${o}/>${t ? label(sx + w / 2, 96, t, 'd-lbl') : ''}`;
+  const dReport = svg(960, 270, `
+    ${label(20, 62, 'web01/http', 'd-lbl', 'start')}
+    ${seg(140, 120, C.ok, 'OK 2h')}${seg(260, 30, C.crit, '30m')}${seg(290, 120, C.mute, 'downtime 2h', 'opacity=".55" stroke-dasharray="5 4" stroke="var(--text3)"')}${seg(410, 330, C.ok, 'OK 5h30m')}
+    ${label(140, 30, '10 hours ago', 'd-lbl', 'start')}${label(740, 30, 'now', 'd-lbl', 'end')}
+    ${arrow('M440 112 C440 150 300 140 300 172', { col: 'acc', flow: true })}${arrow('M560 112 C560 150 700 140 700 172', { col: 'mute', dashed: true })}
+    ${box(140, 174, 320, 76, 'Counted: 8h (out of downtime, with results)', ['OK 7h30m = availability 93.75%', 'CRITICAL 30m = 6.25%'], C.acc)}
+    ${box(560, 174, 300, 76, 'Shown apart, not counted', ['downtime 2h', 'no data (before the history, never checked)'], C.mute)}`,
+  'Availability is the share of counted time in OK. Downtime and time without results are reported separately.');
+
   const dFlap = svg(960, 250, `
     <rect x="330" y="22" width="320" height="168" rx="12" class="d-window"/>${label(490, 44, 'flapping: state changes are not notified')}
     <path class="d-arrow" d="M60 190 L900 190" style="stroke:var(--text3)"/>
@@ -1471,6 +1481,23 @@ curl -s -H "Authorization: Bearer $IANN_TOKEN" \\
       <p>Events come back oldest first, and you see only what your role and environments allow.</p>
       <h3>Timeline</h3>
       <p>Each host and service page has a <b>Timeline</b> of its HARD states over the last 24 hours, 7 days or 30 days, with the share of time in each state. Time in downtime is striped and not counted. SOFT states count as the HARD state before them, so a problem that recovered before it was confirmed does not show. <code>GET /api/timeline?key=web01/disk&amp;since=7d</code> returns the same segments: <code>from</code>, <code>to</code>, <code>status</code> and <code>downtime</code>. PENDING means IANN has no result for that time, for example before its history starts.</p>` },
+    { id: 'reports', title: 'Availability reports', html: `
+      <p><b>Reports</b> in the sidebar shows how much of a period each check spent in each HARD state, built from the <a href="#/docs/history">history</a>. Pick the period (last 7, 30 or 90 days, this month or last month), whether to show hosts and services or roll them up by host group, service group or environment, and download the table as CSV.</p>
+      ${dReport}
+      <p><b>Availability</b> is the share of the <i>counted</i> time spent in OK. Time in downtime is not counted: it is shown in its own column, so planned maintenance does not lower the figure. Neither is time without results (<b>No data</b>), such as before the history starts or before a check first ran. SOFT states count as the HARD state before them. A row with nothing counted shows <i>no data</i>. Rows are sorted worst first.</p>
+      <p>A group adds up the time of its checks: a host group covers its hosts' host checks and their services, a service group its services, an environment everything in it. You see only the environments your account may see. Hosts are DOWN when their check is CRITICAL.</p>
+      ${table(['Parameter', 'What'], [
+        ['<code>since</code>, <code>until</code>', 'RFC 3339, or back from now (<code>30d</code>). Default: the last 30 days'],
+        ['<code>by</code>', '<code>object</code> (default), <code>host_group</code>, <code>service_group</code> or <code>environment</code>'],
+        ['<code>kind</code>', '<code>host</code> or <code>service</code>; default both'],
+        ['<code>environment</code>', 'Only this environment'],
+        ['<code>format=csv</code>', 'A CSV file instead of JSON: percentages and seconds in each state'],
+      ])}
+      ${code(`
+curl -s -H "Authorization: Bearer $IANN_TOKEN" \\
+  "https://iann.example.com/api/v1/reports/availability?by=service_group&since=30d&format=csv"
+`)}
+      <p>Each JSON row has <code>name</code>, <code>objects</code>, <code>availability</code>, <code>ok_pct</code>, <code>warning_pct</code>, <code>critical_pct</code>, <code>unknown_pct</code>, and the seconds in <code>ok</code>, <code>warning</code>, <code>critical</code>, <code>unknown</code>, <code>downtime</code> and <code>no_data</code>. A token needs the <code>read</code> scope.</p>` },
     { id: 'passive', title: 'Passive checks', html: `
       <p>Some things IANN can't or shouldn't check itself: a nightly backup, a batch job, a host behind a firewall. A <b>passive</b> service runs nothing. Whatever does the work submits the result, and IANN treats it like any other check: SOFT and HARD states, notifications, acks, downtime, flapping, dependencies and <code>/metrics</code>.</p>
       ${dPassive}
