@@ -65,8 +65,8 @@ Give them **one** place to live.
       (stored as `{"version": N, "data": …}`).
 - [x] Add a migration step on start (`internal/datadir`): older versions are upgraded in
       place, after a `.bak` copy. Refuse to start on a *newer* version with a clear message.
-- [ ] Add `version:` to `iann.yaml`, optional for now and defaulting to `1`. `iann validate`
-      warns about unknown versions. **Deferred to M7.3**: see open question 5.
+- [x] Add `version:` to `iann.yaml`, optional and defaulting to `1` (open question 5, decided).
+      A version newer than IANN reads is an error rather than a warning, like the data files.
 - [x] Add a `CHANGELOG.md` (Keep a Changelog format) at the root. The release workflow puts the
       relevant section into the GitHub release.
 
@@ -382,7 +382,7 @@ Decide these before the milestone that needs them starts.
    built.* A new status would change `iann_object_status`, notification templates, webhook
    payloads, the UI colours and every theme for 1.0. The flag (`unreachable`, with its root cause)
    already suppresses alerts and shows in the UI, the API and the `iann_check_unreachable` gauge.
-5. **Config `version:` (M1.2, deferred to M7.3):** should it go only in the main `iann.yaml`,
+5. ~~**Config `version:` (M1.2, deferred to M7.3):**~~ *Decided: only in the main file, file-only.* Was: should it go only in the main `iann.yaml`,
    or in every included file and in the files IANN writes (`data/objects.yaml`, `hosts.yaml`)?
    Is it exposed through `/api/v1/config` and Ansible, or is it file-only? A schema version is
    only useful once there is a first incompatible change to the YAML, which the 1.0 field review

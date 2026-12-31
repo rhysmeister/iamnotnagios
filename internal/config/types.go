@@ -12,6 +12,7 @@ import (
 
 // Config is the raw, merged configuration as written in YAML.
 type Config struct {
+	Version       int                 `yaml:"version"` // configuration format, main file only (0 means 1)
 	Include       []string            `yaml:"include"`
 	Server        Server              `yaml:"server"`
 	Auth          Auth                `yaml:"auth"`
