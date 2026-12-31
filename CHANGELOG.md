@@ -167,6 +167,9 @@ user-visible change. Before tagging a release, move them under a heading
 
 ### Fixed
 
+- Documentation checked against the code before 1.0: the CLI reference lists every command and
+  flag, the `http` builtin documents `body` and `follow_redirects`, the error kinds include
+  `exec_error`, and the architecture and notification diagrams show what was added since.
 - A script on the update stream (`/api/stream`) with an API token was disconnected after 20
   seconds: the keep-alive check looked only for a session cookie. It now checks the token,
   and still cuts off a revoked one.

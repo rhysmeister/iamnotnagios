@@ -341,7 +341,9 @@ in full every 30 seconds, and per-object history is short.
 ### 7.4 Release candidate
 
 - [ ] `v1.0.0-rc.1` → run it on a real estate for at least two weeks → fix → `v1.0.0`.
-- [ ] Freeze the docs: read every `docs.js` section and diagram against the behaviour.
+- [x] Freeze the docs: read every `docs.js` section and diagram against the behaviour. *Reviewed
+      before the rc (CLI, API paths, metrics, builtins, defaults, permissions, error kinds and scopes
+      checked against the code); freeze them when `v1.0.0-rc.1` is tagged.*
 - [x] Write an upgrade guide from the last 0.x: Documentation → Upgrading to 1.0, rehearsed
       from `v0.1.0-rc.1` (upgrade, then both ways back).
 

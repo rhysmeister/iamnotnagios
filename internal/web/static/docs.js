@@ -60,7 +60,7 @@
   // ───────────────────────────────────────────── diagrams
   const dArchitecture = svg(960, 440, `
     ${box(20, 40, 180, 74, 'YAML configuration', ['iann.yaml', 'conf.d/*.yaml'], C.vio)}
-    ${box(20, 330, 180, 74, 'Data directory', ['users · sessions · state', 'SSH keys · known hosts'], C.mute)}
+    ${box(20, 320, 180, 90, 'Data directory', ['users · tokens · state', 'history · downtimes · audit', 'SSH keys · known hosts'], C.mute)}
     ${box(260, 40, 200, 74, 'Config loader', ['parse → validate → resolve', 'file:line errors'], C.vio)}
     ${line(200, 77, 258, 77, { col: 'vio', flow: true })}
     ${label(229, 66, 'watch')}
@@ -68,7 +68,7 @@
     ${box(262, 186, 190, 62, 'Scheduler', ['finds due checks'], C.acc)}
     ${box(470, 186, 190, 62, 'Worker pool', ['runs checks in parallel'], C.acc)}
     ${box(262, 272, 190, 62, 'State machine', ['SOFT → HARD, history'], C.acc)}
-    ${box(470, 272, 190, 62, 'Event log', ['changes, acks, alerts'], C.acc)}
+    ${box(470, 272, 190, 62, 'Event log', ['changes, acks, alerts', 'kept in data/history'], C.acc)}
     ${line(452, 217, 468, 217, { col: 'acc' })}
     ${arrow('M565 248 C565 262 380 258 360 270', { col: 'acc' })}
     ${line(452, 303, 468, 303, { col: 'acc' })}
@@ -82,11 +82,11 @@
     ${arrow('M660 205 C705 205 705 60 748 59', { col: 'ok', flow: true })}
     ${arrow('M660 210 C710 210 710 129 748 129', { col: 'ok', flow: true })}
     ${arrow('M660 215 C705 215 705 199 748 199', { col: 'ok', flow: true })}
-    ${box(750, 276, 190, 58, 'Web UI & API', ['REST + live updates (SSE)'], C.pink)}
-    ${box(750, 350, 190, 58, 'Notifier', ['email · webhooks · roll-up'], C.warn)}
+    ${box(750, 262, 190, 74, 'Web UI & API', ['REST + live updates (SSE)', 'passive results in', '/metrics out'], C.pink)}
+    ${box(750, 350, 190, 74, 'Notifier', ['email · webhooks · roll-up', 'repeats · escalation', 'time periods'], C.warn)}
     ${arrow('M680 300 L748 304', { col: 'pink', flow: true })}
     ${arrow('M680 340 C715 340 715 379 748 379', { col: 'warn', flow: true })}
-    ${label(712, 268, 'states', 'd-lbl')}
+    ${label(712, 290, 'states', 'd-lbl')}
     ${label(698, 402, 'HARD changes', 'd-lbl')}`,
   'One binary: configuration flows into the engine, workers run checks locally, through a host\'s connection (SSH, Docker, kubectl, WinRM) or with built-ins, and results stream to the UI and the notifier.');
 
@@ -165,7 +165,7 @@
     ${arrow('M840 202 C820 330 200 330 100 203', { col: 'ok' })}${label(470, 330, 'recovers → 🔔 RECOVERY alert')}
     ${arrow('M810 140 C780 70 900 70 870 138', { col: 'crit' })}${label(840, 62, 'WARNING ↔ CRITICAL: 🔔 again')}
     ${arrow('M130 140 C250 20 700 20 820 138', { col: 'crit', dashed: true })}${label(470, 22, 'max_attempts: 1 → straight to HARD')}`,
-  'SOFT states filter out blips. Only HARD changes send alerts. Acknowledged problems stay quiet until they recover.');
+  'SOFT states filter out blips. Only HARD changes send alerts. Acknowledged problems stay quiet until they recover or the acknowledgement ends.');
 
   const tl = [['OK', C.ok, 0], ['OK', C.ok, 1], ['1/3', C.warn, 2], ['2/3', C.warn, 2.35], ['3/3', C.crit, 2.7], ['', C.crit, 3.7], ['OK', C.ok, 4.7]];
   const dTimeline = svg(960, 190, `
@@ -243,8 +243,8 @@
 
   const dNotify = svg(960, 300, `
     ${box(10, 115, 140, 70, 'HARD change', ['or recovery'], C.crit)}
-    ${box(180, 105, 150, 90, 'Suppress?', ['ack’d · downtime', 'flapping · host down', 'unreachable · dependency'], C.mute)}
-    ${box(360, 115, 170, 70, 'Match subscriptions', ['all criteria AND', 'values OR + globs'], C.vio)}
+    ${box(180, 98, 150, 104, 'Suppress?', ['ack’d · downtime', 'flapping · host down', 'unreachable · dependency', 'unnotified recovery'], C.mute)}
+    ${box(360, 108, 170, 84, 'Match subscriptions', ['all criteria AND', 'values OR + globs', 'period: only inside it'], C.vio)}
     ${line(150, 150, 178, 150, { flow: true })}${line(330, 150, 358, 150, { flow: true })}
     ${box(570, 35, 170, 70, 'Immediately', ['rollup: 0s'], C.ok)}
     ${box(570, 195, 170, 70, 'Roll-up digest', ['rollup: 5m · one per window'], C.warn)}
@@ -253,8 +253,8 @@
     ${box(790, 160, 160, 105, '⚡ Webhooks', ['webhooks: [names]', 'Slack · Teams · Discord', 'Google Chat · Mattermost', 'any JSON API'], C.pink)}
     ${line(740, 70, 788, 70, { col: 'acc' })}${arrow('M740 80 C765 80 765 200 788 200', { col: 'pink' })}
     ${arrow('M740 220 C765 220 765 85 788 85', { col: 'acc' })}${line(740, 230, 788, 230, { col: 'pink' })}
-    ${label(255, 215, 'not notified: the event', 'd-note')}${label(255, 231, 'shows the reason', 'd-note')}${arrow('M255 197 L255 203', { dashed: true })}`,
-  'Every HARD change goes through suppression and subscription matching, then is sent at once or rolled up, by email and to webhooks.');
+    ${label(255, 222, 'not notified: the event', 'd-note')}${label(255, 238, 'shows the reason', 'd-note')}${arrow('M255 203 L255 209', { dashed: true })}`,
+  'Every HARD change goes through suppression and subscription matching (and the subscription\'s time period), then is sent at once or rolled up, by email and to webhooks. Repeats and escalation follow problems nobody has acknowledged.');
 
   const dRollup = svg(960, 170, `
     ${line(40, 80, 930, 80, {})}
@@ -547,7 +547,7 @@
         <div class="doc-card"><b>Checks</b><p>Each check runs on its <code>interval</code>. Results are OK, WARNING, CRITICAL or UNKNOWN, with output and metrics.</p></div>
         <div class="doc-card"><b>State</b><p>Failures are retried before alerting (SOFT → HARD). State and history survive restarts.</p></div>
         <div class="doc-card"><b>Live UI</b><p>Changes are pushed to your browser within a second. You don't need to refresh.</p></div>
-        <div class="doc-card"><b>Alerts</b><p>HARD changes are matched against subscriptions, then sent by email or webhook, immediately or as digests.</p></div>
+        <div class="doc-card"><b>Alerts</b><p>HARD changes are matched against subscriptions, then sent by email or webhook, immediately or as digests. Acknowledged problems, downtimes, flapping and problems behind a failed host or dependency are held back.</p></div>
       </div>` },
     { id: 'quickstart', title: 'Quick start', html: `
       ${dQuickstart}
@@ -739,7 +739,7 @@ host_groups:
       ${table(['Builtin', 'Runs', 'Args'], [
         ['<code>ping</code>', 'server', 'host, count, warn_rta, crit_rta (ms), warn_loss, crit_loss (%). Falls back to a TCP probe if ping isn\'t permitted.'],
         ['<code>tcp</code>', 'server', 'host, port, warn_ms, crit_ms, send, expect'],
-        ['<code>http</code>', 'server', 'url, method, expect_status (e.g. 200-399), contains, warn_ms, crit_ms, insecure, headers, cert_warn_days, cert_crit_days'],
+        ['<code>http</code>', 'server', 'url, method, body (request body), expect_status (e.g. 200-399), contains, warn_ms, crit_ms, insecure, follow_redirects (default true), headers, cert_warn_days, cert_crit_days'],
         ['<code>tls</code>', 'server', 'host, port, warn_days, crit_days, server_name'],
         ['<code>dns</code>', 'server', 'name, server, expect (comma-separated IPs)'],
         ['<code>connection</code>', 'server', 'logs in through the host\'s <a href="#/docs/connections">connection</a> and runs a trivial command; <code>ssh</code> is another name for it'],
@@ -1276,7 +1276,7 @@ services:
       ].map((r) => r.map((c, i) => (i && c ? `<span style="color:var(--ok);font-weight:800">${c}</span>` : c))))}
       <p>Accounts are local (created here or with <code>iann user add</code>) or come from your identity provider with <a href="#/docs/sso">single sign-on</a>, tagged <b>SSO</b>.</p>
       <p>Users can be limited to <b>environments</b>. They then see only those hosts, services, events and groups. Admins always see everything.</p>
-      <p><b>Security:</b> passwords are hashed with bcrypt (cost 12). Sessions use random tokens in HttpOnly, SameSite=Strict cookies, and only hashes are stored. Changes require a CSRF header. Failed logins are rate-limited, a strict Content-Security-Policy is applied, and generated passwords must be changed at first login.</p>
+      <p><b>Security:</b> passwords are hashed with bcrypt (cost 12). Sessions use random tokens in HttpOnly, SameSite=Strict cookies, and only hashes are stored. Changes require a CSRF header. Failed logins are rate-limited (after 10 failures in 10 minutes from one address, or for one username, sign-in is refused until older failures pass the 10 minutes; behind a reverse proxy set <code>server.trusted_proxies</code>), a strict Content-Security-Policy is applied, and generated passwords must be changed at first login.</p>
       ${code(`
 iann user add alice -role operator -email alice@example.com -env prod,staging
 iann user passwd alice
@@ -1598,7 +1598,7 @@ fi
         ['WARNING', 'The work queue is 90% full, or the configuration on disk has errors (IANN keeps running the last good one)'],
         ['OK', 'Otherwise. The output and perfdata give the number of checks, overdue checks, lag, queue depth, busy workers and failed deliveries in a row'],
       ])}
-      <p>Turn it off with <code>server.self_check: false</code>. Failed deliveries used to show only in the event log; now three in a row raise a CRITICAL. A subscription with only webhooks will still hear about failing email, and the other way round.</p>
+      <p>Turn it off with <code>server.self_check: false</code>. Three failed deliveries in a row raise a CRITICAL, as well as the event log entry for each. A subscription with only webhooks will still hear about failing email, and the other way round.</p>
       <h3>GET /api/health</h3>
       <p>No login needed. It returns <code>200 {"ok": true, "reasons": []}</code> when IANN is healthy, and <code>503</code> with the reasons when it isn't: the scheduler has stopped, checks are overdue, the queue is full, notifications are failing, the state can't be saved, or the configuration has errors. <code>?verbose=1</code> adds the numbers (checks, overdue, lag, queue, workers, failures), never host or service names. Use <code>?live=1</code> for a Kubernetes liveness probe: it fails only when the scheduler has stopped, which a restart can fix and a configuration error can't.</p>
       <h3>Heartbeat to a dead man's switch</h3>
@@ -1674,6 +1674,7 @@ curl -s -H "Authorization: Bearer $IANN_TOKEN" \\
     { id: 'troubleshooting', title: 'Troubleshooting', html: `
       <p>Every failed check is classified. The error kind appears as a red tag next to the check, with a hint about what to do.</p>
       ${table(['Error kind', 'Meaning', 'Usual fix'], [
+        ['<span class="tag err">exec_error</span>', 'The command could not run or ended abnormally: killed by a signal, an exit code outside 0–3, no <code>/bin/sh</code> in a container or pod, or the connection broke mid-command', 'Read the output and hint. An <i>internal error in check</i> is a bug in IANN: please report it'],
         ['<span class="tag err">command_not_found</span>', 'Exit 127: the binary doesn\'t exist on the target', 'Install the plugin or fix the path'],
         ['<span class="tag err">permission_denied</span>', 'Exit 126: not executable', '<code>chmod +x</code> the plugin'],
         ['<span class="tag err">timeout</span>', 'Didn\'t finish within <code>timeout</code>', 'Raise the timeout or find out why it\'s slow'],
@@ -1885,15 +1886,16 @@ iann restore -to /etc/iann-0.x pre-1.0.tar.gz`)}Then start the 0.x binary. It ig
         ['<code>iann validate</code>', 'Check configuration; exit 1 on errors'],
         ['<code>iann test KEY</code>', 'Run one check now and explain the result'],
         ['<code>iann list</code>', 'List every check, its environment and where it runs'],
-        ['<code>iann user add|passwd|list</code>', 'Manage users offline'],
+        ['<code>iann user add NAME [-role R] [-email E] [-env E1,E2]</code><br><code>iann user passwd NAME</code> / <code>iann user list</code>', 'Manage users offline. <code>-role</code> is admin, operator or viewer (default viewer); <code>-env</code> limits the environments they see'],
         ['<code>iann token create USER -name N [-expires 90d] [-scopes S]</code>', 'Create an API token (printed once); <code>-expires never</code> for none; <code>-scopes</code> limits it (see Token scopes)'],
         ['<code>iann token list [USER]</code> / <code>iann token revoke ID</code>', 'List or revoke API tokens; a running server picks the change up at once'],
-        ['<code>iann downtime add KEY... -for 2h | -until T [-comment C] [-no-services]</code>', 'Silence hosts or services; a running server applies it within seconds'],
+        ['<code>iann downtime add KEY... -for 2h | -until T [-start T] [-comment C] [-no-services]</code>', 'Silence hosts or services, now or from <code>-start</code>; a running server applies it within seconds'],
         ['<code>iann downtime list</code> / <code>iann downtime remove ID</code>', 'List downtimes in effect and to come; end an ad-hoc one now'],
-        ['<code>iann submit KEY STATUS [OUTPUT]</code>', 'Send a passive result to a running IANN (see Passive checks)'],
+        ['<code>iann submit KEY STATUS [OUTPUT] [-url U] [-token T] [-timeout 30s]</code>', 'Send a passive result to a running IANN; <code>-url</code> and <code>-token</code> default to <code>$IANN_URL</code> and <code>$IANN_TOKEN</code> (see Passive checks)'],
         ['<code>iann backup [-o FILE] [-no-history]</code>', 'Write the configuration and data directory to a .tar.gz (see Backup and restore)'],
         ['<code>iann restore [-to DIR] [-data DIR] [-force] [-list] FILE</code>', 'Restore a backup; refuses to overwrite without <code>-force</code>'],
         ['<code>iann ssh-key</code>', 'Print IANN\'s public key'],
+        ['<code>iann version</code> / <code>iann help</code>', 'Print the version, or the list of commands'],
         ['<code>iann ssh-install HOST [-user U]</code>', 'Install the key using a one-time password'],
         ['<code>iann k8s contexts</code>', 'List kubeconfig contexts and whether each is monitored'],
         ['<code>iann k8s add [CONTEXT] [-env E] [-name N] [-all] [-simulate]</code>', 'Add a cluster (interactive picker without arguments)'],
