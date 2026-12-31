@@ -38,9 +38,15 @@ type apiEnv struct {
 
 func newAPIEnv(t *testing.T) *apiEnv {
 	t.Helper()
+	return newAPIEnvWith(t, apiTestConfig)
+}
+
+// newAPIEnvWith is newAPIEnv with another configuration.
+func newAPIEnvWith(t *testing.T, cfg string) *apiEnv {
+	t.Helper()
 	dir := t.TempDir()
 	cfgPath := filepath.Join(dir, "iann.yaml")
-	os.WriteFile(cfgPath, []byte(apiTestConfig), 0o644)
+	os.WriteFile(cfgPath, []byte(cfg), 0o644)
 	data := filepath.Join(dir, "data")
 	sm, err := sshx.New(data)
 	if err != nil {
@@ -61,7 +67,7 @@ func newAPIEnv(t *testing.T) *apiEnv {
 	s := &Server{Engine: e, Users: users, SSH: sm}
 	ts := httptest.NewServer(s.Handler())
 	t.Cleanup(ts.Close)
-	return &apiEnv{t: t, ts: ts, s: s, cfgPath: cfgPath, dataDir: data, admin: adm, viewer: vw, original: []byte(apiTestConfig)}
+	return &apiEnv{t: t, ts: ts, s: s, cfgPath: cfgPath, dataDir: data, admin: adm, viewer: vw, original: []byte(cfg)}
 }
 
 // call sends a request with a bearer token (no CSRF header: not needed).

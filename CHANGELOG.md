@@ -10,6 +10,11 @@ user-visible change. Before tagging a release, move them under a heading
 
 ### Added
 
+- **Availability reports**: **Reports** in the sidebar and `GET /api/v1/reports/availability`
+  give the share of time each check spent in each HARD state over a period (last 7/30/90
+  days, this or last month, or any `since`/`until`), per check or rolled up by host group,
+  service group or environment, worst first, with CSV export. Time in downtime and time
+  without results are shown apart and not counted.
 - **History**: the event log and the times each object enters and leaves a downtime are
   appended to `data/history/` (JSON lines, one file per day), and kept for
   `server.history_retention` (default `400d`). `state.json` holds only the current state;
