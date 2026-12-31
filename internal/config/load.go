@@ -74,6 +74,10 @@ var singletons = []string{"server", "auth", "defaults", "ssh", "docker", "kubect
 // following include globs, and returns the merged Config plus any problems.
 func Load(path string) (*Config, []string, Problems) { return LoadWith(path) }
 
+// ConfigVersion is the newest configuration format this IANN reads. It
+// changes only with an incompatible change to the YAML (a major release).
+const ConfigVersion = 1
+
 // LoadWith loads path plus optional extra files (such as the clusters added
 // through the UI, kept in the data directory). Extra files that don't exist
 // are skipped.
@@ -93,6 +97,10 @@ func LoadWith(path string, extra ...string) (*Config, []string, Problems) {
 	} else {
 		files = []string{path}
 	}
+	main := map[string]bool{} // files given directly, not included or IANN's own
+	for _, f := range files {
+		main[f] = true
+	}
 	for _, x := range extra {
 		if _, err := os.Stat(x); err == nil {
 			files = append(files, x)
@@ -102,6 +110,7 @@ func LoadWith(path string, extra ...string) (*Config, []string, Problems) {
 	merged := &Config{Commands: map[string]*Command{}, Checks: map[string]*Check{}, Profiles: map[string]*Profile{}}
 	seen := map[string]bool{}
 	singletonFile := map[string]string{}
+	versionAt := ""
 	queue := append([]string{}, files...)
 	for len(queue) > 0 {
 		f := queue[0]
@@ -115,6 +124,28 @@ func LoadWith(path string, extra ...string) (*Config, []string, Problems) {
 		probs = append(probs, p...)
 		if fc == nil {
 			continue
+		}
+		if l := keys["version"]; l > 0 {
+			switch {
+			case !main[f]:
+				probs = append(probs, Problem{Severity: "warning", File: f, Line: l, Message: "version is ignored in an included file",
+					Hint: "set version only in the main configuration file"})
+			case versionAt != "":
+				probs = append(probs, Problem{Severity: "error", File: f, Line: l, Message: "version is already set in " + versionAt,
+					Hint: "set version in one file only"})
+			default:
+				versionAt = fmt.Sprintf("%s:%d", f, l)
+				merged.Version = fc.Version
+				if fc.Version < 1 || fc.Version > ConfigVersion {
+					p := Problem{Severity: "error", File: f, Line: l, Message: fmt.Sprintf("unknown configuration version %d", fc.Version),
+						Hint: fmt.Sprintf("this IANN reads version %d", ConfigVersion)}
+					if fc.Version > ConfigVersion {
+						p.Message = fmt.Sprintf("configuration version %d is newer than this IANN understands", fc.Version)
+						p.Hint = fmt.Sprintf("upgrade IANN, or write it for version %d", ConfigVersion)
+					}
+					probs = append(probs, p)
+				}
+			}
 		}
 		for _, inc := range fc.Include {
 			pattern := inc

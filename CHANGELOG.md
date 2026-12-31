@@ -20,6 +20,9 @@ user-visible change. Before tagging a release, move them under a heading
 
 ### Added
 
+- `version: 1` at the top of the main configuration file: optional, and it says which format the
+  configuration is written for. A newer version than IANN reads is an error. It is ignored, with a
+  warning, in an included file.
 - **Schedule downtime** on host group and service group pages, for the members you can see.
 - **Scale test and tuning**: `test/scale` runs IANN against a simulated estate and reports
   lag, throughput, CPU, memory, live-update bandwidth, save time and API latency; the docs

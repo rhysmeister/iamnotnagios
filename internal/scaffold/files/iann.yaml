@@ -8,6 +8,8 @@
 #  web UI and in `iann validate`.
 # ─────────────────────────────────────────────────────────────────────────────
 
+version: 1                    # configuration format (optional; only in this file)
+
 server:
   listen: ":8080"
   data_dir: ./data            # users, state, SSH keys (relative to this file)
