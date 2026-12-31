@@ -96,6 +96,9 @@ type Event struct {
 	Output    string        `json:"output,omitempty"`
 	User      string        `json:"user,omitempty"`
 	Message   string        `json:"message,omitempty"`
+	// Suppressed is set on a HARD state event that was not notified, with the
+	// reason (SuppressAcked, SuppressHostDown).
+	Suppressed string `json:"suppressed,omitempty"`
 }
 
 // Update is pushed to live subscribers (the web UI).
@@ -729,12 +732,14 @@ func (e *Engine) process(o *config.Object, r status.Result) {
 		ev.Key, ev.Kind, ev.Host, ev.Name, ev.Env = o.Key, o.Kind, o.Host, o.Name, o.Environment
 		ev.From, ev.To, ev.Output = prev, st.Status, st.Output
 		ev.Time = now
+		snapshot = *st
+		snapshot.HostDown = e.hostDownLocked(o)
+		notify, reason := notifyDecision(*ev, snapshot)
+		ev.Suppressed = reason
 		e.addEventLocked(*ev)
-		if ev.StateType == "HARD" && e.Notifier != nil && !(prev == status.Pending && st.Status == status.OK) {
+		if notify && e.Notifier != nil {
 			cp := e.events[len(e.events)-1]
 			notifyEv = &cp
-			snapshot = *st
-			snapshot.HostDown = e.hostDownLocked(o)
 			m = e.model
 		}
 		// A host state change affects how its services are displayed.
@@ -747,7 +752,7 @@ func (e *Engine) process(o *config.Object, r status.Result) {
 		}
 	}
 	e.mu.Unlock()
-	if notifyEv != nil && !snapshot.Acked {
+	if notifyEv != nil {
 		e.Notifier.Notify(*notifyEv, snapshot, m)
 	}
 }

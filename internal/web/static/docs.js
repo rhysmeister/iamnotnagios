@@ -14,7 +14,7 @@
 'use strict';
 
 (function () {
-  const DOCS_UPDATED = '2026-12-30';
+  const DOCS_UPDATED = '2026-12-31';
 
   // ───────────────────────────────────────────── diagram helpers
   const C = { acc: 'var(--accent)', vio: 'var(--accent2)', ok: 'var(--ok)', warn: 'var(--warn)', crit: 'var(--crit)', unk: 'var(--unk)', mute: 'var(--pend)', pink: 'var(--pink)' };
@@ -253,7 +253,7 @@
     ${box(790, 160, 160, 105, '⚡ Webhooks', ['webhooks: [names]', 'Slack · Teams · Discord', 'Google Chat · Mattermost', 'any JSON API'], C.pink)}
     ${line(740, 70, 788, 70, { col: 'acc' })}${arrow('M740 80 C765 80 765 200 788 200', { col: 'pink' })}
     ${arrow('M740 220 C765 220 765 85 788 85', { col: 'acc' })}${line(740, 230, 788, 230, { col: 'pink' })}
-    ${label(255, 215, 'dropped (logged)', 'd-note')}${arrow('M255 187 L255 201', { dashed: true })}`,
+    ${label(255, 215, 'not notified: the event', 'd-note')}${label(255, 231, 'shows the reason', 'd-note')}${arrow('M255 187 L255 201', { dashed: true })}`,
   'Every HARD change goes through suppression and subscription matching, then is sent at once or rolled up, by email and to webhooks.');
 
   const dRollup = svg(960, 170, `
@@ -418,7 +418,7 @@ docker logs iann           # first start prints the admin password
       ${dStateMachine}
       ${dTimeline}
       <p>Severity order for “worst of” roll-ups: <b>CRITICAL &gt; UNKNOWN &gt; WARNING &gt; PENDING &gt; OK</b>. Timeouts count as CRITICAL. Exit codes other than 0–3 count as UNKNOWN and come with a hint.</p>
-      ${callout('info', '<b>Acknowledge</b> a problem to show who is handling it. It stops alerting until it recovers. If a <b>host is down</b>, its services are grouped under it and don\'t alert separately.')}` },
+      ${callout('info', '<b>Acknowledge</b> a problem to show who is handling it. It stops alerting until it recovers. If a <b>host is down</b>, its services are grouped under it and don\'t alert separately. Both are marked <b>not notified</b> in the event log (see <a href="#/docs/notifications">Notifications</a>).')}` },
     { id: 'config', title: 'Configuration model', html: `
       <p>Configuration is YAML. Put it all in <code>iann.yaml</code>, or split it across files with <code>include: [conf.d/*.yaml]</code>. A directory works too. Lists and maps from all files are merged. The <code>server</code>, <code>defaults</code> and <code>ssh</code> sections may appear in only one file.</p>
       ${dModel}
@@ -864,6 +864,13 @@ notifications:
 `)}
       <p>Match criteria: <code>environments</code>, <code>hosts</code>, <code>host_groups</code>, <code>services</code>, <code>service_groups</code>, <code>namespaces</code> (Kubernetes), <code>states</code> (WARNING, CRITICAL, UNKNOWN, RECOVERY). Every user can also manage their own subscriptions under <b>Notifications</b>. These go to their profile email and are limited to the environments they can see.</p>
       <p><b>Roll-up:</b> <code>rollup: 5m</code> collects a subscription's alerts and sends one digest when the window closes. <code>rollup: 0s</code> sends every alert as soon as it happens. Leave <code>rollup</code> out to use <code>notifications.default_rollup</code>. Digests still waiting are sent when IANN shuts down.</p>
+      <h3>When IANN stays silent</h3>
+      <p>Before matching subscriptions, IANN decides whether a HARD change should be sent at all. Only HARD changes are notified: SOFT changes never are, and neither is a new check's first OK result. Recoveries are always sent. A problem is held back when:</p>
+      ${table(['Reason', 'Shown as', 'When'], [
+        ['<code>acked</code>', 'not notified · acknowledged', 'Someone acknowledged the problem. It stays silent until it recovers'],
+        ['<code>host_down</code>', 'not notified · host down', 'The service\'s host is down (HARD CRITICAL). The host\'s own alert covers it'],
+      ])}
+      <p>The state change is still recorded in the <b>Events</b> log, marked <b>not notified</b> with the reason. Choose <b>Not notified</b> on the Events page to list them all. The reason is in the <code>suppressed</code> field of events from <code>/api/events</code>.</p>
       ${callout('info', 'Every delivery attempt is written to the <b>Events</b> log, including failures with the SMTP or HTTP error, so you can always see why an alert didn\'t arrive.')}
       <h3>Webhooks: Slack, Teams, Discord, Google Chat and more</h3>
       <p>Define each endpoint once under <code>notifications.webhooks</code>, then add <code>webhooks: [NAME]</code> to any subscription. The subscription's matching, states and roll-up apply exactly as for email; <code>to</code> is optional when a subscription has webhooks.</p>

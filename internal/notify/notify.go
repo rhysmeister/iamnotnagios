@@ -126,11 +126,9 @@ func Matches(s *config.Subscription, ev engine.Event, st engine.State, m *config
 	return true
 }
 
-// Notify is called by the engine for every HARD state change.
+// Notify routes a state change to matching subscriptions. The engine has
+// already decided that it should be sent (acks, host down: engine.notifyDecision).
 func (n *Notifier) Notify(ev engine.Event, st engine.State, m *config.Model) {
-	if st.HostDown && ev.To != status.OK {
-		return // the host notification covers it
-	}
 	for _, s := range n.subs() {
 		if !Matches(s, ev, st, m) {
 			continue
