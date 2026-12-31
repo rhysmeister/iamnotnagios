@@ -102,6 +102,7 @@ func (s *Server) Handler() http.Handler {
 	h("PUT /api/me/subscriptions", auth.ActView, s.putSubs)
 	h("GET /api/snapshot", auth.ActView, s.snapshot)
 	h("GET /api/stream", auth.ActView, s.stream)
+	h("GET /api/state", auth.ActView, s.oneState)
 	h("GET /api/events", auth.ActView, s.events)
 	h("GET /api/timeline", auth.ActView, s.timeline)
 	h("GET /api/v1/events", auth.ActView, s.events) // the stable names (Compatibility)
@@ -556,6 +557,7 @@ func (s *Server) snapshot(w http.ResponseWriter, r *http.Request, u *auth.User) 
 	states := make([]engine.State, 0, len(snap.States))
 	for _, o := range m.Objects {
 		if st, ok := snap.States[o.Key]; ok && u.CanSeeEnv(st.Environment) {
+			st.History = nil // the object page loads it (GET /api/state): 20,000 checks × 120 results is too much for every page load
 			states = append(states, st)
 		}
 	}
@@ -594,6 +596,18 @@ func (s *Server) snapshot(w http.ResponseWriter, r *http.Request, u *auth.User) 
 		doc["ssh_pending"] = len(s.SSH.Pending())
 	}
 	writeJSON(w, doc)
+}
+
+// oneState is GET /api/state?key=: one object's state with its recent
+// results (history), which the snapshot and the stream leave out.
+func (s *Server) oneState(w http.ResponseWriter, r *http.Request, u *auth.User) {
+	key := r.URL.Query().Get("key")
+	sts := s.Engine.States([]string{key})
+	if len(sts) == 0 || !u.CanSeeEnv(sts[0].Environment) {
+		httpErr(w, http.StatusNotFound, "no such object")
+		return
+	}
+	writeJSON(w, sts[0])
 }
 
 func filterEvents(evs []engine.Event, u *auth.User) []engine.Event {
@@ -656,10 +670,10 @@ func (s *Server) stream(w http.ResponseWriter, r *http.Request, u *auth.User) {
 				fmt.Fprint(w, "event: reload\ndata: {}\n\n")
 			}
 			if len(up.Keys) > 0 {
-				var vis []engine.State
+				var vis []liveState // only what changes; the UI merges it (and adds each new result to the history it shows)
 				for _, st := range s.Engine.States(up.Keys) {
 					if u.CanSeeEnv(st.Environment) {
-						vis = append(vis, st)
+						vis = append(vis, toLive(st))
 					}
 				}
 				if len(vis) > 0 {

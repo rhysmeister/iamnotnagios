@@ -456,17 +456,39 @@ func checkConnection(ctx context.Context, e *Env) status.Result {
 
 // ---------------------------------------------------------------- dummy
 
-func checkDummy(_ context.Context, e *Env) status.Result {
+func checkDummy(ctx context.Context, e *Env) status.Result {
+	// delay simulates a slow check (a remote command, a slow endpoint).
+	if d := e.Arg("delay", 0, ""); d != "" {
+		dl, err := time.ParseDuration(d)
+		if err != nil || dl < 0 || dl > time.Minute {
+			return badArg("delay", d, "a duration up to 1m, e.g. 200ms")
+		}
+		select {
+		case <-time.After(dl):
+		case <-ctx.Done():
+			return res(status.Unknown, "", "dummy check cancelled")
+		}
+	}
 	if strings.EqualFold(e.Arg("state", 1, ""), "random") {
-		// Mostly OK with occasional problems: handy for demos.
-		n := mrand.Intn(100)
+		// Mostly OK with occasional problems: handy for demos. problem_pct
+		// sets how often (default 14%): half WARNING, a third CRITICAL,
+		// the rest UNKNOWN.
+		pct := 14.0
+		if p := e.Arg("problem_pct", 0, ""); p != "" {
+			v, err := strconv.ParseFloat(p, 64)
+			if err != nil || v < 0 || v > 100 {
+				return badArg("problem_pct", p, "a percentage, 0 to 100")
+			}
+			pct = v
+		}
+		n := mrand.Float64() * 100
 		st, out := status.OK, e.Arg("output", 2, "simulated check")
 		switch {
-		case n >= 98:
+		case n >= 100-pct/7:
 			st, out = status.Unknown, "simulated agent timeout"
-		case n >= 94:
+		case n >= 100-pct/7*3:
 			st, out = status.Critical, e.Arg("crit_output", 0, "simulated failure")
-		case n >= 86:
+		case n >= 100-pct:
 			st, out = status.Warning, e.Arg("warn_output", 0, "simulated degradation")
 		}
 		v := 5 + mrand.Float64()*60

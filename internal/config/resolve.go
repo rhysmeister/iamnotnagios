@@ -27,7 +27,7 @@ var Builtins = map[string]string{
 	"dns":        "DNS resolution (args: name, server, expect, type)",
 	"ssh":        "SSH login test using IANN's credentials (alias of connection)",
 	"connection": "Logs in through the host's connection (ssh, docker, kubectl or winrm) and runs a trivial command",
-	"dummy":      "Fixed result for testing (args: state, output)",
+	"dummy":      "Fixed or random result for testing (args: state, output, delay, problem_pct)",
 	"disk":       "Disk space via df (args: path ('all' = every local filesystem), exclude, warn, crit) - percent used",
 	"inodes":     "Inode usage via df -i (args: path ('all' = every local filesystem), exclude, warn, crit) - percent used",
 	"load":       "Load average (args: warn, crit as 'l1,l5,l15', per_cpu: true)",

@@ -376,6 +376,16 @@
     ${arrow('M592 115 L678 115', { col: 'ok', flow: true })}`,
   'One file holds everything IANN needs to start again elsewhere. Files the configuration names outside its directory are listed, not copied.');
 
+  const dScale = svg(960, 210, `
+    ${box(20, 60, 190, 90, 'Scheduler', ['every 250 ms: due checks', 'into the queue'], C.acc)}
+    ${box(280, 60, 190, 90, 'Queue', ['workers × 4 slots', 'full: checks wait'], C.warn)}
+    ${box(540, 60, 190, 90, 'server.workers', ['each runs one check', 'at a time'], C.ok)}
+    ${box(800, 30, 140, 60, 'state.json', ['every 30 s'], C.vio)}
+    ${box(800, 120, 140, 60, 'Browsers', ['changes, 2×/s'], C.vio)}
+    ${arrow('M212 105 L278 105', { col: 'acc', flow: true })}${arrow('M472 105 L538 105', { col: 'warn', flow: true })}
+    ${arrow('M732 90 C765 90 765 60 798 60', { col: 'vio' })}${arrow('M732 120 C765 120 765 150 798 150', { col: 'vio', flow: true })}`,
+  'Throughput is workers ÷ check time. When the queue stays full, checks start late: raise server.workers.');
+
   const dFlap = svg(960, 250, `
     <rect x="330" y="22" width="320" height="168" rx="12" class="d-window"/>${label(490, 44, 'flapping: state changes are not notified')}
     <path class="d-arrow" d="M60 190 L900 190" style="stroke:var(--text3)"/>
@@ -720,7 +730,7 @@ host_groups:
         ['<code>tls</code>', 'server', 'host, port, warn_days, crit_days, server_name'],
         ['<code>dns</code>', 'server', 'name, server, expect (comma-separated IPs)'],
         ['<code>connection</code>', 'server', 'logs in through the host\'s <a href="#/docs/connections">connection</a> and runs a trivial command; <code>ssh</code> is another name for it'],
-        ['<code>dummy</code>', 'server', 'state (OK/WARNING/CRITICAL/UNKNOWN/random), output'],
+        ['<code>dummy</code>', 'server', 'state (OK/WARNING/CRITICAL/UNKNOWN/random), output; delay (e.g. <code>200ms</code>, up to 1m: simulates a slow check); with <code>random</code>: problem_pct (how often it is not OK; 14), warn_output, crit_output'],
         ['<code>disk</code>', 'host', 'path (comma-separated, or <code>all</code> for every local filesystem), exclude (globs, with <code>all</code>), warn, crit (% used; 80 / 90)'],
         ['<code>inodes</code>', 'host', 'like disk, for inodes (df -i). Filesystems without an inode limit are skipped.'],
         ['<code>load</code>', 'host', 'warn, crit as "l1,l5,l15"; per_cpu (default true)'],
@@ -1606,6 +1616,7 @@ scrape_configs:
         ['<code>iann_checks</code><br><code>iann_checks_overdue</code><br><code>iann_scheduler_lag_seconds</code>', '', 'See Monitoring IANN itself'],
         ['<code>iann_queue_depth</code><br><code>iann_queue_capacity</code><br><code>iann_workers</code><br><code>iann_workers_busy</code>', '', 'The work queue and workers'],
         ['<code>iann_notifications_total</code>', 'channel, result', 'Deliveries since start: channel <code>email</code> or <code>webhook NAME</code>, result <code>sent</code> or <code>failed</code>'],
+        ['<code>iann_checks_run_total</code>', '', 'Check results processed since IANN started; <code>rate()</code> gives checks per second'],
         ['<code>iann_config_reloads_total</code>', 'result', 'Configuration loads: <code>ok</code> or <code>failed</code>'],
         ['<code>iann_config_errors</code>', '', 'Errors in the configuration on disk'],
         ['<code>iann_ssh_connections</code>', '', 'Open pooled SSH connections'],
@@ -1686,7 +1697,7 @@ curl -s -H "Authorization: Bearer $IANN_TOKEN" \\
       ])}
       <p>When a new IANN finds a file in an older format, it first copies it to <code>NAME.vN.bak</code> (<code>N</code> is the old version), then upgrades it. A file written by a <b>newer</b> IANN is never touched: IANN refuses to start and says which file and versions are involved. To go back to an older IANN after an upgrade, stop IANN and put the <code>.bak</code> files back. Changes made since the upgrade are lost. The YAML IANN writes (<code>objects.yaml</code>, <code>hosts.yaml</code>, <code>kubernetes.yaml</code>) and the <code>ssh/</code> directory are not versioned. What changed in each release is in <code>CHANGELOG.md</code>.</p>` },
     { id: 'reference', title: 'Configuration reference', html: `
-      <h3>server</h3>${ref([['listen', 'string', ':8080', 'Address for the web UI'], ['data_dir', 'path', './data', 'State, users and keys (relative to the config file), and the configuration IANN writes itself: <code>kubernetes.yaml</code> (Add cluster), <code>hosts.yaml</code> (host wizard) and <code>objects.yaml</code> (groups and services added in the UI)'], ['title', 'string', 'IANN', 'UI and email title'], ['base_url', 'url', '', 'Used for links in emails'], ['tls_cert / tls_key', 'path', '', 'Serve HTTPS directly'], ['workers', 'int', '32', 'Checks run in parallel'], ['session_ttl', 'duration', '12h', 'Login session lifetime'], ['theme', 'string', 'system', 'Default UI theme: system, dark, light, fjord, sand, phosphor, contrast or a custom ID'], ['theme_css', 'path', '', 'CSS file with your own themes (relative to the config file)'], ['self_check', 'bool', 'true', 'The iann-health service (see Monitoring IANN itself)'], ['history_retention', 'duration', '400d', 'How long data/history keeps events (see History)'], ['heartbeat', 'map', '', 'url or url_env, every (default 1m): ping a dead man\'s switch while IANN is healthy'], ['metrics', 'map', 'enabled', 'enabled (default true), public (default false: needs an API token). See Prometheus metrics']])}
+      <h3>server</h3>${ref([['listen', 'string', ':8080', 'Address for the web UI'], ['data_dir', 'path', './data', 'State, users and keys (relative to the config file), and the configuration IANN writes itself: <code>kubernetes.yaml</code> (Add cluster), <code>hosts.yaml</code> (host wizard) and <code>objects.yaml</code> (groups and services added in the UI)'], ['title', 'string', 'IANN', 'UI and email title'], ['base_url', 'url', '', 'Used for links in emails'], ['tls_cert / tls_key', 'path', '', 'Serve HTTPS directly'], ['workers', 'int', '32', 'Checks run in parallel. Size it from checks per second × average check time × 2 (see Scale and tuning)'], ['session_ttl', 'duration', '12h', 'Login session lifetime'], ['theme', 'string', 'system', 'Default UI theme: system, dark, light, fjord, sand, phosphor, contrast or a custom ID'], ['theme_css', 'path', '', 'CSS file with your own themes (relative to the config file)'], ['self_check', 'bool', 'true', 'The iann-health service (see Monitoring IANN itself)'], ['history_retention', 'duration', '400d', 'How long data/history keeps events (see History)'], ['heartbeat', 'map', '', 'url or url_env, every (default 1m): ping a dead man\'s switch while IANN is healthy'], ['metrics', 'map', 'enabled', 'enabled (default true), public (default false: needs an API token). See Prometheus metrics']])}
       <h3>auth.oidc</h3>${ref([['issuer', 'url', '', 'Identity provider (https; http only for localhost)'], ['client_id', 'string', '', 'IANN\'s client ID at the provider'], ['client_secret_env / client_secret', 'string', '', 'Environment variable holding the secret (preferred), or the secret. Neither: a public client (PKCE only)'], ['redirect_url', 'url', 'base_url + /api/oidc/callback', 'Callback registered at the provider; the path must be /api/oidc/callback'], ['scopes', 'list', 'openid profile email', 'openid is always added'], ['label', 'string', 'Sign in with SSO', 'Button text'], ['username_claim', 'string', 'preferred_username', 'Claim for the IANN username (email if missing)'], ['groups_claim', 'string', 'groups', 'Claim with the groups; a dotted path works (realm_access.roles)'], ['roles', 'map', '', 'admin / operator / viewer → groups ("*" = everyone). Set: the role follows the groups at each sign-in'], ['default_role', 'string', '', 'Role for people in no listed group; empty refuses them']])}
       <h3>defaults</h3>${ref([['interval', 'duration', '60s', 'Normal check interval'], ['retry_interval', 'duration', '15s', 'Interval while SOFT'], ['max_attempts', 'int', '3', 'Failures before HARD'], ['timeout', 'duration', '30s', 'Per-check timeout'], ['environment', 'string', 'prod (starter) / default', 'For objects that don\'t name one'], ['host_check', 'string', 'host-alive', 'Check for hosts; "none" disables it'], ['connection', 'enum', 'local', 'Connection of hosts that name none and have no connection block: ssh | docker | kubectl | winrm | local (see Connections)'], ['flap_detection', 'bool', 'true', 'Pause the alerts of checks whose results keep changing state (see Flapping)'], ['flap_threshold_high', '%', '20', 'Share of state changes in the last 21 results that starts flapping'], ['flap_threshold_low', '%', '5', 'Share below which flapping stops; lower than flap_threshold_high']])}
       <h3>ssh</h3>${ref([['user', 'string', 'iann', 'Default SSH user'], ['port', 'int', '22', ''], ['key_file', 'path', '', 'Extra private key'], ['password_env', 'string', '', 'Env var holding a password'], ['use_agent', 'bool', 'true', 'Use ssh-agent keys'], ['host_key_policy', 'enum', 'tofu', 'tofu | prompt | strict | insecure'], ['enable_for_all_hosts', 'bool', 'false', 'Deprecated: use defaults.connection: ssh'], ['connect_timeout', 'duration', '10s', '']])}
@@ -1747,6 +1758,34 @@ iann validate -c /etc/iann/iann.yaml
       ${code(`
 */5 * * * *  cd /var/backups/iann && rm -f new.tar.gz && iann backup -c /etc/iann/iann.yaml -o new.tar.gz && mv new.tar.gz latest.tar.gz
 `)}` },
+    { id: 'scale', title: 'Scale and tuning', html: `
+      <p>One IANN handles thousands of hosts. The scale test (<code>test/scale</code>) runs a simulated estate, using checks that take a set time, and measures it. These are its results for <b>2,000 hosts with 10 services each, every minute</b> (22,001 checks), with checks taking 50 ms and 1% of results problems, on a 12-core machine:</p>
+      ${table(['Measure', 'Result'], [
+        ['Checks per second', '367 needed, 377 run (median)'],
+        ['Scheduler lag', '0.3 s median, 3.5 s at worst; no check overdue'],
+        ['CPU', '0.1–0.2 cores'],
+        ['Memory', 'about 400 MiB from the OS'],
+        ['Live updates', 'about 210 KiB/s per open browser tab'],
+        ['First page load', '19 MiB, served in 0.1 s'],
+        ['Saving <code>state.json</code>', '23 MiB in 0.2 s, every 30 s'],
+        ['Event log, availability report, <code>/metrics</code>', '3 ms, 45 ms, 0.2 s'],
+      ])}
+      <p>Adding <b>500 Kubernetes clusters</b> (simulated, 8,000 more checks plus their discovered objects) needed <code>workers: 64</code>: with 32 workers the queue stayed full and checks started up to 20 s late. With 64, the lag stayed under a second. That run used 0.5–0.8 cores and 900 MiB, saved <code>state.json</code> (58 MiB) in 0.5 s, and its first page load was 51 MiB.</p>
+      ${dScale}
+      <h3>Tuning</h3>
+      ${table(['Symptom', 'What to do'], [
+        ['Queue depth stays near its limit; checks start late (<code>iann_scheduler_lag_seconds</code>, <code>/api/health?verbose=1</code>)', 'Raise <code>server.workers</code>. Size it as checks per second × average check time × 2: 22,000 checks a minute at 200 ms each (typical over SSH) is 367 × 0.2 × 2 ≈ <b>150</b>. Workers are cheap: each waits on the network almost all the time'],
+        ['Many SSH checks on the same host', 'IANN keeps one SSH connection per host and runs up to 8 checks on it at once, so more workers do not mean more logins'],
+        ['Slow first page load for large estates', 'Each user loads every check they can see. Give users only the environments they need (roles and environments): they then load only those'],
+        ['A busy live stream on a slow link', 'Longer intervals for checks that don\'t need a minute: the stream sends each change once'],
+        ['Large <code>state.json</code>', 'It holds the current state and the last 30 results of each check; saving 20,000 checks takes a fraction of a second. The history (<code>data/history</code>) is separate and append-only'],
+      ])}
+      <p>After a start, IANN runs every check once within 10 seconds, so you see results quickly, then spreads them over their interval, so the load is even from the second round on.</p>
+      ${code(`
+IANN_SCALE=1 go test ./test/scale -run Scale -v -timeout 30m          # 2,000 hosts × 10 services
+IANN_SCALE=1 IANN_SCALE_K8S=500 IANN_SCALE_WORKERS=64 go test ./test/scale -run Scale -v -timeout 30m
+`)}
+      <p>Run it on your own hardware with your own numbers: <code>IANN_SCALE_HOSTS</code>, <code>IANN_SCALE_SERVICES</code>, <code>IANN_SCALE_INTERVAL</code>, <code>IANN_SCALE_DELAY</code> (check time), <code>IANN_SCALE_PROBLEMS</code> (%), <code>IANN_SCALE_WORKERS</code> and <code>IANN_SCALE_DURATION</code>. It prints a report like the tables above.</p>` },
     { id: 'compatibility', title: 'Compatibility', html: `
       <p>IANN follows <a href="https://semver.org/">semantic versioning</a>. Within 1.x, upgrading means replacing the binary: what is listed as stable below keeps working, so your configuration, scripts, dashboards and playbooks do too. New things are added in minor releases; something stable changes only in 2.0. Every release lists its changes in <code>CHANGELOG.md</code>.</p>
       ${table(['Stable within 1.x', 'What that means'], [
