@@ -88,6 +88,7 @@ type State struct {
 	Namespace       string        `json:"namespace,omitempty"`
 	K8sKind         string        `json:"k8s_kind,omitempty"`
 	Passive         bool          `json:"passive,omitempty"`
+	Freshness       float64       `json:"freshness,omitempty"` // passive: seconds without a result before it is stale
 	DependsOn       []string      `json:"depends_on,omitempty"`
 	// Downtime names the downtime covering the object now ("ad hoc" for one
 	// scheduled at runtime); empty when none.
@@ -347,6 +348,7 @@ func (e *Engine) syncStatesLocked(first bool) {
 		st.Interval = o.Interval.Seconds()
 		st.MaxAttempts = o.MaxAttempts
 		st.Cluster, st.Namespace, st.K8sKind, st.Passive = o.Cluster, o.Namespace, o.K8sKind, o.Passive && o.Kind != "host"
+		st.Freshness = o.Freshness.Seconds()
 		st.DependsOn = o.DependsOn
 		st.Running = false
 		e.dirty[o.Key] = true
@@ -986,6 +988,9 @@ func (e *Engine) Recheck(keys ...string) int {
 	now := time.Now()
 	for _, k := range keys {
 		if st, ok := e.states[k]; ok {
+			if st.Passive && st.Cluster == "" {
+				continue // nothing to run: results are submitted
+			}
 			if st.Passive && st.Cluster != "" {
 				if rs := e.states[st.Cluster]; rs != nil {
 					rs.NextCheck = now
@@ -1329,12 +1334,13 @@ func (e *Engine) loadState() {
 			st.Description, st.Notes, st.NotesURL, st.CheckName, st.CommandName = cur.Description, cur.Notes, cur.NotesURL, cur.CheckName, cur.CommandName
 			st.RunOn, st.Interval, st.Src, st.MaxAttempts, st.Profile = cur.RunOn, cur.Interval, cur.Src, cur.MaxAttempts, cur.Profile
 			st.Cluster, st.Namespace, st.K8sKind, st.Passive = cur.Cluster, cur.Namespace, cur.K8sKind, cur.Passive
+			st.Freshness = cur.Freshness
 			st.DependsOn = cur.DependsOn
 			if st.NextCheck.Before(time.Now()) || st.NextCheck.Sub(time.Now()) > time.Duration(st.Interval*float64(time.Second)) {
 				st.NextCheck = cur.NextCheck
 			}
 			e.states[k] = st
-		} else if st.Passive {
+		} else if st.Passive && st.Cluster != "" {
 			// A discovered Kubernetes object: keep its history until the
 			// first collection rediscovers it.
 			st.Running = false
@@ -1403,6 +1409,9 @@ func (e *Engine) RunOnce(ctx context.Context, key string) (status.Result, *confi
 	}
 	if o.Internal == "self" {
 		return e.selfResult(), o, nil
+	}
+	if o.Passive && o.Cluster == "" {
+		return status.Result{}, o, fmt.Errorf("%s is passive: IANN runs nothing for it; results are submitted (POST /api/v1/results or iann submit)", key)
 	}
 	if o.Passive {
 		c := m.Kube[o.Cluster]

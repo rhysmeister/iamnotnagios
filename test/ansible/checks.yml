@@ -18,6 +18,18 @@
           - found_hosts.objects | selectattr('managed') | map(attribute='name') | sort | list == ['web01', 'web02']
           - (found_hosts.objects | selectattr('name', 'equalto', 'web01') | first).object.tags == ['ansible']
 
+    - name: Read the passive service
+      iann.iann.config_info:
+        kind: services
+        name: nightly-backup
+      register: backup
+
+    - name: Passive service stored
+      ansible.builtin.assert:
+        that:
+          - backup.object.passive
+          - backup.object.freshness == '26h'
+
     - name: Effective defaults
       iann.iann.config_info:
         section: defaults

@@ -27,6 +27,10 @@ user-visible change. Before tagging a release, move them under a heading
   still there when the downtime ends is notified then. Operators and admins can schedule
   downtimes (new `downtime` permission).
 - The binary embeds the time zone database, so time zones work in minimal images.
+- **Passive checks**: services with `passive: true` run nothing; results are submitted with
+  `POST /api/v1/results` (one, a list or `{"results": [...]}`) or `iann submit`. With
+  `freshness`, no result for that long is CRITICAL (error kind `stale`). The Ansible `service`
+  module has `passive` and `freshness`.
 - **Token scopes**: an API token can be limited to `read`, `results:write`, `actions:write`,
   `config:write` or `admin` (profile page, `iann token create -scopes`, `scopes` in
   `POST /api/me/tokens`). Tokens without scopes, including existing ones, keep their user's full

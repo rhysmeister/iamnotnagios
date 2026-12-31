@@ -185,6 +185,10 @@ Dependencies**.
 pause it. `notifications.default_renotify` sets it for all subscriptions. `escalate:` adds
 tiers (`after: 30m`, `to:` / `webhooks:`) that are told while a problem stays unacknowledged.
 
+**Passive checks**: `passive: true` services run nothing; cron jobs and scripts submit results
+with `POST /api/v1/results` or `iann submit HOST/SERVICE STATUS "output"`, using a token with the
+`results:write` scope. With `freshness: 26h`, no result for that long is CRITICAL.
+
 **Monitoring IANN itself**: the built-in `iann-health` service alerts when checks fall behind,
 notifications keep failing or the state can't be saved. `GET /api/health` returns 503 with the
 reasons (`?live=1` for liveness probes, `?verbose=1` for numbers), and `server.heartbeat` pings

@@ -333,7 +333,12 @@ type Service struct {
 	Vars          map[string]string `yaml:"vars"`
 	Notes         string            `yaml:"notes"`
 	NotesURL      string            `yaml:"notes_url"`
-	Src           Source            `yaml:"-"`
+	// Passive: IANN runs nothing; results are submitted (POST
+	// /api/v1/results, iann submit). Freshness: with no result for this
+	// long, the service goes CRITICAL.
+	Passive   bool     `yaml:"passive"`
+	Freshness Duration `yaml:"freshness"`
+	Src       Source   `yaml:"-"`
 }
 
 // Profile is a named bundle of services applied to hosts with

@@ -335,6 +335,18 @@
     ${arrow('M592 112 C650 112 650 48 708 48', { col: 'ok', flow: true })}${line(825, 76, 825, 98, { col: 'acc' })}${line(825, 156, 825, 178, { col: 'acc' })}`,
   'Everything that changes something is recorded, whichever way it came in, with the outcome. Reading is not.');
 
+  const dPassive = svg(960, 250, `
+    ${box(20, 20, 230, 60, 'Cron job · backup', ['iann submit db01/backup OK …'], C.acc)}
+    ${box(20, 100, 230, 60, 'Any script', ['POST /api/v1/results'], C.vio)}
+    ${box(20, 180, 230, 50, 'Token', ['results:write'], C.warn)}
+    ${box(360, 60, 240, 90, 'db01/nightly-backup', ['passive: true', 'freshness: 26h'], C.ok)}
+    ${box(710, 20, 230, 60, 'Result → state', ['SOFT/HARD, notifications,', 'acks, downtime: as any check'], C.ok)}
+    ${box(710, 120, 230, 70, 'No result in 26h', ['CRITICAL (stale):', '"no result received for 26h"'], C.crit)}
+    ${arrow('M252 50 C305 50 305 90 358 90', { col: 'acc', flow: true })}${arrow('M252 130 C305 130 305 120 358 120', { col: 'vio', flow: true })}${line(135, 160, 135, 178, { col: 'warn', dashed: true })}
+    ${arrow('M602 90 C655 90 655 50 708 50', { col: 'ok', flow: true })}${arrow('M602 125 C655 125 655 155 708 155', { col: 'crit', dashed: true })}
+    ${label(480, 185, 'IANN runs nothing', 'd-note')}`,
+  'A passive service is fed from outside. Freshness turns silence into an alert: a job that stopped running is a problem too.');
+
   const dFlap = svg(960, 250, `
     <rect x="330" y="22" width="320" height="168" rx="12" class="d-window"/>${label(490, 44, 'flapping: state changes are not notified')}
     <path class="d-arrow" d="M60 190 L900 190" style="stroke:var(--text3)"/>
@@ -1422,6 +1434,41 @@ server:
       ])}
       <p>Everything else is derived from these, and a theme may override it too: <code>--brand-grad</code> (primary buttons), <code>--on-accent</code> and <code>--on-status</code> (text on the gradient and on solid status colours), <code>--err-text</code>, <code>--warn-text</code>, <code>--side-bg</code>, <code>--topbar-bg</code>, <code>--overlay</code>, <code>--syn-key --syn-str --syn-num --syn-var</code> (YAML highlighting), <code>--font</code> and <code>--mono</code>.</p>
       ${callout('tip', '💡 To adjust a built-in theme, use its ID and set only what you want to change: <code>[data-theme="dark"] { --accent: #e11d48; }</code>. A new theme must set every base colour above; <code>iann validate</code> warns if one is missing. Copy a theme from <code>/themes.css</code> as a starting point.')}` },
+    { id: 'passive', title: 'Passive checks', html: `
+      <p>Some things IANN can't or shouldn't check itself: a nightly backup, a batch job, a host behind a firewall. A <b>passive</b> service runs nothing. Whatever does the work submits the result, and IANN treats it like any other check: SOFT and HARD states, notifications, acks, downtime, flapping, dependencies and <code>/metrics</code>.</p>
+      ${dPassive}
+      ${code(`
+services:
+  - name: nightly-backup
+    hosts: [db01]
+    passive: true
+    freshness: 26h     # no result for 26h → CRITICAL "no result received"
+`)}
+      <p>A passive service has no <code>check</code>, <code>command</code>, <code>args</code> or <code>run_on</code>. A result counts at once (HARD) unless you set <code>max_attempts</code>. Without <code>freshness</code> it is never stale, and it stays PENDING until the first result arrives.</p>
+      <h3>Freshness</h3>
+      <p>With <code>freshness</code>, silence is a problem too: if no result arrives for that long, the service turns CRITICAL with the error kind <b>stale</b>. That happens once per freshness period, not every few seconds. The clock starts at the last result, or when IANN started, so a restart doesn't make everything stale at once. The next submitted result ends it.</p>
+      <h3>Submitting results</h3>
+      <p>Send results to <code>POST /api/v1/results</code> with an API token. Give the token the <code>results:write</code> scope: it can then submit results and do nothing else, not even read. The token's user needs the operator or admin role.</p>
+      ${code(`
+curl -s -H "Authorization: Bearer $IANN_TOKEN" -X POST https://iann.example.com/api/v1/results \\
+  -d '{"host": "db01", "service": "nightly-backup", "status": 0, "output": "backup OK | size=12GB"}'
+`)}
+      ${table(['Field', 'What'], [
+        ['<code>host</code> and <code>service</code>, or <code>key</code>', 'Which service: <code>"key": "db01/nightly-backup"</code>, or just the name of a service without a host'],
+        ['<code>status</code>', '<code>0</code>–<code>3</code>, or <code>"OK"</code>, <code>"WARNING"</code>, <code>"CRITICAL"</code>, <code>"UNKNOWN"</code>'],
+        ['<code>output</code>', 'Plugin output: the first line is the status text, perfdata goes after <code>|</code>, and more lines become the long output'],
+      ])}
+      <p>Send one result, a list, or <code>{"results": [...]}</code> (up to 1000). The reply says how many were accepted and gives each one's status or error. A single result that fails returns its error: <code>404</code> for an unknown service, <code>409</code> for a service that IANN runs itself (it takes no submitted results), <code>400</code> for a bad status.</p>
+      <h3>From a script: iann submit</h3>
+      ${code(`
+export IANN_URL=https://iann.example.com IANN_TOKEN=iann_…
+if /usr/local/bin/backup.sh; then
+  iann submit db01/nightly-backup OK "backup finished"
+else
+  iann submit db01/nightly-backup CRITICAL "backup failed (exit $?)"
+fi
+`)}
+      <p><code>iann submit KEY STATUS [OUTPUT]</code> takes <code>-url</code> and <code>-token</code> instead of the environment variables. An output of <code>-</code> reads standard input, so <code>backup.sh 2&gt;&amp;1 | iann submit db01/nightly-backup OK -</code> sends the job's own output.</p>` },
     { id: 'self-monitoring', title: 'Monitoring IANN itself', html: `
       <p>Who watches the watcher? A monitor that has stopped looks just like one with nothing to report. IANN watches itself three ways.</p>
       ${dSelf}
@@ -1521,6 +1568,7 @@ curl -s -H "Authorization: Bearer $IANN_TOKEN" \\
         ['<span class="tag err">k8s_forbidden</span>', 'RBAC doesn\'t allow IANN to list something', '<code>iann k8s rbac | kubectl apply -f -</code>'],
         ['<span class="tag err">k8s_api</span>', 'The API server answered with an error or isn\'t ready', 'Check the control plane; the output has the API\'s message'],
         ['<span class="tag err">k8s_workload</span>', 'A pod or workload is failing (the reason is shown)', 'Run the <code>kubectl</code> command next to it'],
+        ['<span class="tag err">stale</span>', 'A passive service received no result within its <code>freshness</code>', 'Check that the job still runs and can reach IANN with its token (see Passive checks)'],
       ])}
       <div class="doc-grid">
         <div class="doc-card"><b>iann test KEY</b><p>Runs one check now and prints the output, the exact command, where it ran, the exit code, stderr and a hint.</p></div>
@@ -1563,7 +1611,7 @@ curl -s -H "Authorization: Bearer $IANN_TOKEN" \\
       <h3>kubectl</h3>${ref([['binary', 'path', 'kubectl', 'kubectl to run'], ['kubeconfig', 'path', 'kubectl\'s own', 'Default kubeconfig'], ['context', 'string', 'current context', 'Default context'], ['namespace', 'string', 'default', 'Default namespace']])}
       <h3>winrm</h3>${ref([['user', 'string', '', 'Default WinRM user'], ['password_env', 'string', '', 'Environment variable with the password'], ['port', 'int', '5985 / 5986 with https', ''], ['https', 'bool', 'false', 'HTTPS listener; over HTTP, NTLM encrypts every message'], ['insecure', 'bool', 'false', 'HTTPS: don\'t verify the certificate'], ['ca_file', 'path', 'system CAs', 'CA for the HTTPS certificate'], ['auth', 'enum', 'ntlm', 'ntlm | basic (basic needs https, or AllowUnencrypted on the host)'], ['connect_timeout', 'duration', '10s', '']])}
       <h3>environments[]</h3>${ref([['name', 'string', '', 'Referred to by hosts, services and clusters, and by users\' environment limits'], ['description', 'string', '', 'Shown in the UI'], ['color', 'string', 'a theme colour', 'CSS colour of the environment\'s tag, e.g. #d9534f']])}
-      <h3>services[]</h3>${ref([['name', 'string', '', 'Unique per host'], ['hosts / host_groups', 'list', '', 'Where it runs (globs allowed). Neither = standalone'], ['check | command', 'string', '', 'Reference a check, or a command directly'], ['args', 'list|map', '', 'Merged over the check\'s args'], ['environment', 'string', '', 'Standalone services only'], ['interval, retry_interval, max_attempts, timeout, run_on, flap_detection', '', '', 'Override the check/defaults'], ['groups', 'list', '', 'Service groups'], ['depends_on', 'list', '', '"service" on the same host, "host/service" or a host: while one fails, this service does not alert. See Dependencies'], ['vars, description, notes, notes_url', '', '', 'Custom macros, and text shown in the UI; notes_url becomes a Runbook button']])}
+      <h3>services[]</h3>${ref([['name', 'string', '', 'Unique per host'], ['hosts / host_groups', 'list', '', 'Where it runs (globs allowed). Neither = standalone'], ['check | command', 'string', '', 'Reference a check, or a command directly'], ['args', 'list|map', '', 'Merged over the check\'s args'], ['environment', 'string', '', 'Standalone services only'], ['interval, retry_interval, max_attempts, timeout, run_on, flap_detection', '', '', 'Override the check/defaults'], ['groups', 'list', '', 'Service groups'], ['depends_on', 'list', '', '"service" on the same host, "host/service" or a host: while one fails, this service does not alert. See Dependencies'], ['passive', 'bool', 'false', 'IANN runs nothing; results are submitted (see Passive checks). No check, command, args or run_on'], ['freshness', 'duration', '', 'Passive only: no result for this long makes it CRITICAL (stale)'], ['vars, description, notes, notes_url', '', '', 'Custom macros, and text shown in the UI; notes_url becomes a Runbook button']])}
       <h3>commands.NAME / checks.NAME</h3>${ref([['line', 'string', '', 'Command: shell line with macros'], ['builtin', 'string', '', 'Command: one of the built-ins'], ['run_on', 'enum', 'auto', 'auto | local | remote'], ['command', 'string', '', 'Check: command to use'], ['args, interval, retry_interval, max_attempts, timeout, description, flap_detection', '', '', 'Check: reusable settings']])}
       <h3>kubernetes[]</h3>${ref([['name', 'string', 'context name', 'Host name for the cluster'], ['context / kubeconfig', 'string', 'current context', 'Which kubeconfig context (KUBECONFIG or ~/.kube/config)'], ['all_contexts', 'bool', 'false', 'One cluster per context in the kubeconfig'], ['in_cluster', 'bool', 'false', 'Use the pod\'s service account'], ['server, token_env | token_file, ca_file, insecure', '', '', 'Direct API access without a kubeconfig'], ['environment', 'string', 'defaults', 'Environment of the cluster\'s checks'], ['namespace_environments', 'map', '', 'Namespace glob → environment'], ['namespaces / exclude_namespaces', 'list', 'all', 'Namespace globs'], ['workloads, node_checks, service_checks', 'bool', 'true', 'Create per-object checks'], ['interval, max_attempts', '', '1m, 2', 'How often to poll the cluster, and failures before HARD'], ['groups, description, notes_url', '', '', 'Service groups for its checks, and text shown in the UI'], ['thresholds', 'map', '', 'When workloads, nodes and capacity turn WARNING or CRITICAL (below)'], ['simulate', 'bool', 'false', 'A fake cluster for demos']])}
       <h3>kubernetes[].thresholds</h3>${ref([['restarts_warn / restart_window', 'int / duration', '3 / 1h', 'Restarts that make a workload WARNING'], ['pending_after', 'duration', '5m', 'How long a pod may stay Pending'], ['capacity_warn / capacity_crit', '%', '85 / 95', 'Cluster requests vs. allocatable'], ['node_usage_warn / node_usage_crit', '%', '90 / 97', 'Node CPU/memory usage (metrics-server)'], ['cert_warn_days', 'int', '14', 'API server / client certificate expiry']])}

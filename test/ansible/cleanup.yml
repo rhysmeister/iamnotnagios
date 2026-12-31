@@ -20,6 +20,7 @@
         - [service_groups, frontend]
         - [services, iann-port]
         - [services, echo]
+        - [services, nightly-backup]
         - [hosts, web01]
         - [hosts, web02]
         - [host_groups, web]

@@ -23,6 +23,7 @@ var routeActions = map[string]string{
 	"PUT /api/me/profile":                          "profile.update",
 	"PUT /api/me/subscriptions":                    "subscriptions.update",
 	"POST /api/action":                             "action",
+	"POST /api/v1/results":                         "results.submit",
 	"POST /api/downtimes":                          "downtime.add",
 	"DELETE /api/downtimes/{id}":                   "downtime.remove",
 	"POST /api/test":                               "check.run",

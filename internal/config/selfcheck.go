@@ -6,6 +6,13 @@ import (
 	"time"
 )
 
+// PassiveCommand is the command name of a passive service, and
+// PassiveRunOn its run_on: results are submitted, nothing runs.
+const (
+	PassiveCommand = "passive"
+	PassiveRunOn   = "passive"
+)
+
 // SelfCheckKey is the key of the built-in service that checks IANN itself.
 const SelfCheckKey = "iann-health"
 
