@@ -66,7 +66,10 @@ Give them **one** place to live.
 - [x] Add a migration step on start (`internal/datadir`): older versions are upgraded in
       place, after a `.bak` copy. Refuse to start on a *newer* version with a clear message.
 - [x] Add `version:` to `iann.yaml`, optional and defaulting to `1` (open question 5, decided).
-      A version newer than IANN reads is an error rather than a warning, like the data files.
+      `iann validate` reports a version newer than this IANN reads, or below 1, as an **error**,
+      and IANN won't load that configuration (a reload keeps the previous one), just as it
+      refuses data files from a newer IANN. `version` in an included file is ignored, with a
+      warning.
 - [x] Add a `CHANGELOG.md` (Keep a Changelog format) at the root. The release workflow puts the
       relevant section into the GitHub release.
 
@@ -382,12 +385,12 @@ Decide these before the milestone that needs them starts.
    built.* A new status would change `iann_object_status`, notification templates, webhook
    payloads, the UI colours and every theme for 1.0. The flag (`unreachable`, with its root cause)
    already suppresses alerts and shows in the UI, the API and the `iann_check_unreachable` gauge.
-5. ~~**Config `version:` (M1.2, deferred to M7.3):**~~ *Decided: only in the main file, file-only.* Was: should it go only in the main `iann.yaml`,
+5. ~~**Config `version:` (M1.2, deferred to M7.3):**~~ *Decided: only in the main file, file-only; an unknown version is an error (see M1.2).* Was: should it go only in the main `iann.yaml`,
    or in every included file and in the files IANN writes (`data/objects.yaml`, `hosts.yaml`)?
    Is it exposed through `/api/v1/config` and Ansible, or is it file-only? A schema version is
    only useful once there is a first incompatible change to the YAML, which the 1.0 field review
    (M7.3) will tell us.
-6. **Client IP behind a reverse proxy (M4.3):** the audit log, the login rate limiter and the
+6. ~~**Client IP behind a reverse proxy (M4.3):**~~ *Decided and built: `server.trusted_proxies`.* Was: the audit log, the login rate limiter and the
    sign-in event record the TCP peer, which is the proxy when there is one. Add a
    `server.trusted_proxies` list (CIDRs) and honour `X-Forwarded-For` only from those?
    Trusting the header from anyone would let a client forge its address.

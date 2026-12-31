@@ -116,7 +116,7 @@ func (s *Server) audited(pattern string, next http.Handler) http.Handler {
 		r = r.WithContext(context.WithValue(r.Context(), auditKey{}, n))
 		rec := &auditRecorder{ResponseWriter: w, code: http.StatusOK}
 		next.ServeHTTP(rec, r)
-		e := audit.Entry{User: n.user, Auth: n.auth, IP: clientIP(r), Action: n.action, Target: n.target, Detail: n.detail, Status: rec.code, OK: rec.code < 400}
+		e := audit.Entry{User: n.user, Auth: n.auth, IP: s.clientIP(r), Action: n.action, Target: n.target, Detail: n.detail, Status: rec.code, OK: rec.code < 400}
 		if e.Action == "" {
 			e.Action = routeActions[pattern]
 		}

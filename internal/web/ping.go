@@ -27,7 +27,7 @@ func (s *Server) pingResult(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 	}
-	e := audit.Entry{Auth: "ping", IP: clientIP(r), Action: "results.ping", Status: http.StatusOK}
+	e := audit.Entry{Auth: "ping", IP: s.clientIP(r), Action: "results.ping", Status: http.StatusOK}
 	if s.Pings == nil {
 		httpErr(w, http.StatusNotFound, "unknown ping URL")
 		return
