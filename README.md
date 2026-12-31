@@ -180,7 +180,8 @@ downtimes:
 ```
 
 Ad hoc: **Schedule downtime** on a host, a service, a group or the Problems page, `iann downtime add web01 -for 2h`,
-or `POST /api/downtimes`. See **Documentation → Downtime**.
+or `POST /api/downtimes`. Subscriptions that list `DOWNTIME` in `states` are told when one starts and
+ends (one message per downtime). See **Documentation → Downtime**.
 
 **Dependencies**: `parents:` on a host (or a host group) names the hosts it is reached through;
 when they are all down it is *unreachable* and doesn't alert. `depends_on:` on a service names

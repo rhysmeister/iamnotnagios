@@ -199,3 +199,12 @@ services:
 		t.Error("datacentre-move covers staging only")
 	}
 }
+
+func TestSubscriptionDowntimeState(t *testing.T) {
+	m := load(t, "notifications:\n  subscriptions:\n    - { name: ops, to: [a@example.com], states: [CRITICAL, downtime] }\n")
+	for _, p := range m.Problems {
+		if p.Severity == "error" {
+			t.Errorf("DOWNTIME refused: %v", p)
+		}
+	}
+}

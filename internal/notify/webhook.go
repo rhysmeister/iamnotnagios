@@ -25,7 +25,7 @@ type Alert struct {
 	Host         string    `json:"host,omitempty"`    // empty for standalone services
 	Service      string    `json:"service,omitempty"` // empty for hosts
 	Environment  string    `json:"environment"`
-	State        string    `json:"state"`    // CRITICAL | WARNING | UNKNOWN | RECOVERY
+	State        string    `json:"state"`    // CRITICAL | WARNING | UNKNOWN | RECOVERY | ACKNOWLEDGED | DOWNTIME STARTED | DOWNTIME ENDED
 	Previous     string    `json:"previous"` // the status before: OK, WARNING, …
 	Output       string    `json:"output"`
 	Hint         string    `json:"hint,omitempty"`
@@ -35,8 +35,8 @@ type Alert struct {
 	Changes      int       `json:"changes"`              // state changes in the roll-up window (1 when immediate)
 	Notification int       `json:"notification"`         // 1 for the first notification of this problem, 2, 3… for repeats (renotify)
 	Escalation   int       `json:"escalation,omitempty"` // the escalation tier (1 for the first) this was sent to
-	By           string    `json:"by,omitempty"`         // ACKNOWLEDGED: who acknowledged it
-	Comment      string    `json:"comment,omitempty"`    // ACKNOWLEDGED: their comment
+	By           string    `json:"by,omitempty"`         // ACKNOWLEDGED: who acknowledged it; DOWNTIME STARTED: who scheduled an ad-hoc downtime
+	Comment      string    `json:"comment,omitempty"`    // ACKNOWLEDGED: their comment; DOWNTIME *: the downtime, its end and comment
 	Time         time.Time `json:"time"`
 }
 
@@ -72,6 +72,9 @@ func buildMessage(m *config.Model, s *config.Subscription, list []item, changes 
 		a.Escalation = it.Tier
 		if it.Ev.Type == "ack" {
 			a.By, a.Comment = it.Ev.User, it.St.AckComment
+		}
+		if isDowntime(it.Ev) {
+			a.By, a.Comment = it.Ev.User, it.Ev.Message
 		}
 		if it.St.Kind == "service" {
 			a.Service = it.St.Name

@@ -20,6 +20,8 @@ user-visible change. Before tagging a release, move them under a heading
 
 ### Added
 
+- Downtime notifications: subscriptions that list `DOWNTIME` in `states` are told when a downtime
+  starts and ends, in one message per downtime with the hosts and services it covers.
 - `server.trusted_proxies`: behind a reverse proxy, the audit log, sessions and the sign-in rate
   limit use the client's address from `X-Forwarded-For`, believed only from the listed proxies.
 - `version: 1` at the top of the main configuration file: optional, and it says which format the

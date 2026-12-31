@@ -168,3 +168,41 @@ func TestAdhocDowntime(t *testing.T) {
 		t.Errorf("still in downtime: %q", st.Downtime)
 	}
 }
+
+// A downtime starting and ending is sent to the notifier once each, as one
+// group of the objects it covers; nothing is sent while it stays active.
+func TestDowntimeStartEndNotifications(t *testing.T) {
+	e, n := downtimeEngine(t)
+	e.RefreshDowntimes(inWindow)
+	e.RefreshDowntimes(inWindow.Add(time.Minute))
+	if len(n.groups) != 1 {
+		t.Fatalf("want one group for the start, got %d: %+v", len(n.groups), n.groups)
+	}
+	keys := map[string]bool{}
+	for _, ev := range n.groups[0] {
+		if ev.Type != EventDowntimeStart || !strings.HasPrefix(ev.Message, "downtime patch started, until ") || !strings.HasSuffix(ev.Message, " · kernel update") {
+			t.Errorf("start event: %+v", ev)
+		}
+		keys[ev.Key] = true
+	}
+	if !keys["web01"] || !keys["web01/disk"] || len(keys) != 2 {
+		t.Errorf("start covers %v, want web01 and web01/disk", keys)
+	}
+	e.RefreshDowntimes(afterWindow)
+	if len(n.groups) != 2 {
+		t.Fatalf("want a group for the end: %+v", n.groups)
+	}
+	for _, ev := range n.groups[1] {
+		if ev.Type != EventDowntimeEnd || ev.Message != "downtime patch ended · kernel update" {
+			t.Errorf("end event: %+v", ev)
+		}
+	}
+	if len(n.groups[1]) != 2 {
+		t.Errorf("end covers %d objects, want 2", len(n.groups[1]))
+	}
+	for _, ev := range e.events {
+		if ev.Type == EventDowntimeStart || ev.Type == EventDowntimeEnd {
+			t.Errorf("per-object downtime event in the event log: %+v", ev)
+		}
+	}
+}

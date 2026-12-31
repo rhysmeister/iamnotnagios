@@ -97,10 +97,9 @@ downtimes:
       in `data/downtimes.json` (runtime state, like acks: open question 2, decided), with an expiry.
 - [x] Problems in downtime still change state and appear in the UI with a 🔧 badge,
       but are not notified. A HARD problem still present **when the window ends** is notified then.
-- [ ] Send notifications when a window starts and ends, behind a subscription option (`downtime: true`).
-      **Deferred**: needs a notification message for something that is not a state change. It
-      fits better with M3 (acknowledgement notifications need the same). Start and end are in
-      the event log.
+- [x] Send notifications when a window starts and ends, to subscriptions that list `DOWNTIME` in
+      `states` (like `ACK`, rather than a separate `downtime: true`): one message per downtime and
+      subscription, with the objects it matches.
 - [x] UI: a "Schedule downtime" action on a host or service, and in bulk from Problems
       (with M3.5), plus a Downtimes page that lists active and upcoming windows. (Not on group
       pages yet: a config downtime with `host_groups:` covers that case.)
