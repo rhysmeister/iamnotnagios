@@ -289,7 +289,7 @@ Config path: `-c`, `$IANN_CONFIG`, `./iann.yaml`, then `/etc/iann/iann.yaml`.
   docker run -d --name iann -p 8080:8080 -v "$PWD/conf:/etc/iann" -v iann-data:/var/lib/iann $IMAGE
   docker logs iann                                                # the first admin password
   ```
-  To build it yourself: `docker build -t iann .` [QUICKSTART.md](QUICKSTART.md) has these steps with the demo hosts removed and clean-up.
+  To build it yourself: `docker build -t iann .` [QUICKSTART.md](QUICKSTART.md) has these steps, plus removing the demo hosts and cleaning up.
 - **TLS**: set `server.tls_cert_file` / `server.tls_key_file`, or put IANN behind a reverse proxy
   (SSE needs proxy buffering disabled; IANN sends `X-Accel-Buffering: no`). List the proxy in
   `server.trusted_proxies` so the audit log and the sign-in limit see the client's address.
