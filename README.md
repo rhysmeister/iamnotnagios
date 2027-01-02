@@ -117,7 +117,7 @@ notifications:
     - { name: oncall, to: [oncall@example.com], webhooks: [ops-slack], environments: [prod], states: [CRITICAL, RECOVERY], rollup: 0s }
 ```
 
-**Host wizard**: hosts added under **Hosts → Add hosts** are kept in `data/hosts.yaml`, plain IANN YAML that is
+**Host wizard**: hosts added under **Hosts → Add hosts** (directly, or through a jump host) are kept in `data/hosts.yaml`, plain IANN YAML that is
 loaded with your configuration (like clusters in `data/kubernetes.yaml`). A service group entry there uses
 `extend: true` to add members to a group you declared elsewhere. See **Documentation → Adding hosts**.
 

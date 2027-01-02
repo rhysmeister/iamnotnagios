@@ -605,7 +605,7 @@ pre.code-pre { background: var(--bg2); border: 1px solid var(--border); border-r
 .wz-opt { display: flex; gap: 10px; align-items: flex-start; padding: 10px 12px; border-radius: 10px; border: 1px solid var(--border); background: var(--bg2); cursor: pointer; }
 .wz-opt input { width: auto; margin-top: 3px; }
 .wz-opt.on { border-color: color-mix(in srgb, var(--accent) 50%, transparent); background: color-mix(in srgb, var(--accent) 7%, var(--bg2)); }
-.wz-what .step b { width: 20px; height: 20px; border-radius: 50%; display: grid; place-items: center; font-size: 11px; background: var(--brand-grad); color: var(--on-accent); }
+.wz-what .step > b { width: 20px; height: 20px; border-radius: 50%; display: grid; place-items: center; font-size: 11px; background: var(--brand-grad); color: var(--on-accent); }
 .wz-hosts { display: grid; gap: 10px; }
 .wz-host { border: 1px solid var(--border); border-radius: 12px; padding: 10px 12px; background: var(--bg2); }
 .wz-host.off { opacity: .55; }

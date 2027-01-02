@@ -111,9 +111,17 @@ func wizardConnections(m *config.Model) map[string]any {
 		}
 	}
 	_, kerr := exec.LookPath(c.Kubectl.Binary)
+	sshHosts := []string{} // jump host candidates
+	for n, t := range m.HostConn {
+		if t != nil && t.Type == "ssh" {
+			sshHosts = append(sshHosts, n)
+		}
+	}
+	sort.Strings(sshHosts)
 	return map[string]any{
-		"docker":  map[string]any{"socket": c.Docker.Socket},
-		"kubectl": map[string]any{"namespace": c.Kubectl.Namespace, "context": c.Kubectl.Context, "clusters": clusters, "found": kerr == nil, "binary": c.Kubectl.Binary},
+		"ssh_hosts": sshHosts,
+		"docker":    map[string]any{"socket": c.Docker.Socket},
+		"kubectl":   map[string]any{"namespace": c.Kubectl.Namespace, "context": c.Kubectl.Context, "clusters": clusters, "found": kerr == nil, "binary": c.Kubectl.Binary},
 		"winrm": map[string]any{"user": c.WinRM.User, "password_env": c.WinRM.PasswordEnv, "port": c.WinRM.Port, "https": c.WinRM.HTTPS,
 			"insecure": c.WinRM.Insecure, "auth": c.WinRM.Auth},
 		"default_profiles": map[string][]string{"linux": {"linux"}, "windows": {"windows"}},
@@ -130,6 +138,9 @@ type discoverReq struct {
 	// Windows hosts (host or host:port), and user, port and password are
 	// not used.
 	Conn *register.Conn `json:"connection,omitempty"`
+	// Optional: reach the hosts through this jump host (ssh, docker and
+	// kubectl): a host's name or [user@]address[:port].
+	Via string `json:"via,omitempty"`
 }
 
 type discoverResult struct {
@@ -137,6 +148,7 @@ type discoverResult struct {
 	Address     string          `json:"address"`
 	Port        int             `json:"port"`
 	Conn        *register.Conn  `json:"conn,omitempty"` // nil: SSH
+	Via         string          `json:"via,omitempty"`  // SSH hosts: the jump host (docker, kubectl: in conn)
 	OS          string          `json:"os"`             // linux | windows
 	OK          bool            `json:"ok"`
 	Error       string          `json:"error,omitempty"`
@@ -188,9 +200,20 @@ func (s *Server) hostsDiscover(w http.ResponseWriter, r *http.Request, u *auth.U
 	if q.Conn != nil && (q.Conn.Type == "" || q.Conn.Type == "ssh") {
 		q.Conn = nil
 	}
-	if q.Conn != nil && m == nil {
+	if (q.Conn != nil || q.Via != "") && m == nil {
 		httpErr(w, http.StatusServiceUnavailable, "the configuration is not loaded")
 		return
+	}
+	via := strings.TrimSpace(q.Via)
+	if err := register.ValidateVia(via); err != nil {
+		httpErr(w, http.StatusBadRequest, err.Error())
+		return
+	}
+	if q.Conn != nil {
+		if err := q.Conn.SetVia(via); err != nil {
+			httpErr(w, http.StatusBadRequest, err.Error())
+			return
+		}
 	}
 	user, defPort := strings.TrimSpace(q.User), q.Port
 	if user == "" {
@@ -224,7 +247,7 @@ func (s *Server) hostsDiscover(w http.ResponseWriter, r *http.Request, u *auth.U
 			if q.Conn != nil {
 				out[i] = s.discoverConn(ctx, m, a, q.Conn, reserved)
 			} else {
-				out[i] = s.discoverOne(ctx, m, a, user, defPort, q.Password, reserved)
+				out[i] = s.discoverOne(ctx, m, a, user, defPort, via, q.Password, reserved)
 			}
 		}(i, a)
 	}
@@ -232,18 +255,19 @@ func (s *Server) hostsDiscover(w http.ResponseWriter, r *http.Request, u *auth.U
 	writeJSON(w, map[string]any{"results": out, "user": user})
 }
 
-func (s *Server) discoverOne(ctx context.Context, m *config.Model, a, user string, defPort int, password string, reserved []string) discoverResult {
+func (s *Server) discoverOne(ctx context.Context, m *config.Model, a, user string, defPort int, via, password string, reserved []string) (res discoverResult) {
 	start := time.Now()
 	host, port, err := splitAddress(a, defPort)
-	res := discoverResult{Target: a, Address: host, Port: port, OS: "linux"}
+	res = discoverResult{Target: a, Address: host, Port: port, Via: via, OS: "linux"}
 	defer func() { res.TookMs = time.Since(start).Milliseconds() }()
 	if err != nil {
 		res.Error, res.ErrorKind = err.Error(), "config"
 		return res
 	}
-	t := &config.SSHTarget{Host: host, Address: host, Port: port, User: user, UseAgent: true}
-	if m != nil {
-		t.KeyFile, t.UseAgent = m.Cfg.SSH.KeyFile, m.Cfg.SSH.UseAgent == nil || *m.Cfg.SSH.UseAgent
+	t, err := wizardSSHTarget(m, host, host, port, user, via)
+	if err != nil {
+		res.Error, res.ErrorKind = err.Error(), "config"
+		return res
 	}
 	hctx, cancel := context.WithTimeout(ctx, 45*time.Second)
 	defer cancel()
@@ -266,7 +290,11 @@ func (s *Server) discoverOne(ctx context.Context, m *config.Model, a, user strin
 	}
 	res.OK, res.Facts = true, facts
 	res.Name = register.NameFor(facts.Hostname, host)
-	res.Ports = register.Probe(hctx, host, facts.Listeners, 2*time.Second)
+	if via != "" {
+		res.Ports = register.BehindJump(facts.Listeners, via)
+	} else {
+		res.Ports = register.Probe(hctx, host, facts.Listeners, 2*time.Second)
+	}
 	register.Suggest(res.Ports, port, reserved)
 	s.markExisting(m, &res)
 	return res
@@ -278,9 +306,9 @@ var containerID = regexp.MustCompile(`^[0-9a-f]{12}$`)
 // discoverConn discovers one host through a docker, kubectl or winrm
 // connection: target is a container, a pod (or namespace/pod) or a Windows
 // host (host or host:port).
-func (s *Server) discoverConn(ctx context.Context, m *config.Model, target string, tmpl *register.Conn, reserved []string) discoverResult {
+func (s *Server) discoverConn(ctx context.Context, m *config.Model, target string, tmpl *register.Conn, reserved []string) (res discoverResult) {
 	start := time.Now()
-	res := discoverResult{Target: strings.TrimSpace(target), OS: "linux"}
+	res = discoverResult{Target: strings.TrimSpace(target), OS: "linux"}
 	if tmpl.Windows() {
 		res.OS = "windows"
 	}
@@ -326,6 +354,8 @@ func (s *Server) discoverConn(ctx context.Context, m *config.Model, target strin
 		}
 		name := c.Type == register.ConnDocker && resolves(hctx, wh.Name)
 		switch {
+		case c.Via() != "":
+			// Behind a jump host: the port checks can't reach it anyway.
 		case name:
 			res.Address = wh.Name
 		case len(wh.IPs) > 0:
@@ -334,7 +364,11 @@ func (s *Server) discoverConn(ctx context.Context, m *config.Model, target strin
 	}
 	res.OK, res.Facts = true, facts
 	res.Name = register.NameFor(hostname, addr)
-	res.Ports = register.Probe(hctx, res.Address, facts.Listeners, 2*time.Second)
+	if c.Via() != "" {
+		res.Ports = register.BehindJump(facts.Listeners, c.Via())
+	} else {
+		res.Ports = register.Probe(hctx, res.Address, facts.Listeners, 2*time.Second)
+	}
 	if c.Windows() {
 		register.SuggestWindows(res.Ports, reserved)
 	} else {
@@ -380,6 +414,7 @@ type registerReq struct {
 	ServiceGroup string         `json:"service_group"`
 	Profiles     []string       `json:"profiles"`
 	Exclude      []string       `json:"exclude"`
+	Via          string         `json:"via"` // jump host for every host (ssh, docker, kubectl)
 	Hosts        []registerHost `json:"hosts"`
 	DryRun       bool           `json:"dry_run"` // only return the YAML that would be written
 }
@@ -463,6 +498,12 @@ func (s *Server) hostsRegister(w http.ResponseWriter, r *http.Request, u *auth.U
 			Profiles: q.Profiles, Exclude: q.Exclude, Services: h.Services, Conn: h.Conn}
 		if reg.Conn != nil && (reg.Conn.Type == "" || reg.Conn.Type == "ssh") {
 			reg.Conn = nil
+		}
+		if via := strings.TrimSpace(q.Via); reg.Conn == nil {
+			reg.Via = via
+		} else if err := reg.Conn.SetVia(via); err != nil {
+			httpErr(w, http.StatusBadRequest, err.Error())
+			return
 		}
 		if reg.Port == 0 {
 			reg.Port = q.Port
@@ -580,10 +621,6 @@ func (s *Server) prepareHost(ctx context.Context, m *config.Model, reg register.
 	if port == 0 {
 		port = 22
 	}
-	t := &config.SSHTarget{Host: reg.Name, Address: reg.Address, Port: port, User: reg.User, UseAgent: true}
-	if m != nil {
-		t.KeyFile, t.UseAgent = m.Cfg.SSH.KeyFile, m.Cfg.SSH.UseAgent == nil || *m.Cfg.SSH.UseAgent
-	}
 	fail := func(err error) registerResult {
 		res.Error = err.Error()
 		var se *sshx.Error
@@ -591,6 +628,10 @@ func (s *Server) prepareHost(ctx context.Context, m *config.Model, reg register.
 			res.Hint = se.Hint
 		}
 		return res
+	}
+	t, err := wizardSSHTarget(m, reg.Name, reg.Address, port, reg.User, reg.Via)
+	if err != nil {
+		return fail(err)
 	}
 	if install && password != "" {
 		hctx, cancel := context.WithTimeout(ctx, 30*time.Second)
@@ -616,6 +657,28 @@ func (s *Server) prepareHost(ctx context.Context, m *config.Model, reg register.
 	}
 	res.OK, res.Passwordless = true, true
 	return res
+}
+
+// wizardSSHTarget is how the wizard logs in to a host it is adding: the
+// global ssh: settings, and the jump host if via is set (resolved like the
+// configuration would: a host's name or [user@]address[:port]).
+func wizardSSHTarget(m *config.Model, name, address string, port int, user, via string) (*config.SSHTarget, error) {
+	if via == "" || m == nil {
+		t := &config.SSHTarget{Host: name, Address: address, Port: port, User: user, UseAgent: true}
+		if m != nil {
+			t.KeyFile, t.UseAgent = m.Cfg.SSH.KeyFile, m.Cfg.SSH.UseAgent == nil || *m.Cfg.SSH.UseAgent
+		}
+		return t, nil
+	}
+	ct, err := m.ConnFor(config.Host{Name: name, Address: address, Connection: "ssh",
+		SSH: &config.HostSSH{User: user, Port: port, Via: via}})
+	if err != nil {
+		return nil, err
+	}
+	if ct.SSH == nil {
+		return nil, fmt.Errorf("%s: no SSH connection", name)
+	}
+	return ct.SSH, nil
 }
 
 // testConn checks that IANN can run commands through a docker, kubectl or

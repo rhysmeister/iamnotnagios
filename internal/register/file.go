@@ -44,6 +44,7 @@ type HostEntry struct {
 type SSHEntry struct {
 	User string `yaml:"user,omitempty"`
 	Port int    `yaml:"port,omitempty"`
+	Via  string `yaml:"via,omitempty"`
 }
 
 type ServiceEntry struct {
@@ -68,6 +69,7 @@ type Host struct {
 	Address      string        `json:"address"`
 	Port         int           `json:"port"`           // SSH port (0 = 22)
 	User         string        `json:"user"`           // SSH user
+	Via          string        `json:"via,omitempty"`  // SSH jump host (docker and kubectl: in Conn)
 	Conn         *Conn         `json:"conn,omitempty"` // docker, kubectl or winrm instead of SSH
 	Environment  string        `json:"environment"`
 	Description  string        `json:"description"`
@@ -174,6 +176,12 @@ func (h *Host) Validate() error {
 	if err := h.Conn.Validate(); err != nil {
 		return fmt.Errorf("%s: %v", h.Name, err)
 	}
+	if h.Via != "" && h.Conn != nil {
+		return fmt.Errorf("%s: via is for ssh hosts here: a %s host's jump host goes in its connection", h.Name, h.Conn.Type)
+	}
+	if err := ValidateVia(h.Via); err != nil {
+		return fmt.Errorf("%s: %v", h.Name, err)
+	}
 	for _, g := range append(append([]string{}, h.Groups...), h.ServiceGroup) {
 		if g != "" && !nameRe.MatchString(g) {
 			return fmt.Errorf("invalid group name %q: use letters, digits, '.', '-', '_'", g)
@@ -214,7 +222,7 @@ func (d *Doc) Put(h Host) error {
 		Groups: nonEmpty(h.Groups), Tags: []string{"registered"}}
 	switch {
 	case h.Conn == nil:
-		e.SSH = &SSHEntry{User: h.User}
+		e.SSH = &SSHEntry{User: h.User, Via: h.Via}
 		if h.Port != 0 && h.Port != 22 {
 			e.SSH.Port = h.Port
 		}

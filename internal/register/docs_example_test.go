@@ -3,8 +3,11 @@ package register
 import (
 	"os"
 	"path/filepath"
+	"reflect"
 	"strings"
 	"testing"
+
+	"gopkg.in/yaml.v3"
 
 	"github.com/iann/iann/internal/config"
 )
@@ -18,7 +21,7 @@ func docsHostsExample(t *testing.T) string {
 		t.Fatal(err)
 	}
 	src := string(b)
-	const start = "${code(`\n# data/hosts.yaml"
+	const start = "${code(`\n# data/hosts.yaml (written by the host wizard)"
 	i := strings.Index(src, start)
 	if i < 0 {
 		t.Fatal("hosts.yaml example not found in docs.js")
@@ -159,5 +162,61 @@ func TestDocsOtherConnectionsExample(t *testing.T) {
 	}
 	if len(m2.Objects) != len(m.Objects) {
 		t.Errorf("the wizard writes %d checks, the docs %d", len(m2.Objects), len(m.Objects))
+	}
+}
+
+// The "Hosts behind a jump host" example loads, and is what the wizard
+// writes for such a host.
+func TestDocsViaHostsExample(t *testing.T) {
+	b, err := os.ReadFile("../web/static/docs.js")
+	if err != nil {
+		t.Fatal(err)
+	}
+	src := string(b)
+	const start = "${code(`\n# data/hosts.yaml, a host added through"
+	i := strings.Index(src, start)
+	if i < 0 {
+		t.Fatal("jump host example not found in docs.js")
+	}
+	example := src[i+len("${code(`\n"):]
+	example = example[:strings.Index(example, "`)}")]
+	dir := t.TempDir()
+	main, hosts := filepath.Join(dir, "iann.yaml"), filepath.Join(dir, "hosts.yaml")
+	if err := os.WriteFile(main, []byte("ssh: { user: iann }\nhosts:\n  - { name: bastion, address: 192.0.2.10, ssh: { user: jump } }\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(hosts, []byte(example), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	cfg, files, probs := config.LoadWith(main, hosts)
+	m := config.Resolve(cfg, files)
+	if probs = append(probs, m.Problems...); probs.HasErrors() {
+		t.Fatalf("docs example has errors: %v", probs)
+	}
+	if st := m.HostSSH["db01"]; st == nil || st.Via == nil || st.Via.Host != "bastion" {
+		t.Fatalf("db01 is not reached through bastion: %+v", st)
+	}
+	if o := m.ObjByKey["db01"]; o == nil || o.CheckName != "connection" {
+		t.Errorf("db01's host check: %+v", o)
+	}
+	if o := m.ObjByKey["db01/postgres"]; o == nil || o.Args.Map["name"] != "postgres" {
+		t.Errorf("postgres: %+v", o)
+	}
+
+	// The wizard writes the same thing (comments aside).
+	ports := BehindJump([]Listener{{Port: 5432, Process: "postgres"}}, "bastion")
+	Suggest(ports, 22, nil)
+	d := &Doc{}
+	if err := d.Put(Host{Name: "db01", Address: "10.20.0.5", User: "iann", Via: "bastion", Profiles: []string{"linux"},
+		Description: "Debian GNU/Linux 12 (bookworm) · 4 CPUs · 7.8 GiB",
+		Services:    []PortService{{Name: ports[0].Service, Kind: ports[0].Kind, Port: 5432, Process: "postgres"}}}); err != nil {
+		t.Fatal(err)
+	}
+	var want, got any
+	wb, _ := d.Bytes()
+	_ = yaml.Unmarshal([]byte(example), &want)
+	_ = yaml.Unmarshal(wb, &got)
+	if !reflect.DeepEqual(want, got) {
+		t.Errorf("the wizard writes\n%s\nbut the docs show\n%s", wb, example)
 	}
 }
