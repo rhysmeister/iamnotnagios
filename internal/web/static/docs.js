@@ -14,7 +14,7 @@
 'use strict';
 
 (function () {
-  const DOCS_UPDATED = '2026-12-31';
+  const DOCS_UPDATED = '2027-01-02';
 
   // ───────────────────────────────────────────── diagram helpers
   const C = { acc: 'var(--accent)', vio: 'var(--accent2)', ok: 'var(--ok)', warn: 'var(--warn)', crit: 'var(--crit)', unk: 'var(--unk)', mute: 'var(--pend)', pink: 'var(--pink)' };
@@ -611,7 +611,8 @@ notifications:
       <h3>Services expand into checks</h3>
       ${dExpansion}
       <h3>Hot reload</h3>
-      ${dReload}` },
+      ${dReload}
+      <p>When a saved file has errors, IANN keeps running the last good configuration and shows a red banner at the top of every page. Click it for the <b>Configuration</b> page, which lists each problem with its file and line (click one to see the file there). That page follows along as you save: fix the file and it turns back to <b>Valid</b>, no reload needed.</p>` },
     { id: 'example', title: 'Configuration by example', html: `
       ${code(`
 environments:
