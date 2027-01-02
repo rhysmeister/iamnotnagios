@@ -1397,11 +1397,13 @@ async function loadUsers() {
   let users;
   try { users = await api('GET', '/api/users'); } catch (e) { c.innerHTML = `<div class="err-box">${esc(e.message)}</div>`; return; }
   S.cache.users = users;
+  // "Send reset link" needs email and base_url, as "Forgot password?" does.
+  const resetOn = await fetch('/api/auth/methods').then((r) => r.json()).then((m) => !!m.password_reset).catch(() => false);
   c.innerHTML = `<div class="card table-wrap"><table class="tbl"><thead><tr><th>User</th><th>Role</th><th>Environments</th><th>Email</th><th>Last login</th><th></th></tr></thead><tbody>
   ${users.map((u) => `<tr><td><div class="row" style="gap:10px"><div class="avatar" style="width:28px;height:28px;font-size:12px">${esc((u.name || u.username)[0].toUpperCase())}</div><div><div class="name">${esc(u.username)} ${u.disabled ? '<span class="tag err">disabled</span>' : ''}${u.must_change_password ? ' <span class="tag">must change password</span>' : ''}${u.source === 'oidc' ? ' <span class="tag" title="Signs in with single sign-on; no IANN password">SSO</span>' : ''}</div><div class="dim small">${esc(u.name || '')}</div></div></div></td>
     <td><span class="tag">${esc(u.role)}</span></td><td>${u.environments && u.environments.length ? u.environments.map(envTag).join(' ') : '<span class="dim small">all</span>'}</td>
     <td class="small">${esc(u.email || '')}</td><td class="small dim">${ago(u.last_login)}</td>
-    <td class="nowrap" style="text-align:right"><button class="btn sm" data-act="edit-user" data-u="${esc(u.username)}">Edit</button> ${u.source === 'oidc' ? '' : `<button class="btn sm" data-act="reset-pw" data-u="${esc(u.username)}">Reset password</button>`} ${u.username !== S.me.username ? `<button class="btn sm danger" data-act="del-user" data-u="${esc(u.username)}">Delete</button>` : ''}</td></tr>`).join('')}
+    <td class="nowrap" style="text-align:right"><button class="btn sm" data-act="edit-user" data-u="${esc(u.username)}">Edit</button> ${u.source === 'oidc' ? '' : `<button class="btn sm" data-act="reset-pw" data-u="${esc(u.username)}">Reset password</button>`} ${resetOn && u.source !== 'oidc' && u.email && !u.disabled ? `<button class="btn sm" data-act="reset-link" data-u="${esc(u.username)}" data-email="${esc(u.email)}" title="Email them a link to choose a new password">Send reset link</button>` : ''} ${u.username !== S.me.username ? `<button class="btn sm danger" data-act="del-user" data-u="${esc(u.username)}">Delete</button>` : ''}</td></tr>`).join('')}
   </tbody></table></div>`;
 }
 function userForm(u) {
@@ -1602,6 +1604,7 @@ async function doAction(el) {
       case 'test-webhook': el.disabled = true; try { await api('POST', `/api/notifications/webhooks/${enc(el.dataset.name)}/test`); toast(`Test sent to ${esc(el.dataset.name)}`, 'ok'); } finally { el.disabled = false; } break;
       case 'new-user': userForm(null); break;
       case 'edit-user': userForm(S.cache.users.find((u) => u.username === el.dataset.u)); break;
+      case 'reset-link': if (await confirmBox('Send reset link?', `Email <b>${esc(el.dataset.email)}</b> a link to choose a new password for <b>${esc(el.dataset.u)}</b>? It works once, for 30 minutes. Their current password keeps working until they use it.`, 'Send')) { try { const r = await api('POST', `/api/users/${enc(el.dataset.u)}/reset-link`); toast(`Reset link sent to ${esc(r.email)}`, 'ok'); } catch (x) { toast(esc(x.message), 'err'); } } break;
       case 'reset-pw': if (await confirmBox('Reset password?', `Generate a new temporary password for <b>${esc(el.dataset.u)}</b>? Their sessions will be signed out.`, 'Reset')) { const r = await api('POST', `/api/users/${enc(el.dataset.u)}/reset`); modal({ title: 'New temporary password', body: `<div class="keybox"><code id="tmppw">${esc(r.password)}</code><button class="btn" data-act="copy" data-target="tmppw">Copy</button></div>`, foot: '<button class="btn primary" data-close>Done</button>' }); loadUsers(); } break;
       case 'del-user': if (await confirmBox('Delete user?', `Delete <b>${esc(el.dataset.u)}</b>? This cannot be undone.`, 'Delete', true)) { await api('DELETE', '/api/users/' + enc(el.dataset.u)); toast('User deleted', 'ok'); loadUsers(); } break;
       default:

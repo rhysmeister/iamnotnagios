@@ -16,6 +16,9 @@ user-visible change. Before tagging a release, move them under a heading
   30 minutes. The answer never reveals whether an account exists. A reset signs the account out
   everywhere and emails a confirmation. New audit actions: `password.reset_request` and
   `password.reset`.
+- **Send reset link** on the Users page (and `POST /api/users/NAME/reset-link`): admins email
+  a user the same link instead of handing over a temporary password. Audit action
+  `user.send_reset_link`.
 
 ## [1.0.0-rc.1] - 2026-12-31
 

@@ -171,3 +171,36 @@ func TestPasswordResetOff(t *testing.T) {
 		})
 	}
 }
+
+// An admin sends a reset link from the Users page.
+func TestAdminResetLink(t *testing.T) {
+	a, mails := resetEnv(t, resetTestConfig)
+	a.s.Users.Create(auth.User{Username: "bob", Role: auth.RoleViewer}, "a-long-password-4") // no email
+	if st, _ := a.call(a.viewer, "POST", "/api/users/alice/reset-link", nil); st != http.StatusForbidden {
+		t.Fatalf("viewer: %d", st)
+	}
+	st, r := a.call(a.admin, "POST", "/api/users/alice/reset-link", nil)
+	if st != http.StatusOK || r["email"] != "alice@example.com" {
+		t.Fatalf("send: %d %v", st, r)
+	}
+	m := nextMail(t, mails) // sent before the answer
+	if m.to != "alice@example.com" || !strings.Contains(m.text, "An admin (root) asked") || !strings.Contains(m.text, "https://iann.example.com/#/reset/") {
+		t.Fatalf("mail: %+v", m)
+	}
+	if _, err := a.s.Users.Authenticate("alice", "a-long-password-3"); err != nil {
+		t.Fatal("the old password must keep working until the link is used")
+	}
+	for name, want := range map[string]int{
+		"alice":  http.StatusTooManyRequests, // again within a minute
+		"bob":    http.StatusBadRequest,      // no email address
+		"nobody": http.StatusNotFound,
+	} {
+		if st, r := a.call(a.admin, "POST", "/api/users/"+name+"/reset-link", nil); st != want {
+			t.Errorf("%s: %d %v, want %d", name, st, r, want)
+		}
+	}
+	off, _ := resetEnv(t, resetTestConfig+"auth: { password_reset: false }\n")
+	if st, r := off.call(off.admin, "POST", "/api/users/alice/reset-link", nil); st != http.StatusBadRequest || !strings.Contains(r["error"].(string), "base_url") {
+		t.Fatalf("switched off: %d %v", st, r)
+	}
+}

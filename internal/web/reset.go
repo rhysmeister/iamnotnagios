@@ -60,7 +60,7 @@ func (s *Server) forgotPassword(w http.ResponseWriter, r *http.Request) {
 			e.Detail = "not sent: " + err.Error() // ErrResetTooSoon
 		} else {
 			e.Detail, e.OK = "reset link emailed", true
-			go s.sendResetLink(m, u, tok, ip) // in the background: the answer takes as long either way
+			go s.mailResetLink(m, u, tok, "Someone (from "+ip+")") // in the background: the answer takes as long either way
 		}
 	}
 	s.audit(e)
@@ -113,26 +113,76 @@ func (s *Server) sendMail(m *config.Model, to, subject, text, htmlBody string) e
 	return notify.Send(m.Cfg.Notifications.SMTP, []string{to}, subject, text, htmlBody)
 }
 
-func (s *Server) sendResetLink(m *config.Model, u auth.User, tok, ip string) {
+// mailResetLink sends a reset link in the background and reports a failure
+// as a system event: the person who asked is never told.
+func (s *Server) mailResetLink(m *config.Model, u auth.User, tok, asker string) {
+	if err := s.sendResetLink(m, u, tok, asker); err != nil {
+		log.Printf("auth: password reset email to %s failed: %v", u.Email, err)
+		s.Engine.AddEvent(engine.Event{Type: "system", User: u.Username, Message: "FAILED password reset email: " + err.Error()})
+	}
+}
+
+// sendResetLink emails a reset link. asker says who asked for it, e.g.
+// "Someone (from 192.0.2.7)" or "An admin (root)".
+func (s *Server) sendResetLink(m *config.Model, u auth.User, tok, asker string) error {
 	// The link is built from base_url, never from the request's Host
 	// header, which whoever asks for the reset controls. The secret is in
 	// the fragment, so it never reaches a server or proxy log.
 	link := strings.TrimRight(m.Cfg.Server.BaseURL, "/") + "/#/reset/" + tok
 	title := m.Cfg.Server.Title
 	mins := int(auth.ResetTTL / time.Minute)
-	text := fmt.Sprintf("Someone (from %s) asked to reset the %s password for %s.\n\nTo choose a new password, open this link within %d minutes:\n\n%s\n\nThe link works once. If you didn't ask, ignore this email: your password stays the same.\n",
-		ip, title, u.Username, mins, link)
+	text := fmt.Sprintf("%s asked to reset the %s password for %s.\n\nTo choose a new password, open this link within %d minutes:\n\n%s\n\nThe link works once. If you didn't expect this, ignore this email: your password stays the same.\n",
+		asker, title, u.Username, mins, link)
 	body := fmt.Sprintf(`<div style="font-family:sans-serif;padding:20px;max-width:560px">
 <h2>Reset your %s password</h2>
-<p>Someone (from %s) asked to reset the password for <b>%s</b>.</p>
+<p>%s asked to reset the password for <b>%s</b>.</p>
 <p><a href="%s" style="display:inline-block;padding:10px 18px;background:#2563eb;color:#fff;border-radius:6px;text-decoration:none">Choose a new password</a></p>
-<p>The link works once, for %d minutes. If you didn't ask, ignore this email: your password stays the same.</p>
+<p>The link works once, for %d minutes. If you didn't expect this, ignore this email: your password stays the same.</p>
 <p style="color:#666;font-size:12px;word-break:break-all">%s</p></div>`,
-		html.EscapeString(title), html.EscapeString(ip), html.EscapeString(u.Username), html.EscapeString(link), mins, html.EscapeString(link))
-	if err := s.sendMail(m, u.Email, "["+title+"] Reset your password", text, body); err != nil {
-		log.Printf("auth: password reset email to %s failed: %v", u.Email, err)
-		s.Engine.AddEvent(engine.Event{Type: "system", User: u.Username, Message: "FAILED password reset email: " + err.Error()})
+		html.EscapeString(title), html.EscapeString(asker), html.EscapeString(u.Username), html.EscapeString(link), mins, html.EscapeString(link))
+	return s.sendMail(m, u.Email, "["+title+"] Reset your password", text, body)
+}
+
+// adminResetLink emails a user a reset link on an admin's behalf (Users
+// page). Unlike the sign-in page it says what went wrong, and sends at
+// once so an SMTP failure shows.
+func (s *Server) adminResetLink(w http.ResponseWriter, r *http.Request, admin *auth.User) {
+	m, on := s.passwordResetOn()
+	if !on {
+		httpErr(w, http.StatusBadRequest, "password reset by email needs notifications.smtp and server.base_url (and auth.password_reset not false)")
+		return
 	}
+	name := r.PathValue("name")
+	u, ok := s.Users.Get(name)
+	switch {
+	case !ok:
+		httpErr(w, http.StatusNotFound, fmt.Sprintf("no such user %q", name))
+		return
+	case u.Source == auth.SourceOIDC:
+		httpErr(w, http.StatusBadRequest, name+" signs in with single sign-on and has no IANN password")
+		return
+	case u.Disabled:
+		httpErr(w, http.StatusBadRequest, name+" is disabled: enable the account first")
+		return
+	case u.Email == "":
+		httpErr(w, http.StatusBadRequest, name+" has no email address: add one, or use Reset password")
+		return
+	}
+	tok, err := s.Users.NewResetToken(name)
+	if errors.Is(err, auth.ErrResetTooSoon) {
+		httpErr(w, http.StatusTooManyRequests, err.Error()+": try again shortly")
+		return
+	} else if err != nil {
+		httpErr(w, http.StatusBadRequest, err.Error())
+		return
+	}
+	if err := s.sendResetLink(m, u, tok, "An admin ("+admin.Username+")"); err != nil {
+		httpErr(w, http.StatusBadGateway, "the email could not be sent: "+err.Error())
+		return
+	}
+	auditAs(r, "", "", "link sent to "+u.Email)
+	s.Engine.AddEvent(engine.Event{Type: "system", User: admin.Username, Message: "sent a password reset link to " + name})
+	writeJSON(w, map[string]any{"ok": true, "email": u.Email})
 }
 
 func (s *Server) sendResetDone(m *config.Model, u auth.User, ip string) {

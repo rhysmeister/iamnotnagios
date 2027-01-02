@@ -40,6 +40,7 @@ var routeActions = map[string]string{
 	"PUT /api/users/{name}":                        "user.update",
 	"DELETE /api/users/{name}":                     "user.delete",
 	"POST /api/users/{name}/reset":                 "user.reset_password",
+	"POST /api/users/{name}/reset-link":            "user.send_reset_link",
 	"PUT /api/users/{name}/password":               "user.set_password",
 	"POST /api/notifications/test":                 "notifications.test",
 	"POST /api/notifications/webhooks/{name}/test": "notifications.test",

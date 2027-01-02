@@ -138,6 +138,7 @@ func (s *Server) Handler() http.Handler {
 	h("PUT /api/users/{name}", auth.ActManageUsers, s.updateUser)
 	h("DELETE /api/users/{name}", auth.ActManageUsers, s.deleteUser)
 	h("POST /api/users/{name}/reset", auth.ActManageUsers, s.resetPassword)
+	h("POST /api/users/{name}/reset-link", auth.ActManageUsers, s.adminResetLink)
 	h("PUT /api/users/{name}/password", auth.ActManageUsers, s.setUserPassword)
 	h("GET /api/notifications", auth.ActViewConfig, s.notifications)
 	h("POST /api/notifications/test", auth.ActTestEmail, s.testEmail)
