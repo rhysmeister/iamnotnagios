@@ -121,3 +121,25 @@ func TestDocsViaExample(t *testing.T) {
 		t.Errorf("shop-api socket %s", s)
 	}
 }
+
+// A host behind a jump host can't be pinged from the IANN server, so its
+// default host check logs in through the connection instead.
+func TestViaHostCheck(t *testing.T) {
+	m := load(t, `
+ssh: { user: iann }
+hosts:
+  - { name: bastion, address: 192.0.2.10 }
+  - { name: db01, address: 10.1.0.5, ssh: { via: bastion } }
+  - { name: app, docker: { container: app, via: bastion } }
+  - { name: pod, kubectl: { pod: web-0, via: bastion } }
+  - { name: own, address: 10.1.0.6, ssh: { via: bastion }, check: my-check }
+commands:
+  my-check: { command: "true" }
+`)
+	for h, want := range map[string]string{"bastion": "host-alive", "db01": "connection", "app": "connection", "pod": "connection", "own": "my-check"} {
+		o := m.ObjByKey[h]
+		if o == nil || o.CheckName != want {
+			t.Errorf("%s: host check %v, want %s", h, o, want)
+		}
+	}
+}

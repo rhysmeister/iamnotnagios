@@ -825,6 +825,7 @@ hosts:
         <li><b>kubectl</b>: kubectl still runs on the IANN server with its kubeconfig, and reaches the API server through the jump host. IANN gives it a SOCKS5 proxy on 127.0.0.1 with a random password, so no other program can use the tunnel. TLS is end to end, so the kubeconfig needs no change, and the server's name is looked up on the jump host.</li>
         <li>The jump host's sshd must allow forwarding: <code>AllowTcpForwarding</code> (ssh, kubectl, and docker on <code>tcp://</code>) and <code>AllowStreamLocalForwarding</code> (docker on a socket). Both are on by default.</li>
         <li>One SSH connection to the jump host carries every tunnel, and stays open while any of them is in use. <b>Test connection</b> checks each step: the jump host, then the target from there.</li>
+        <li>The IANN server can't ping a host it reaches through a jump host, so unless the host sets <code>check:</code>, its host check is <code>connection</code> (logging in through the jump host) rather than <code>host-alive</code>. Checks that run on the IANN server (<code>tcp</code>, <code>http</code>, <code>tls</code>, <code>ping</code>) can't reach it either: check its ports with commands that run on the host, or from a host that can reach it.</li>
       </ul>
       ${code(`
 ssh: { user: iann }

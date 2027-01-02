@@ -359,6 +359,19 @@ func (m *Model) ConnFor(h Host) (*ConnTarget, error) {
 	return t, nil
 }
 
+// via is the host's via: setting for its connection, or "".
+func (h *Host) via() string {
+	switch {
+	case h.Connection == "ssh" && h.SSH != nil:
+		return h.SSH.Via
+	case h.Connection == "docker" && h.Docker != nil:
+		return h.Docker.Via
+	case h.Connection == "kubectl" && h.Kubectl != nil:
+		return h.Kubectl.Via
+	}
+	return ""
+}
+
 // pendingVia is a via: setting, resolved by resolveVia once every host's
 // connection is known (it may name a host defined further down).
 type pendingVia struct {

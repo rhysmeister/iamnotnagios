@@ -18,6 +18,8 @@ user-visible change. Before tagging a release, move them under a heading
   - `kubectl`: kubectl on the IANN server reaches the API server through a SOCKS5 proxy over SSH,
     password-protected so only IANN's kubectl can use it. The kubeconfig needs no change.
   - **Test connection** checks each step: the jump host, then the target from there.
+  - A host with `via` and no `check:` of its own gets the `connection` host check, not
+    `host-alive`: the IANN server can't ping it.
 
 ## [1.0.0-rc.1] - 2026-12-31
 

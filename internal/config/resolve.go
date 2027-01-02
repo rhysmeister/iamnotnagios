@@ -537,6 +537,11 @@ func (r *resolver) hosts() {
 		chk := h.Check
 		if chk == "" {
 			chk = r.cfg.Defaults.HostCheck
+			// The IANN server can't ping a host behind a jump host: check
+			// that its connection works, through the jump host, instead.
+			if chk == DefaultHostCheck && h.via() != "" {
+				chk = "connection"
+			}
 		}
 		if chk == "none" || chk == "" {
 			continue
