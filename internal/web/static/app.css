@@ -58,6 +58,9 @@ code, pre, .mono { font-family: var(--mono); font-size: 12.5px; }
 .login-card .tag { color: var(--text2); margin: 2px 0 26px; font-size: 13px; }
 .login-or { display: flex; align-items: center; gap: 10px; margin: 16px 0 12px; color: var(--text3); font-size: 12px; }
 .login-or::before, .login-or::after { content: ""; flex: 1; border-top: 1px solid var(--border2); }
+.login-links { display: flex; justify-content: space-between; margin-top: 14px; font-size: 13px; }
+.login-links a { color: var(--text2); }
+.login-links a:hover { color: var(--accent); }
 .login-card .pulse-line { height: 40px; margin: -6px 0 16px; }
 .pulse-line path { stroke-dasharray: 300; stroke-dashoffset: 300; animation: draw 2.4s ease-in-out infinite; }
 @keyframes draw { 50% { stroke-dashoffset: 0; } 100% { stroke-dashoffset: -300; } }
@@ -85,6 +88,7 @@ input[type=checkbox] { width: auto; accent-color: var(--accent); }
 .btn.sm { padding: 5px 10px; font-size: 12px; }
 .btn.block { width: 100%; justify-content: center; padding: 11px; }
 .err-box { background: var(--crit-bg); border: 1px solid color-mix(in srgb, var(--crit) 35%, transparent); color: var(--err-text); padding: 10px 12px; border-radius: var(--radius-sm); font-size: 13px; margin-bottom: 14px; }
+.ok-box { background: var(--ok-bg); border: 1px solid color-mix(in srgb, var(--ok) 35%, transparent); color: var(--text); padding: 10px 12px; border-radius: var(--radius-sm); font-size: 13px; margin-bottom: 14px; }
 
 /* shell */
 .shell { display: grid; grid-template-columns: var(--side-w) 1fr; min-height: 100vh; }

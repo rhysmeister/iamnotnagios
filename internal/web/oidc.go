@@ -106,7 +106,8 @@ func (a *oidcAuth) provider(issuer string) *oidcProvider {
 
 // authMethods tells the sign-in page which ways to sign in exist. No login.
 func (s *Server) authMethods(w http.ResponseWriter, r *http.Request) {
-	doc := map[string]any{"password": true, "oidc": nil}
+	_, reset := s.passwordResetOn()
+	doc := map[string]any{"password": true, "password_reset": reset, "oidc": nil}
 	if o := s.oidcConfig(); o != nil {
 		doc["oidc"] = map[string]string{"label": o.Label}
 	}
