@@ -198,16 +198,20 @@ function confirmBox(title, text, okLabel = 'Confirm', danger = false) {
 }
 
 // ───────────────────────────────────────────────────────────── login
+const LOGIN_HEAD = `<h1>IANN</h1><div class="tag">I Am Not Nagios · infrastructure monitoring</div>
+    <svg class="pulse-line" viewBox="0 0 316 40" width="100%"><path d="M0 22h90l12-16 16 30 14-24 10 10h174" fill="none" stroke="url(#pl)" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round"/><defs><linearGradient id="pl"><stop offset="0" style="stop-color:var(--accent)"/><stop offset="1" style="stop-color:var(--accent2)"/></linearGradient></defs></svg>`;
+// showLogin(msg): msg is an error, or {ok: 'text'} for good news.
 function showLogin(msg) {
   if (S.sse) { S.sse.close(); S.sse = null; }
   S.me = null;
+  const box = !msg ? '<div id="lerr"></div>' : msg.ok ? `<div class="ok-box" id="lerr">${esc(msg.ok)}</div>` : `<div class="err-box">${esc(msg)}</div>`;
   $('#app').innerHTML = `<div class="login-wrap"><form class="login-card fade-in" id="login">
-    <h1>IANN</h1><div class="tag">I Am Not Nagios · infrastructure monitoring</div>
-    <svg class="pulse-line" viewBox="0 0 316 40" width="100%"><path d="M0 22h90l12-16 16 30 14-24 10 10h174" fill="none" stroke="url(#pl)" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round"/><defs><linearGradient id="pl"><stop offset="0" style="stop-color:var(--accent)"/><stop offset="1" style="stop-color:var(--accent2)"/></linearGradient></defs></svg>
-    ${msg ? `<div class="err-box">${esc(msg)}</div>` : '<div id="lerr"></div>'}
+    ${LOGIN_HEAD}
+    ${box}
     <label class="field"><span>Username</span><input name="username" autocomplete="username" required autofocus></label>
     <label class="field"><span>Password</span><input name="password" type="password" autocomplete="current-password" required></label>
     <button class="btn primary block" type="submit">Sign in</button>
+    <div class="login-links" id="forgot" hidden><a href="#" data-forgot>Forgot password?</a></div>
     <div id="sso"></div>
   </form></div>`;
   // Single sign-on, if configured. Its errors come back as ?sso_error=.
@@ -218,7 +222,9 @@ function showLogin(msg) {
   }
   fetch('/api/auth/methods').then((r) => r.json()).then((m) => {
     if (m.oidc && $('#sso')) $('#sso').innerHTML = `<div class="login-or"><span>or</span></div><a class="btn block" href="/api/oidc/login">${esc(m.oidc.label)}</a>`;
+    if (m.password_reset && $('#forgot')) $('#forgot').hidden = false;
   }).catch(() => {});
+  $('[data-forgot]').onclick = (e) => { e.preventDefault(); showForgot($('[name=username]').value); };
   $('#login').addEventListener('submit', async (e) => {
     e.preventDefault();
     const f = new FormData(e.target);
@@ -230,6 +236,56 @@ function showLogin(msg) {
       btn.disabled = false; btn.textContent = 'Sign in';
       const box = $('#lerr') || $('.err-box'); box.className = 'err-box'; box.textContent = err.message;
     }
+  });
+}
+// "Forgot password?": ask for a reset link by email.
+function showForgot(login) {
+  $('#app').innerHTML = `<div class="login-wrap"><form class="login-card fade-in" id="forgot-form">
+    ${LOGIN_HEAD}
+    <div class="muted small" style="margin-bottom:14px">Enter your username or email address. If the account has an email address, we'll send it a link to choose a new password.</div>
+    <div id="ferr"></div>
+    <label class="field"><span>Username or email</span><input name="login" autocomplete="username" required autofocus value="${esc(login || '')}"></label>
+    <button class="btn primary block" type="submit">Send reset link</button>
+    <div class="login-links"><a href="#" data-back>Back to sign in</a></div>
+  </form></div>`;
+  $('[data-back]').onclick = (e) => { e.preventDefault(); showLogin(); };
+  $('#forgot-form').addEventListener('submit', async (e) => {
+    e.preventDefault();
+    const btn = $('button', e.target); btn.disabled = true; btn.innerHTML = spinner + ' Sending…';
+    const box = $('#ferr');
+    try {
+      const r = await api('POST', '/api/password/forgot', { login: new FormData(e.target).get('login') });
+      box.className = 'ok-box'; box.textContent = r.message;
+      btn.textContent = 'Sent';
+    } catch (err) {
+      btn.disabled = false; btn.textContent = 'Send reset link';
+      box.className = 'err-box'; box.textContent = err.message;
+    }
+  });
+}
+// The page a reset link opens (#/reset/SECRET).
+function showReset(token) {
+  history.replaceState(null, '', location.pathname); // the secret leaves the address bar and history
+  $('#app').innerHTML = `<div class="login-wrap"><form class="login-card fade-in" id="reset-form">
+    ${LOGIN_HEAD}
+    <div class="muted small" style="margin-bottom:14px">Choose a new password. You'll be signed out everywhere else.</div>
+    <div id="rerr"></div>
+    <label class="field"><span>New password</span><input name="new" type="password" autocomplete="new-password" minlength="10" required autofocus><div class="hint">At least 10 characters.</div></label>
+    <label class="field"><span>Repeat new password</span><input name="new2" type="password" autocomplete="new-password" required></label>
+    <button class="btn primary block" type="submit">Set password</button>
+    <div class="login-links"><a href="#" data-back>Back to sign in</a></div>
+  </form></div>`;
+  $('[data-back]').onclick = (e) => { e.preventDefault(); showLogin(); };
+  $('#reset-form').addEventListener('submit', async (e) => {
+    e.preventDefault();
+    const f = new FormData(e.target);
+    const err = (m) => { $('#rerr').className = 'err-box'; $('#rerr').textContent = m; };
+    if (f.get('new') !== f.get('new2')) return err('Passwords do not match');
+    const btn = $('button', e.target); btn.disabled = true;
+    try {
+      await api('POST', '/api/password/reset', { token, password: f.get('new') });
+      showLogin({ ok: 'Password changed. Sign in with your new password.' });
+    } catch (x) { btn.disabled = false; err(x.message); }
   });
 }
 function setMe(me) {
@@ -1812,6 +1868,8 @@ function start() {
   reloadSnapshot().then(() => { route(); connect(); }).catch((e) => { if (e.message !== 'not logged in') toast(esc(e.message), 'err'); });
 }
 async function boot() {
+  const reset = location.hash.match(/^#\/reset\/([\w-]+)$/);
+  if (reset) { showReset(reset[1]); return; }
   try { const me = await api('GET', '/api/me'); setMe(me); start(); } catch (e) {
     if (e.status === 403 && /password change/.test(e.message)) { showLogin(); return; }
     if (e.message !== 'not logged in') showLogin();

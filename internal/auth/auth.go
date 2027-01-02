@@ -112,9 +112,10 @@ type Store struct {
 	dir       string
 	mu        sync.Mutex
 	users     map[string]*User
-	sessions  map[string]*Session // keyed by sha256(token)
-	tokens    map[string]*Token   // API tokens, keyed by sha256(secret); loaded on first use
-	tokensMod time.Time           // tokens.json's mtime when read
+	sessions  map[string]*Session    // keyed by sha256(token)
+	tokens    map[string]*Token      // API tokens, keyed by sha256(secret); loaded on first use
+	tokensMod time.Time              // tokens.json's mtime when read
+	resets    map[string]*resetToken // password reset links, keyed by sha256(secret); memory only
 	TTL       time.Duration
 }
 

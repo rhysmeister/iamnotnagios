@@ -52,6 +52,9 @@ type Server struct {
 	routes   []string // patterns of authenticated routes (tests)
 	// OIDCClient talks to the identity provider (tests replace it).
 	OIDCClient *http.Client
+	// SendMail sends password reset emails; nil sends them with
+	// notifications.smtp (tests replace it).
+	SendMail func(to, subject, text, html string) error
 
 	limiter   *auth.RateLimiter
 	oidcOnce  sync.Once
@@ -79,6 +82,8 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("POST /api/login", s.login)
 	mux.HandleFunc("POST /api/logout", s.logout)
 	mux.HandleFunc("GET /api/auth/methods", s.authMethods)
+	mux.HandleFunc("POST /api/password/forgot", s.forgotPassword)
+	mux.HandleFunc("POST /api/password/reset", s.resetByLink)
 	mux.HandleFunc("GET /api/oidc/login", s.oidcLogin)
 	mux.HandleFunc("GET "+config.OIDCCallbackPath, s.oidcCallback)
 	mux.HandleFunc("GET /api/health", s.health)

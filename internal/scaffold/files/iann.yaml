@@ -16,7 +16,7 @@ server:
   title: IANN
   theme: system               # default UI theme: system (follows the OS) | dark | light | fjord | sand | phosphor | contrast
   # theme_css: themes.css     # your own themes, as [data-theme="ID"] { … } CSS blocks (see Documentation → Themes)
-  # base_url: https://iann.example.com   # used for links in alert emails
+  # base_url: https://iann.example.com   # for links in emails; with SMTP, also enables "Forgot password?"
   # tls_cert_file: /etc/iann/tls.crt
   # tls_key_file:  /etc/iann/tls.key
   # workers: 32               # concurrent checks
@@ -31,6 +31,7 @@ server:
 # Single sign-on with your identity provider (OpenID Connect). Off unless set;
 # the password sign-in and local users keep working. See Documentation → Single sign-on.
 # auth:
+#   password_reset: false   # no "Forgot password?" (on when SMTP and base_url are set)
 #   oidc:
 #     issuer: https://sso.example.com/realms/ops
 #     client_id: iann

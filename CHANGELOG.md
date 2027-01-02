@@ -8,6 +8,15 @@ user-visible change. Before tagging a release, move them under a heading
 
 ## [Unreleased]
 
+### Added
+
+- **Forgot password?** on the sign-in page: people with a local account and an email address
+  can reset their password with a link sent by email. It works when `notifications.smtp` and
+  `server.base_url` are set; `auth.password_reset: false` turns it off. Links work once, for
+  30 minutes. The answer never reveals whether an account exists. A reset signs the account out
+  everywhere and emails a confirmation. New audit actions: `password.reset_request` and
+  `password.reset`.
+
 ## [1.0.0-rc.1] - 2026-12-31
 
 The first release candidate for 1.0. Coming from 0.x, read **Documentation → Upgrading to 1.0**

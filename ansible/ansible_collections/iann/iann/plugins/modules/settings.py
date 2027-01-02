@@ -24,7 +24,7 @@ options:
     description:
       - V(server) is IANN's C(server) block, except C(listen), C(data_dir), C(tls_cert_file) and C(tls_key_file), which IANN reads
         at start-up and which must be in your configuration file.
-      - V(auth) holds C(oidc) (single sign-on); V(defaults) the check defaults; V(ssh) the global SSH settings;
+      - V(auth) holds C(password_reset) and C(oidc) (single sign-on); V(defaults) the check defaults; V(ssh) the global SSH settings;
         V(docker), V(kubectl) and V(winrm) the defaults of those connection types;
         V(smtp) the email server (C(notifications.smtp)); V(notifications) holds C(default_rollup) and C(default_renotify).
     type: str

@@ -12,8 +12,21 @@ import (
 // on the Users page) always work; oidc adds single sign-on with an
 // external identity provider.
 type Auth struct {
-	OIDC *OIDC  `yaml:"oidc"`
-	Src  Source `yaml:"-"`
+	OIDC *OIDC `yaml:"oidc"`
+	// PasswordReset lets people with a local account and an email address
+	// reset a forgotten password by email. Default true; it works only
+	// with notifications.smtp and server.base_url set.
+	PasswordReset *bool  `yaml:"password_reset"`
+	Src           Source `yaml:"-"`
+}
+
+// PasswordResetOn reports whether "Forgot password?" works: on (the
+// default), with email to send the link and base_url to build it.
+func (c *Config) PasswordResetOn() bool {
+	if c.Auth.PasswordReset != nil && !*c.Auth.PasswordReset {
+		return false
+	}
+	return c.Notifications.SMTP.Host != "" && c.Server.BaseURL != ""
 }
 
 // OIDC is an OpenID Connect identity provider (Keycloak, Entra ID, Okta,
@@ -58,6 +71,14 @@ func (o *OIDC) RoleFor(groups []string) string {
 }
 
 func (r *resolver) auth() {
+	if p := r.cfg.Auth.PasswordReset; p != nil && *p {
+		switch {
+		case r.cfg.Notifications.SMTP.Host == "":
+			r.warnf(r.cfg.Auth.Src, "auth", "configure notifications.smtp: the reset link is sent by email", "password_reset is on but no SMTP server is configured: nobody can reset a password")
+		case r.cfg.Server.BaseURL == "":
+			r.warnf(r.cfg.Auth.Src, "auth", "set server.base_url to the address people open IANN at: the reset link is built from it, never from the request", "password_reset is on but server.base_url is not set: nobody can reset a password")
+		}
+	}
 	o := r.cfg.Auth.OIDC
 	if o == nil {
 		return
