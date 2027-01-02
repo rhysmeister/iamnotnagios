@@ -14,7 +14,7 @@
 'use strict';
 
 (function () {
-  const DOCS_UPDATED = '2026-12-31';
+  const DOCS_UPDATED = '2027-01-02';
 
   // ───────────────────────────────────────────── diagram helpers
   const C = { acc: 'var(--accent)', vio: 'var(--accent2)', ok: 'var(--ok)', warn: 'var(--warn)', crit: 'var(--crit)', unk: 'var(--unk)', mute: 'var(--pend)', pink: 'var(--pink)' };
@@ -114,9 +114,28 @@
     ${arrow('M587 220 C650 210 660 160 718 155', { col: 'vio' })}${label(650, 178, 'check:')}
     ${arrow('M587 245 C650 260 660 318 718 322', { col: 'vio', dashed: true })}${label(655, 300, 'command: (inline)')}
     ${line(825, 188, 825, 288, { col: 'vio' })}${label(835, 242, 'command:', 'd-lbl', 'start')}
-    ${arrow('M440 198 C430 120 330 70 242 62', { col: 'pink', dashed: true })}${label(400, 105, 'environment: (standalone only)')}
-    ${label(480, 460, 'A service with no hosts is standalone – e.g. a public website.', 'd-note')}`,
+    ${arrow('M440 198 C430 120 330 70 242 62', { col: 'pink', dashed: true })}${label(400, 105, 'environment: (hostless only)')}
+    ${label(480, 460, 'A service with no hosts is a hostless check: it runs on the IANN server, e.g. for a public website.', 'd-note')}`,
   'How configuration objects relate. Solid arrows are the usual path; dashed ones are alternatives.');
+
+  const dHostless = svg(960, 360, `
+    ${group(16, 20, 470, 300, 'THE IANN SERVER RUNS THEM')}
+    ${box(36, 60, 150, 90, 'IANN', ['scheduler', 'no host, no connection'], C.acc, { glow: true })}
+    ${box(236, 44, 230, 56, 'shop.example.com', ['command: http · url: https://…'], C.ok, { mono: true })}
+    ${box(236, 112, 230, 56, 'estate-report', ['command: your script'], C.ok, { mono: true })}
+    ${box(236, 180, 230, 56, 'nightly-etl', ['passive: true · freshness: 26h'], C.vio, { mono: true })}
+    ${box(236, 248, 230, 56, 'iann-health', ['built in: IANN itself'], C.mute, { mono: true })}
+    ${line(186, 90, 234, 72, { col: 'ok', flow: true })}${line(186, 110, 234, 140, { col: 'ok', flow: true })}
+    ${box(580, 44, 170, 56, 'Website', ['on the internet'], C.pink)}
+    ${box(580, 112, 170, 56, 'Many systems', ['the script checks them'], C.pink)}
+    ${box(780, 112, 160, 56, 'One state', ['worst of them, one output'], C.ok)}
+    ${box(580, 180, 170, 56, 'A job elsewhere', ['iann submit nightly-etl OK'], C.vio)}
+    ${arrow('M468 72 L578 72', { col: 'ok', flow: true })}${arrow('M468 140 L578 140', { col: 'ok', flow: true })}${line(750, 140, 778, 140, { col: 'ok' })}
+    ${arrow('M578 208 L470 208', { col: 'vio', dashed: true, label: 'results', lx: 524, ly: 198 })}
+    ${label(720, 270, 'Key = name. No host: no host check, no host macros,', 'd-note')}
+    ${label(720, 290, 'no host-down suppression. Use depends_on, service groups', 'd-note')}
+    ${label(720, 310, 'and subscriptions by service name instead.', 'd-note')}`,
+  'Hostless checks: services with no hosts. IANN runs them (or receives their results) for things that are not one machine.');
 
   const dExpansion = svg(960, 330, `
     ${box(20, 30, 250, 110, 'service: http', ['host_groups: [web]', 'check: https'], C.ok, { mono: true })}
@@ -125,7 +144,7 @@
     ${box(400, 225, 200, 40, 'shop.example.com', [], C.ok, { r: 20 })}${line(270, 245, 398, 245, { col: 'ok' })}
     ${group(660, 20, 280, 290, 'CHECK KEYS')}
     ${label(680, 70, 'host/service', 'd-big', 'start')}${label(680, 90, 'service bound to a host', 'd-note', 'start')}
-    ${label(680, 140, 'service', 'd-big', 'start')}${label(680, 160, 'standalone service', 'd-note', 'start')}
+    ${label(680, 140, 'service', 'd-big', 'start')}${label(680, 160, 'hostless check', 'd-note', 'start')}
     ${label(680, 210, 'host', 'd-big', 'start')}${label(680, 230, 'the host check (host-alive)', 'd-note', 'start')}
     ${label(680, 278, 'Use keys with iann test KEY', 'd-note', 'start')}`,
   'One service definition becomes one check per matching host. Each check has a unique key.');
@@ -649,7 +668,7 @@ services:
   - name: postgres
     hosts: [db01]
     command: check_pg
-  - name: shop.example.com     # standalone: no hosts
+  - name: shop.example.com     # hostless: no hosts
     environment: prod
     command: http
     args: { url: "https://shop.example.com/health", contains: ok, warn_ms: 800 }
@@ -1224,6 +1243,60 @@ services:
     flap_detection: false    # or per service
 `)}
       <p>The object page shows the share of state changes under <b>State changes</b>, and <b>Flapping</b> on the Events page lists when checks started and stopped. A flapping problem still counts as unhandled: it is a real problem, only a noisy one.</p>` },
+    { id: 'hostless', title: 'Hostless checks', html: `
+      <p class="lead">Not everything you monitor is a machine. A public website, a third-party API, a certificate, or a script that checks fifty things and reports one verdict: the check runs on the IANN server, but it isn't <i>about</i> the IANN server. That is a <b>hostless check</b>: a service with no <code>hosts</code> or <code>host_groups</code>.</p>
+      ${dHostless}
+      ${code(`
+# Hostless checks: services with no hosts
+services:
+  - name: shop.example.com            # a website
+    environment: prod
+    command: http
+    args: { url: "https://shop.example.com/health", contains: ok, warn_ms: 800 }
+    groups: [websites]
+  - name: payments-api                # a third-party API
+    environment: prod
+    command: http
+    args: { url: "https://status.payments.example/api/v2/status.json", contains: operational }
+    groups: [websites]
+  - name: estate-report               # your script checks many things, reports one state
+    command: check_estate
+    interval: 5m
+    timeout: 2m
+    depends_on: [payments-api]
+  - name: nightly-etl                 # a job elsewhere sends its result
+    passive: true
+    freshness: 26h
+
+commands:
+  check_estate:
+    line: /usr/local/lib/iann/check_estate --warn 1 --crit 3
+
+service_groups:
+  - name: websites
+`)}
+      <h3>How it differs from a service on a host</h3>
+      ${table(['', 'Hostless check', 'Service on a host'], [
+        ['Key', 'Its name: <code>shop.example.com</code>. Unique, and never a host\'s name', '<code>host/service</code>'],
+        ['Where it runs', 'On the IANN server. <code>run_on: remote</code> is an error: there is no connection', 'On the host through its connection, or on the IANN server for network builtins'],
+        ['Environment', 'Its own <code>environment:</code>, else <code>defaults.environment</code>', 'The host\'s'],
+        ['Macros', '<code>$SERVICENAME$</code>, args and <code>vars</code>. No <code>$HOSTNAME$</code> or <code>$HOSTADDRESS$</code>: give network checks a literal <code>url</code> or <code>host</code>', 'Host macros too'],
+        ['Host builtins', '<code>disk</code>, <code>memory</code>, <code>cpu</code>… would measure the IANN server: <code>iann validate</code> warns. To monitor the IANN server, add it as a host (<code>address: localhost</code>)', 'Measure the host'],
+        ['When a host is down', 'Nothing is held back: there is no host. Use <code>depends_on</code> (a service name, <code>host/service</code> or a host) to hold it back while something it needs fails', 'Held back while the host is down'],
+        ['Service groups', 'Members by name: <code>shop.example.com</code>, <code>*.example.com</code>, <code>*</code>. <code>*/https</code> only matches services on hosts', '<code>host/service</code> patterns'],
+        ['Subscriptions, downtimes', '<code>services</code>, <code>service_groups</code> and <code>environments</code> match it; <code>hosts</code> and <code>host_groups</code> never do', 'All of them'],
+      ])}
+      <p>In the UI, hostless checks are listed under <b>Hostless checks</b> on the Hosts page, and the Services page can show only them. <code>iann test estate-report</code> runs one now; a service on a host can depend on one by its name (<code>depends_on: [payments-api]</code>).</p>
+      <h3>A script that checks many things</h3>
+      <p>Two ways, depending on how many alerts you want:</p>
+      <ul class="doc-steps">
+        <li><b>One check, one verdict.</b> A command (like <code>check_estate</code> above) that checks everything and exits with the worst result: 0 OK, 1 WARNING, 2 CRITICAL, 3 UNKNOWN. The first line of its output is the summary shown everywhere; the rest is kept as details. One alert, whatever broke.</li>
+        <li><b>One hostless passive check per thing.</b> Declare each with <code>passive: true</code>, and have the script (run by cron, CI, or anything) send each result. Each gets its own state, history and alerts, and <code>freshness</code> catches the script not running at all:${code(`
+export IANN_URL=https://iann.example.com IANN_TOKEN=…     # a token with the results:write scope
+iann submit nightly-etl OK "loaded 1.2M rows in 14 min"
+iann submit backup-offsite CRITICAL "last upload 3 days ago"`)}</li>
+      </ul>
+      ${callout('tip', '💡 A hostless check is still a service: it takes <code>interval</code>, <code>timeout</code>, <code>max_attempts</code>, <code>notes_url</code>, <code>flap_detection</code> and everything else in <code>services[]</code>.')}` },
     { id: 'dependencies', title: 'Dependencies', html: `
       <p>When a router, a switch or a hypervisor fails, everything behind it fails too. Tell IANN how things depend on each other and it alerts <b>once, for the cause</b>, and marks the rest as a consequence.</p>
       ${dDeps}
@@ -1592,7 +1665,7 @@ fi
       <p>Who watches the watcher? A monitor that has stopped looks just like one with nothing to report. IANN watches itself three ways.</p>
       ${dSelf}
       <h3>The iann-health service</h3>
-      <p>Every IANN has a standalone service, <code>iann-health</code>, that checks IANN itself every 30 seconds. It alerts through your subscriptions like any other check.</p>
+      <p>Every IANN has a hostless check, <code>iann-health</code>, that checks IANN itself every 30 seconds. It alerts through your subscriptions like any other check.</p>
       ${table(['State', 'When'], [
         ['CRITICAL', 'Checks are more than 3× their interval late (the scheduler or the workers can\'t keep up), the last 3 notification deliveries failed (email or webhooks), or the state could not be saved'],
         ['WARNING', 'The work queue is 90% full, or the configuration on disk has errors (IANN keeps running the last good one)'],
@@ -1736,7 +1809,7 @@ curl -s -H "Authorization: Bearer $IANN_TOKEN" \\
       <h3>kubectl</h3>${ref([['binary', 'path', 'kubectl', 'kubectl to run'], ['kubeconfig', 'path', 'kubectl\'s own', 'Default kubeconfig'], ['context', 'string', 'current context', 'Default context'], ['namespace', 'string', 'default', 'Default namespace']])}
       <h3>winrm</h3>${ref([['user', 'string', '', 'Default WinRM user'], ['password_env', 'string', '', 'Environment variable with the password'], ['port', 'int', '5985 / 5986 with https', ''], ['https', 'bool', 'false', 'HTTPS listener; over HTTP, NTLM encrypts every message'], ['insecure', 'bool', 'false', 'HTTPS: don\'t verify the certificate'], ['ca_file', 'path', 'system CAs', 'CA for the HTTPS certificate'], ['auth', 'enum', 'ntlm', 'ntlm | basic (basic needs https, or AllowUnencrypted on the host)'], ['connect_timeout', 'duration', '10s', '']])}
       <h3>environments[]</h3>${ref([['name', 'string', '', 'Referred to by hosts, services and clusters, and by users\' environment limits'], ['description', 'string', '', 'Shown in the UI'], ['color', 'string', 'a theme colour', 'CSS colour of the environment\'s tag, e.g. #d9534f']])}
-      <h3>services[]</h3>${ref([['name', 'string', '', 'Unique per host'], ['hosts / host_groups', 'list', '', 'Where it runs (globs allowed). Neither = standalone'], ['check | command', 'string', '', 'Reference a check, or a command directly'], ['args', 'list|map', '', 'Merged over the check\'s args'], ['environment', 'string', '', 'Standalone services only'], ['interval, retry_interval, max_attempts, timeout, run_on, flap_detection', '', '', 'Override the check/defaults'], ['groups', 'list', '', 'Service groups'], ['depends_on', 'list', '', '"service" on the same host, "host/service" or a host: while one fails, this service does not alert. See Dependencies'], ['passive', 'bool', 'false', 'IANN runs nothing; results are submitted (see Passive checks). No check, command, args or run_on'], ['freshness', 'duration', '', 'Passive only: no result for this long makes it CRITICAL (stale)'], ['vars, description, notes, notes_url', '', '', 'Custom macros, and text shown in the UI; notes_url becomes a Runbook button']])}
+      <h3>services[]</h3>${ref([['name', 'string', '', 'Unique per host. A hostless check\'s name is its key: unique, and not a host\'s name'], ['hosts / host_groups', 'list', '', 'Where it runs (globs allowed). Neither = a hostless check, run on the IANN server (see Hostless checks)'], ['check | command', 'string', '', 'Reference a check, or a command directly'], ['args', 'list|map', '', 'Merged over the check\'s args'], ['environment', 'string', '', 'Hostless checks only (services on a host take the host\'s)'], ['interval, retry_interval, max_attempts, timeout, run_on, flap_detection', '', '', 'Override the check/defaults'], ['groups', 'list', '', 'Service groups'], ['depends_on', 'list', '', '"service" on the same host, "host/service" or a host: while one fails, this service does not alert. See Dependencies'], ['passive', 'bool', 'false', 'IANN runs nothing; results are submitted (see Passive checks). No check, command, args or run_on'], ['freshness', 'duration', '', 'Passive only: no result for this long makes it CRITICAL (stale)'], ['vars, description, notes, notes_url', '', '', 'Custom macros, and text shown in the UI; notes_url becomes a Runbook button']])}
       <h3>commands.NAME / checks.NAME</h3>${ref([['line', 'string', '', 'Command: shell line with macros'], ['builtin', 'string', '', 'Command: one of the built-ins'], ['run_on', 'enum', 'auto', 'auto | local | remote'], ['command', 'string', '', 'Check: command to use'], ['args, interval, retry_interval, max_attempts, timeout, description, flap_detection', '', '', 'Check: reusable settings']])}
       <h3>kubernetes[]</h3>${ref([['name', 'string', 'context name', 'Host name for the cluster'], ['context / kubeconfig', 'string', 'current context', 'Which kubeconfig context (KUBECONFIG or ~/.kube/config)'], ['all_contexts', 'bool', 'false', 'One cluster per context in the kubeconfig'], ['in_cluster', 'bool', 'false', 'Use the pod\'s service account'], ['server, token_env | token_file, ca_file, insecure', '', '', 'Direct API access without a kubeconfig'], ['environment', 'string', 'defaults', 'Environment of the cluster\'s checks'], ['namespace_environments', 'map', '', 'Namespace glob → environment'], ['namespaces / exclude_namespaces', 'list', 'all', 'Namespace globs'], ['workloads, node_checks, service_checks', 'bool', 'true', 'Create per-object checks'], ['interval, max_attempts', '', '1m, 2', 'How often to poll the cluster, and failures before HARD'], ['groups, description, notes_url', '', '', 'Service groups for its checks, and text shown in the UI'], ['thresholds', 'map', '', 'When workloads, nodes and capacity turn WARNING or CRITICAL (below)'], ['simulate', 'bool', 'false', 'A fake cluster for demos']])}
       <h3>kubernetes[].thresholds</h3>${ref([['restarts_warn / restart_window', 'int / duration', '3 / 1h', 'Restarts that make a workload WARNING'], ['pending_after', 'duration', '5m', 'How long a pod may stay Pending'], ['capacity_warn / capacity_crit', '%', '85 / 95', 'Cluster requests vs. allocatable'], ['node_usage_warn / node_usage_crit', '%', '90 / 97', 'Node CPU/memory usage (metrics-server)'], ['cert_warn_days', 'int', '14', 'API server / client certificate expiry']])}
