@@ -176,6 +176,9 @@ kbd { font: 11px var(--mono); padding: 2px 6px; border-radius: 5px; border: 1px 
 .card-b { padding: 16px 18px; }
 .card-b.flush { padding: 0; }
 .grid { display: grid; gap: 18px; }
+/* A grid item is at least as wide as its content by default, so a wide table
+   (a long check output) pushed its card out of its column and under the next. */
+.grid > * { min-width: 0; }
 .g2 { grid-template-columns: repeat(2, minmax(0, 1fr)); }
 .g3 { grid-template-columns: repeat(3, minmax(0, 1fr)); }
 .g-auto { grid-template-columns: repeat(auto-fill, minmax(280px, 1fr)); }
@@ -257,6 +260,8 @@ kbd { font: 11px var(--mono); padding: 2px 6px; border-radius: 5px; border: 1px 
 .tbl .name { font-weight: 650; }
 .tbl .chk { width: 34px; }
 .table-wrap { overflow-x: auto; }
+/* The output column takes the room that is left, and cuts the text off to fit. */
+.tbl-fit .out { max-width: 0; width: 100%; }
 .empty { text-align: center; padding: 46px 20px; color: var(--text3); }
 .empty .big { font-size: 34px; margin-bottom: 6px; }
 .empty.good .big { color: var(--ok); }

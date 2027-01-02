@@ -720,7 +720,7 @@ function viewHost(name) {
       ${sshErr ? errorPanel(sshErr, true) : ''}
       <div class="grid g-main mt"><div class="grid" style="align-content:start">
         <div class="card"><div class="card-h"><h3>Services</h3>${sbar(sc)}<div class="tools dim small">${svcs.length} checks</div></div>
-        <div class="table-wrap"><table class="tbl"><thead><tr><th></th><th>Service</th><th>Output</th><th>Duration</th><th>Checked</th></tr></thead><tbody>
+        <div class="table-wrap"><table class="tbl tbl-fit"><thead><tr><th></th><th>Service</th><th>Output</th><th>Duration</th><th>Checked</th></tr></thead><tbody>
         ${(hs ? [hs] : []).concat(svcs).map((s) => `<tr class="click st-row s-${s.status}" data-go="${objLink(s.key)}"><td style="width:100px">${pill(s.status)}</td>
           <td><div class="name">${s.kind === 'host' ? '<i>host check</i>' : esc(s.name)}</div><div>${stateTags(s)}</div></td><td class="out" title="${esc(s.output)}">${esc(s.output)}</td>
           <td class="dim small nowrap">${since(s.last_state_change)}</td><td class="dim small nowrap">${ago(s.last_check)}</td></tr>`).join('') || `<tr><td colspan="5">${emptyBox('∅', 'No services on this host')}</td></tr>`}
