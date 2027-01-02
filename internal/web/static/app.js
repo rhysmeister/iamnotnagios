@@ -324,6 +324,11 @@ function renderChrome() {
   const pb = probs.length ? `<span class="badge ${crit ? '' : 'warn'}">${probs.length}</span>` : '';
   const cfg = (S.data && S.data.config) || {};
   const cfgB = cfg.errors ? `<span class="badge">${cfg.errors}</span>` : '';
+  // The Configuration page loads once: show it again when IANN reloads the
+  // configuration (a file was saved, or it became valid or invalid).
+  const cfgSig = [cfg.errors, cfg.warnings, cfg.stale, cfg.loaded_at].join('|');
+  if (S.cfgSig !== undefined && S.cfgSig !== cfgSig && (location.hash || '').startsWith('#/config') && S.view && S.view.mount === loadConfig) loadConfig();
+  S.cfgSig = cfgSig;
   const k8sProbs = probs.filter((s) => s.cluster).length;
   const k8sB = k8sProbs ? `<span class="badge ${probs.some((s) => s.cluster && s.status === 'CRITICAL') ? '' : 'warn'}">${k8sProbs}</span>` : '';
   const inDT = new Set(all.filter((s) => s.downtime && inEnv(s.environment)).map((s) => s.downtime + '|' + (s.downtime_end || ''))).size;
@@ -1716,7 +1721,9 @@ document.addEventListener('click', (e) => {
   const go = t.closest('[data-go]');
   if (go && !t.closest('a[href]:not([data-go])')) {
     if (go.dataset.setf) { const [k, v] = go.dataset.setf.split('='); S.f[k] = v; if (k === 'pstate') S.f.phandled = 'all'; }
-    location.hash = go.dataset.go;
+    // Already there (the config banner on the Configuration page): setting
+    // the same hash fires no hashchange, so render the page again.
+    if (location.hash === go.dataset.go) route(); else location.hash = go.dataset.go;
   }
 });
 document.addEventListener('input', (e) => {

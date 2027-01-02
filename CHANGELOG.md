@@ -8,6 +8,13 @@ user-visible change. Before tagging a release, move them under a heading
 
 ## [Unreleased]
 
+### Fixed
+
+- The red "Configuration has errors… Click to see what's wrong" banner did nothing when clicked
+  on the Configuration page itself, which still said **Valid**. That page now updates as soon
+  as IANN reloads the configuration, in both directions. Any link to the page you are already
+  on now shows that page again.
+
 ## [1.0.0-rc.1] - 2026-12-31
 
 The first release candidate for 1.0. Coming from 0.x, read **Documentation → Upgrading to 1.0**
