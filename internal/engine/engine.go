@@ -141,7 +141,44 @@ type Event struct {
 	// Suppressed is set on a HARD state event that was not notified, with the
 	// reason (SuppressAcked, SuppressHostDown).
 	Suppressed string `json:"suppressed,omitempty"`
+
+	// A notification event says what it was about and where it went.
+	Notified     []Notified `json:"notified,omitempty"`     // the objects in it, and what it said about each
+	Channel      string     `json:"channel,omitempty"`      // email | webhook
+	Recipients   []string   `json:"recipients,omitempty"`   // email addresses, or the webhook's name
+	Subscription string     `json:"subscription,omitempty"` // the subscription that sent it
+	Outcome      string     `json:"outcome,omitempty"`      // sent | failed | not_sent | outside_period
 }
+
+// Notified is one object a notification was about.
+type Notified struct {
+	Key  string `json:"key"`
+	Host string `json:"host,omitempty"`
+	Env  string `json:"environment,omitempty"`
+	What string `json:"what"` // CRITICAL, RECOVERY, ACKNOWLEDGED, "CRITICAL #2 · unacknowledged for 30m"…
+}
+
+// About reports whether the event concerns key: the object itself, every
+// object on a host (key is the host), or a notification that included it.
+func (ev Event) About(key string) bool {
+	if ev.Key == key || ev.Host == key {
+		return true
+	}
+	for _, n := range ev.Notified {
+		if n.Key == key || n.Host == key {
+			return true
+		}
+	}
+	return false
+}
+
+// Outcomes of a notification event.
+const (
+	OutcomeSent          = "sent"
+	OutcomeFailed        = "failed"
+	OutcomeNotSent       = "not_sent"
+	OutcomeOutsidePeriod = "outside_period"
+)
 
 // Update is pushed to live subscribers (the web UI).
 type Update struct {

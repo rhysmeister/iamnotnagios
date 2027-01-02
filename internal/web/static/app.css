@@ -312,6 +312,16 @@ kbd { font: 11px var(--mono); padding: 2px 6px; border-radius: 5px; border: 1px 
 .tl-item .d { width: 10px; height: 10px; border-radius: 50%; background: var(--c, var(--text3)); margin-top: 4px; }
 .tl-item .x { min-width: 0; }
 .tl-item .x .o { color: var(--text3); font-family: var(--mono); font-size: 11.5px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.pt-item .t { line-height: 1.25; }
+.pt-item .pt-rel { font-size: 10.5px; color: var(--text3); opacity: .8; }
+.pt-item .d { display: grid; place-items: center; width: 14px; height: 14px; margin-top: 2px; color: var(--bg); }
+.pt-item.pt-note { --c: var(--accent); }
+.pt-item.pt-ack { --c: var(--ok); }
+.pt-item.pt-bad { --c: var(--crit); }
+.pt-item .pt-word { color: var(--crit); }
+.pt-sum { display: grid; grid-template-columns: repeat(auto-fit, minmax(150px, 1fr)); gap: 10px; }
+.pt-chip { border: 1px solid var(--border); border-radius: 8px; padding: 8px 10px; background: var(--bg2); }
+.pt-chip b { display: block; margin: 2px 0; font-variant-numeric: tabular-nums; }
 
 /* detail */
 .detail-hero { padding: 20px 22px; display: grid; grid-template-columns: auto 1fr auto; gap: 18px; align-items: center; position: relative; overflow: hidden; }

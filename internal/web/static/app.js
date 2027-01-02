@@ -857,7 +857,7 @@ function viewObject(key) {
   return {
     head: '',
     mount() {
-      api('GET', '/api/events?limit=100&key=' + enc(key)).then((evs) => { S.cache.objEvents = { key, evs }; refresh(); }).catch(() => {});
+      api('GET', '/api/events?limit=500&key=' + enc(key)).then((evs) => { S.cache.objEvents = { key, evs }; refresh(); }).catch(() => {});
       api('GET', '/api/state?key=' + enc(key)).then((st) => { S.hist.set(key, st.history || []); refresh(); }).catch(() => {});
       const s = S.states.get(key);
       if (s && s.passive && !s.cluster) loadPings(key);
@@ -867,7 +867,10 @@ function viewObject(key) {
       if (!s) return emptyBox('?', `Unknown check ${esc(key)}`);
       const t = S.test[key];
       const hist = S.hist.get(key) || [];
-      const evs = (S.cache.objEvents && S.cache.objEvents.key === key ? S.cache.objEvents.evs : []).concat(S.events.filter((e) => e.key === key && !(S.cache.objEvents && S.cache.objEvents.evs.some((x) => x.id === e.id)))).slice(-40).reverse();
+      const mine = (S.cache.objEvents && S.cache.objEvents.key === key ? S.cache.objEvents.evs : []);
+      const known = new Set(mine.map((x) => x.id));
+      const all = mine.concat(S.events.filter((e) => evAbout(e, key) && !known.has(e.id)));
+      const evs = all.filter((e) => e.key === key).slice(-40).reverse();
       const crumbs = s.cluster ? `<a href="#/k8s">Kubernetes</a> / <a href="#/k8s/${enc(s.cluster)}">${esc(s.cluster)}</a> / ${s.kind === 'host' ? 'cluster check' : esc(s.name)}` : s.kind === 'host' ? `<a href="#/hosts">Hosts</a> / <a href="#/host/${enc(s.host)}">${esc(s.host)}</a> / host check` : s.host ? `<a href="#/hosts">Hosts</a> / <a href="#/host/${enc(s.host)}">${esc(s.host)}</a> / ${esc(s.name)}` : `<a href="#/services">Services</a> / ${esc(s.name)}`;
       const passive = s.passive && !s.cluster;
       const acts = [
@@ -887,6 +890,7 @@ function viewObject(key) {
         <div class="row" style="justify-content:flex-end;max-width:360px">${acts}</div></div>
       ${isProblem(s) || s.error_kind ? `<div class="mt">${errorPanel(s)}</div>` : ''}
       ${t ? testPanel(t) : ''}
+      ${problemTimelineCard(s, all)}
       <div class="grid g-main mt"><div class="grid" style="align-content:start">
         ${s.long_output ? `<div class="card"><div class="card-h"><h3>Full output</h3></div><div class="card-b"><pre class="pre">${esc(s.long_output)}</pre></div></div>` : ''}
         ${s.stderr ? `<div class="card"><div class="card-h"><h3>stderr</h3><span class="dim small">diagnostic output from the command</span></div><div class="card-b"><pre class="pre" style="color:var(--err-text)">${esc(s.stderr)}</pre></div></div>` : ''}
@@ -921,6 +925,117 @@ function viewObject(key) {
     },
   };
 }
+// ───────────────────────────────────────────────────────────── problem timeline
+// evAbout: the event is about key itself, or is a notification that included it.
+const evAbout = (e, key) => e.key === key || (e.notified || []).some((n) => n.key === key);
+const notifiedAs = (e, key) => ((e.notified || []).find((n) => n.key === key) || {}).what || '';
+
+// problemEpisodes splits an object's events (oldest first) into problems,
+// each from the first result that was not OK to the recovery. The
+// notifications sent just after a recovery (the recovery itself, the end
+// of a roll-up window) belong to the problem before it.
+function problemEpisodes(evs, key) {
+  const eps = []; let cur = null; let loose = null;
+  for (const e of evs) {
+    if (e.type === 'state' && e.key === key) {
+      if (!cur && e.to !== 'OK' && e.to !== 'PENDING') {
+        cur = { items: [e], start: e.time }; eps.push(cur);
+        // "started flapping" is logged just before the state change it explains.
+        if (loose && loose.time === e.time) cur.items.push(loose);
+        loose = null;
+        continue;
+      }
+      if (cur) { cur.items.push(e); if (e.to === 'OK' || e.to === 'PENDING') { cur.end = e.time; cur.endState = e.to; cur = null; } }
+      continue;
+    }
+    if (cur) { cur.items.push(e); continue; }
+    if (e.type !== 'notification') loose = e;
+    const last = eps[eps.length - 1];
+    if (last && e.type === 'notification' && !/^DOWNTIME/.test(notifiedAs(e, key)) && new Date(e.time) - new Date(last.end) < 864e5) last.items.push(e);
+  }
+  return eps;
+}
+
+// ptRow is one line of the problem timeline.
+function ptRow(e, key, ep, first, prev) {
+  const rel = first ? 'start' : '+' + dur((new Date(e.time) - new Date(ep.start)) / 1000);
+  let txt; let c = ''; let icon = '';
+  const out = e.output ? `<div class="o">${esc(e.output)}</div>` : '';
+  if (e.type === 'state') {
+    c = 's-' + e.to;
+    const soft = e.state_type === 'SOFT';
+    if (first) txt = `<b>Problem detected</b> ${pill(e.to)} ${soft ? '<span class="dim">soft: re-checking before anyone is told</span>' : '<span class="dim">hard: confirmed</span>'}${suppressedTag(e.suppressed)}`;
+    else if (e.to === 'OK') txt = `<b>Resolved</b> ${pill('OK')} <span class="dim">after ${dur((new Date(e.time) - new Date(ep.start)) / 1000)}${soft ? ', before it was confirmed' : ''}</span>`;
+    else if (e.to === 'PENDING') txt = '<b>Check reset</b> <span class="dim">the configuration changed; waiting for a new result</span>';
+    else if (!soft && prev && prev.state_type === 'SOFT' && prev.to === e.to) txt = `<b>Confirmed</b> ${pill(e.to)} <span class="dim">${e.suppressed ? 'hard' : 'hard: notifications go out'}</span>${suppressedTag(e.suppressed)}`;
+    else txt = `${e.from !== e.to ? `<span class="dim">${e.from} →</span> ` : ''}${pill(e.to)} ${soft ? '<span class="tag soft">soft</span>' : '<span class="dim">hard</span>'}${suppressedTag(e.suppressed)}`;
+    return ptItem(e, c, '', rel, txt + out);
+  }
+  if (e.type === 'notification') {
+    const what = notifiedAs(e, key);
+    const roll = (e.notified || []).length > 1 ? ` <span class="dim">· roll-up of ${e.notified.length}</span>` : '';
+    const who = (e.recipients || []).map((r) => `<b>${esc(r)}</b>`).join(', ');
+    const sub = e.subscription ? ` <span class="dim">· subscription ${esc(e.subscription)}</span>` : '';
+    const tag = what ? ` <span class="tag">${esc(what)}</span>` : '';
+    icon = I.mail;
+    if (!e.outcome) txt = esc(e.message); // recorded before IANN 1.0
+    else if (e.outcome === 'sent') txt = `${e.channel === 'webhook' ? 'Sent to webhook ' : 'Emailed '}${who}${tag}${roll}${sub}`;
+    else if (e.outcome === 'failed') { c = 'pt-bad'; txt = `<b class="pt-word">Failed</b> to ${e.channel === 'webhook' ? 'send to webhook' : 'email'} ${who}${tag}${sub}<div class="o">${esc(e.message)}</div>`; }
+    else if (e.outcome === 'not_sent') { c = 'pt-bad'; txt = `<b class="pt-word">Not sent</b> to ${who}: no SMTP server configured${tag}${sub}`; }
+    else txt = `<b>Held</b>: outside the subscription's time period${tag}${sub}`;
+    return ptItem(e, c || 'pt-note', icon, rel, txt);
+  }
+  if (e.type === 'ack') {
+    const ack = /^acknowledged/.test(e.message || '');
+    const comment = ack ? (e.message.split(': ').slice(1).join(': ')) : '';
+    txt = ack ? `<b>Acknowledged</b> by ${esc(e.user || '?')}${comment ? `: “${esc(comment)}”` : ''}` : `${esc(e.message)}${e.user ? ` <span class="dim">· ${esc(e.user)}</span>` : ''}`;
+    return ptItem(e, ack ? 'pt-ack' : '', ack ? I.check : '', rel, txt);
+  }
+  if (e.type === 'comment') return ptItem(e, '', '', rel, `<b>Comment</b> by ${esc(e.user || '?')}: ${esc(e.message)}`);
+  return ptItem(e, '', e.type.startsWith('downtime') ? I.wrench : '', rel, `${esc(e.message)}${e.user ? ` <span class="dim">· ${esc(e.user)}</span>` : ''}`);
+}
+const ptItem = (e, c, icon, rel, txt) => `<div class="tl-item pt-item ${c}"><div class="t" title="${esc(dateTime(e.time))}">${clock(e.time)}<div class="pt-rel">${rel}</div></div><div class="d">${icon ? icon.replace('<svg', '<svg width="10" height="10"') : ''}</div><div class="x">${txt}</div></div>`;
+
+// problemTimelineCard tells the story of the current problem (or the last
+// one): when it started, who was told and when, who acknowledged it, and
+// when it was resolved. Earlier problems are one click away.
+function problemTimelineCard(s, evs) {
+  const key = s.key;
+  const eps = problemEpisodes(evs.slice().sort((a, b) => a.id - b.id), key);
+  const open = eps.length && !eps[eps.length - 1].end;
+  if (isProblem(s) && !open && !zeroTime(s.last_state_change)) {
+    // It started before the events we have (or history is off).
+    const t0 = new Date(s.last_state_change);
+    eps.push({ start: s.last_state_change, partial: true, items: evs.filter((e) => e.type !== 'state' && new Date(e.time) >= t0) });
+  }
+  if (!eps.length) return '';
+  const sel = S.f.ptep && S.f.ptep.startsWith(key + '|') ? eps.findIndex((ep) => key + '|' + ep.start === S.f.ptep) : -1;
+  const i = sel >= 0 ? sel : eps.length - 1;
+  const ep = eps[i];
+  const t0 = new Date(ep.start);
+  const after = (e) => dur((new Date(e.time) - t0) / 1000);
+  const sent = ep.items.filter((e) => e.type === 'notification' && e.outcome === 'sent' && !/^RECOVERY/.test(notifiedAs(e, key)));
+  const ack = ep.items.find((e) => e.type === 'ack' && /^acknowledged/.test(e.message || ''));
+  const people = [...new Set(sent.flatMap((e) => e.recipients || []))];
+  const failed = ep.items.filter((e) => e.type === 'notification' && e.outcome && e.outcome !== 'sent').length;
+  const chip = (label, val, sub) => `<div class="pt-chip"><div class="dim small">${label}</div><b>${val}</b>${sub ? `<div class="dim small">${sub}</div>` : ''}</div>`;
+  const sum = `<div class="pt-sum">
+    ${chip('Started', dateTime(ep.start), ep.partial ? 'before the events IANN still has' : '')}
+    ${chip('First notified', sent.length ? '+' + after(sent[0]) : '—', sent.length ? `${sent.length} message${sent.length > 1 ? 's' : ''} to ${people.length} recipient${people.length > 1 ? 's' : ''}${failed ? ` · ${failed} not delivered` : ''}` : failed ? `${failed} not delivered` : 'nobody yet')}
+    ${chip('Acknowledged', ack ? '+' + after(ack) : '—', ack ? 'by ' + esc(ack.user || '?') : '')}
+    ${chip(ep.end ? 'Resolved' : 'Open for', ep.end ? '+' + dur((new Date(ep.end) - t0) / 1000) : since(ep.start), ep.end ? dateTime(ep.end) : '')}</div>`;
+  const pick = eps.length > 1 ? `<select data-f="ptep" class="sm">${eps.map((x, j) => `<option value="${esc(key + '|' + x.start)}" ${j === i ? 'selected' : ''}>${j === eps.length - 1 && !x.end ? 'Current problem' : dateTime(x.start)}${x.end ? ' · ' + dur((new Date(x.end) - new Date(x.start)) / 1000) : ''}</option>`).reverse().join('')}</select>` : '';
+  const title = ep.end ? (i === eps.length - 1 ? 'Last problem' : 'Earlier problem') : 'Problem timeline';
+  let prev = null;
+  const rows = ep.items.map((e, j) => {
+    const r = ptRow(e, key, ep, j === 0 && !ep.partial, prev);
+    if (e.type === 'state') prev = e;
+    return r;
+  }).join('');
+  return `<div class="card mt pt-card"><div class="card-h"><h3>${title}</h3><span class="dim small">${eps.length > 1 ? `${eps.length} problems in the recorded history` : 'from detection to resolution'}</span><div class="tools">${pick}</div></div>
+    <div class="card-b">${sum}</div><div class="card-b flush" style="max-height:420px;overflow:auto"><div class="tl">${rows || emptyBox('·', 'No events recorded for this problem')}</div></div></div>`;
+}
+
 function testPanel(t) {
   if (t.running) return `<div class="card mt"><div class="card-b row">${spinner} Running check now…</div></div>`;
   if (t.error) return `<div class="error-panel mt"><h4>Test failed</h4>${esc(t.error)}</div>`;

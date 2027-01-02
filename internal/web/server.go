@@ -657,14 +657,56 @@ func filterEvents(evs []engine.Event, u *auth.User) []engine.Event {
 	out := make([]engine.Event, 0, len(evs))
 	for _, e := range evs {
 		if eventVisible(e, u) {
-			out = append(out, e)
+			out = append(out, scopeEvent(e, u))
 		}
 	}
 	return out
 }
 
+// scopeEvent leaves out of a notification the objects u may not see. A
+// roll-up can cover several environments; eventVisible has already made
+// sure u sees at least one of them.
+func scopeEvent(e engine.Event, u *auth.User) engine.Event {
+	if len(e.Notified) == 0 {
+		return e
+	}
+	var keep []engine.Notified
+	for _, n := range e.Notified {
+		if u.CanSeeEnv(n.Env) {
+			keep = append(keep, n)
+		}
+	}
+	if len(keep) < len(e.Notified) {
+		// The subject names other environments' objects: say what is left.
+		e.Message = fmt.Sprintf("%s %s (%s): %d of the %d objects in it are yours", outcomeVerb(e.Outcome), strings.Join(e.Recipients, ", "), e.Subscription, len(keep), len(e.Notified))
+	}
+	e.Notified = keep
+	return e
+}
+
+func outcomeVerb(o string) string {
+	switch o {
+	case engine.OutcomeFailed:
+		return "failed to notify"
+	case engine.OutcomeNotSent:
+		return "not sent to"
+	case engine.OutcomeOutsidePeriod:
+		return "held (outside time period) for"
+	}
+	return "notified"
+}
+
 // eventVisible reports whether u may see an event.
 func eventVisible(e engine.Event, u *auth.User) bool {
+	if len(e.Notified) > 0 && e.Env == "" {
+		// A roll-up across environments: u must see one of its objects.
+		for _, n := range e.Notified {
+			if u.CanSeeEnv(n.Env) {
+				return true
+			}
+		}
+		return false
+	}
 	switch {
 	case e.Env != "" && !u.CanSeeEnv(e.Env):
 		return false
@@ -767,6 +809,9 @@ func (s *Server) events(w http.ResponseWriter, r *http.Request, u *auth.User) {
 	out := s.Engine.QueryEvents(q)
 	if out == nil {
 		out = []engine.Event{}
+	}
+	for i := range out {
+		out[i] = scopeEvent(out[i], u)
 	}
 	writeJSON(w, out)
 }

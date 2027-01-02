@@ -15,6 +15,7 @@ import (
 	"time"
 
 	"github.com/iann/iann/internal/config"
+	"github.com/iann/iann/internal/engine"
 )
 
 // Alert is one state change in a webhook message. Its fields are available
@@ -367,12 +368,15 @@ func webhookByName(m *config.Model, name string) *config.Webhook {
 }
 
 // sendWebhooks posts msg to the subscription's webhooks in parallel.
-func (n *Notifier) sendWebhooks(m *config.Model, s *config.Subscription, msg Message) {
+func (n *Notifier) sendWebhooks(m *config.Model, s *config.Subscription, msg Message, list []item) {
 	var wg sync.WaitGroup
+	hook := func(name, outcome, text string) {
+		n.record(engine.Event{Channel: "webhook", Recipients: []string{name}, Subscription: s.Name, Outcome: outcome, Message: text}, list)
+	}
 	for _, name := range s.Webhooks {
 		w := webhookByName(m, name)
 		if w == nil {
-			n.event(fmt.Sprintf("FAILED webhook %s (%s): not defined", name, s.Name))
+			hook(name, engine.OutcomeFailed, fmt.Sprintf("FAILED webhook %s (%s): not defined", name, s.Name))
 			continue
 		}
 		wg.Add(1)
@@ -381,10 +385,10 @@ func (n *Notifier) sendWebhooks(m *config.Model, s *config.Subscription, msg Mes
 			err := Post(context.Background(), w, msg)
 			n.delivered(err, "webhook "+w.Name)
 			if err != nil {
-				n.event(fmt.Sprintf("FAILED webhook %s (%s): %v", w.Name, s.Name, err))
+				hook(w.Name, engine.OutcomeFailed, fmt.Sprintf("FAILED webhook %s (%s): %v", w.Name, s.Name, err))
 				return
 			}
-			n.event(fmt.Sprintf("sent to webhook %s (%s): %s", w.Name, s.Name, msg.Title))
+			hook(w.Name, engine.OutcomeSent, fmt.Sprintf("sent to webhook %s (%s): %s", w.Name, s.Name, msg.Title))
 		}()
 	}
 	wg.Wait()

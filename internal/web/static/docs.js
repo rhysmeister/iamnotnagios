@@ -14,7 +14,7 @@
 'use strict';
 
 (function () {
-  const DOCS_UPDATED = '2026-12-31';
+  const DOCS_UPDATED = '2027-01-02';
 
   // ───────────────────────────────────────────── diagram helpers
   const C = { acc: 'var(--accent)', vio: 'var(--accent2)', ok: 'var(--ok)', warn: 'var(--warn)', crit: 'var(--crit)', unk: 'var(--unk)', mute: 'var(--pend)', pink: 'var(--pink)' };
@@ -291,6 +291,23 @@
     ${dot(240, 150, C.crit, 9)}${label(250, 205, 'Tue 22:00 CRITICAL: not sent', 'd-note', 'end')}
     ${arrow('M249 146 C300 130 320 96 352 86', { col: 'crit', dashed: true })}${dot(360, 82, C.crit, 9)}${label(350, 205, 'Wed 08:00: sent (catch_up)', 'd-note', 'start')}`,
   'A subscription with period: business-hours sends only inside it. With catch_up: true, problems still open when the period begins are sent then.');
+
+  const dProblem = svg(960, 250, `
+    ${box(20, 14, 215, 56, 'Started', ['10:02 · detected'], C.crit)}
+    ${box(255, 14, 215, 56, 'First notified', ['+1m · 2 messages'], C.acc)}
+    ${box(490, 14, 215, 56, 'Acknowledged', ['+14m · by alice'], C.ok)}
+    ${box(725, 14, 215, 56, 'Resolved', ['+1h 03m'], C.ok)}
+    <path class="d-arrow" d="M40 140 L920 140" style="stroke:var(--text3)"/>
+    ${dot(60, 140, C.warn, 9)}${label(60, 118, 'WARNING soft', 'd-note')}${label(60, 166, 'detected', 'd-lbl')}
+    ${dot(170, 140, C.crit, 10)}${label(170, 118, 'CRITICAL hard', 'd-note')}${label(170, 166, 'confirmed', 'd-lbl')}
+    ${dot(280, 140, C.acc, 8)}${label(280, 118, 'emailed oncall@', 'd-note')}${dot(380, 140, C.acc, 8)}${label(380, 166, 'webhook ops-slack', 'd-note')}
+    ${dot(500, 140, C.warn, 8)}${label(500, 118, 'tier 1 → lead@', 'd-note')}${label(500, 166, 'unacknowledged 10m', 'd-note')}
+    ${dot(630, 140, C.ok, 10)}${label(630, 118, 'acknowledged', 'd-lbl')}${label(630, 166, 'alice: “on it”', 'd-note')}
+    ${dot(730, 140, C.mute, 7)}${label(730, 118, 'comment', 'd-note')}
+    ${dot(820, 140, C.ok, 10)}${label(820, 118, 'OK', 'd-lbl')}${label(820, 166, 'resolved', 'd-lbl')}
+    ${dot(900, 140, C.acc, 8)}${label(900, 118, 'RECOVERY sent', 'd-note')}
+    ${box(210, 196, 540, 44, 'Each notification says to whom, through which subscription', ['and whether it was sent, failed, not sent, or held outside the time period'], C.vio)}`,
+  'One problem from first result to recovery. Its page can show earlier problems too, back as far as the history goes.');
 
   const dAck = svg(960, 220, `
     ${box(20, 80, 160, 66, 'HARD problem', ['notified'], C.crit)}
@@ -594,6 +611,21 @@ notifications:
       states: [CRITICAL, RECOVERY, ACK]   # who took it, as well as the problem
 `)}
       <p><b>Comments</b> are notes on a host or service that don't depend on a problem, such as <i>replaced the PSU</i> or <i>owned by the payments team</i>. Operators and admins add them in the <b>Comments</b> card of a check's page. They are kept with the check across recoveries (the 50 newest), shown to everyone who can see it, and logged (<b>Comments</b> on the Events page). Through the API: <code>POST /api/action</code> with <code>{"action": "comment", "keys": ["web01"], "comment": "…"}</code>, or <code>"ack"</code> with <code>"expires": "4h"</code> and <code>"sticky": false</code>.</p>` },
+    { id: 'problem-timeline', title: 'Problem timeline', html: `
+      <p>A check's page shows the story of its current problem, or the last one if it's OK now: when it started, who was told and when, who acknowledged it, and when it was resolved.</p>
+      ${dProblem}
+      <p>A problem runs from the first result that was not OK, SOFT or HARD, to the next OK. The four figures at the top count from its start. <b>First notified</b> counts messages that were delivered, not recoveries; those that failed or were held are counted separately. <b>Open for</b> replaces <b>Resolved</b> while it lasts. If the check has had several problems, pick an earlier one from the list; they go back as far as <a href="#/docs/history">the history</a>.</p>
+      ${table(['Line', 'What it means'], [
+        ['<b>Problem detected</b>', 'The first result that was not OK. <i>soft</i>: IANN re-checks before anyone is told (<code>max_attempts</code>)'],
+        ['<b>Confirmed</b>', 'The problem became HARD. Notifications go out, unless it is marked <b>not notified</b> with the reason (acknowledged, in downtime, flapping, host down)'],
+        ['<b>Emailed</b> / <b>Sent to webhook</b>', 'Who it went to, what it said (CRITICAL, a repeat <i>#2</i>, an escalation tier) and the subscription. <i>roll-up of N</i>: this check was one of N in the message'],
+        ['<b>Failed</b> / <b>Not sent</b>', 'The mail server or webhook refused it (with the error), or there is no SMTP server'],
+        ['<b>Held</b>', 'Outside the subscription\'s time period. With <code>catch_up</code>, it is sent when the period opens'],
+        ['<b>Acknowledged</b>, comments, downtime, flapping', 'As they happened, with who and what they wrote'],
+        ['<b>Resolved</b>', 'Back to OK, and how long it took. The recovery notifications follow it'],
+      ])}
+      <p>The same events are in <code>GET /api/v1/events?key=web01/disk</code>: a notification event there lists the checks it was about, so it is returned for each of them. See <a href="#/docs/history">History → The event log</a> for the fields.</p>
+      ${callout('tip', 'Notifications recorded by an older IANN carry only their text and no check, so they are on the Events page but not in a problem timeline.')}` },
     { id: 'config', title: 'Configuration model', html: `
       <p>Configuration is YAML. Put it all in <code>iann.yaml</code>, or split it across files with <code>include: [conf.d/*.yaml]</code>. A directory works too. Lists and maps from all files are merged. The <code>server</code>, <code>defaults</code> and <code>ssh</code> sections may appear in only one file.</p>
       <p><code>version: 1</code> at the top of the main file says which format the configuration is written for. It is optional (no <code>version</code> means 1). It goes only in the file you start IANN with (or, for a directory, one of its files): in an included file it is ignored, with a warning. A configuration written for a newer version than this IANN reads is an error, so an old IANN never misreads a new configuration. The version changes only with an incompatible change to the YAML, in a major release (see Compatibility). It is not part of the configuration API.</p>
@@ -1510,7 +1542,7 @@ server:
         ['<code>type</code>', '<code>state</code>, <code>notification</code>, <code>ack</code>, <code>comment</code>, <code>downtime</code>, <code>flapping</code>, <code>config</code>, <code>ssh</code> or <code>system</code>'],
         ['<code>problems=1</code>', 'Only state changes to a problem'],
         ['<code>suppressed=1</code>', 'Only problems that were not notified, and why'],
-        ['<code>key</code>', 'One object, or every object on a host'],
+        ['<code>key</code>', 'One object, or every object on a host. Includes the notifications about it'],
         ['<code>q</code>', 'Text anywhere in the event'],
         ['<code>since</code>, <code>until</code>', 'RFC 3339, or back from now: <code>24h</code>, <code>7d</code>'],
         ['<code>limit</code>', 'Default 500, at most 5000'],
@@ -1521,6 +1553,16 @@ curl -s -H "Authorization: Bearer $IANN_TOKEN" \\
   "https://iann.example.com/api/v1/events?problems=1&since=7d&limit=100"
 `)}
       <p>Events come back oldest first, and you see only what your role and environments allow.</p>
+      <p>A <code>notification</code> event also says what it was about and where it went:</p>
+      ${table(['Field', 'What'], [
+        ['<code>notified</code>', 'The checks in it: <code>key</code>, <code>host</code>, <code>environment</code>, and <code>what</code> it said about each, such as <code>CRITICAL</code>, <code>RECOVERY</code> or <code>CRITICAL #2 · unacknowledged for 30m · escalation tier 1</code>'],
+        ['<code>channel</code>', '<code>email</code> or <code>webhook</code>'],
+        ['<code>recipients</code>', 'The email addresses, or the webhook\'s name'],
+        ['<code>subscription</code>', 'The subscription that sent it'],
+        ['<code>outcome</code>', '<code>sent</code>, <code>failed</code>, <code>not_sent</code> (no SMTP server) or <code>outside_period</code>'],
+        ['<code>key</code>, <code>environment</code>', 'Set when it was about one check; a roll-up has an <code>environment</code> only when all its checks share one'],
+      ])}
+      <p>With access to only some environments, you see a roll-up if one of its checks is yours, listing only those.</p>
       <h3>Timeline</h3>
       <p>Each host and service page has a <b>Timeline</b> of its HARD states over the last 24 hours, 7 days or 30 days, with the share of time in each state. Time in downtime is striped and not counted. SOFT states count as the HARD state before them, so a problem that recovered before it was confirmed does not show. <code>GET /api/v1/timeline?key=web01/disk&amp;since=7d</code> returns the same segments: <code>from</code>, <code>to</code>, <code>status</code> and <code>downtime</code>. PENDING means IANN has no result for that time, for example before its history starts.</p>` },
     { id: 'reports', title: 'Availability reports', html: `

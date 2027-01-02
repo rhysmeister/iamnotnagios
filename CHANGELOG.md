@@ -8,6 +8,19 @@ user-visible change. Before tagging a release, move them under a heading
 
 ## [Unreleased]
 
+### Added
+
+- **Problem timeline** on each check's page: the current (or last) problem from detection to
+  resolution, with when it was confirmed, every notification (to whom, through which
+  subscription, and whether it was sent, failed, not sent or held outside the time period),
+  escalations, the acknowledgement, comments, downtime and flapping. Four figures sum it up:
+  started, first notified, acknowledged and resolved. Earlier problems are in a list.
+- Notification events now say what they were about and where they went: `notified` (the checks,
+  and what it said about each), `channel`, `recipients`, `subscription` and `outcome`.
+  `GET /api/v1/events?key=…` returns the notifications about a check, roll-ups included. A user
+  who sees only some environments gets a roll-up only if one of its checks is theirs, and sees
+  only those.
+
 ## [1.0.0-rc.1] - 2026-12-31
 
 The first release candidate for 1.0. Coming from 0.x, read **Documentation → Upgrading to 1.0**
