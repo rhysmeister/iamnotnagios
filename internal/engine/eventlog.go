@@ -31,7 +31,7 @@ func (q EventQuery) match(ev Event, raw []byte) bool {
 	switch {
 	case q.Before > 0 && ev.ID >= q.Before:
 		return false
-	case q.Key != "" && ev.Key != q.Key && ev.Host != q.Key:
+	case q.Key != "" && !ev.About(q.Key):
 		return false
 	case q.Type != "" && ev.Type != q.Type:
 		return false

@@ -232,7 +232,8 @@ func (n *Notifier) NotifyGroup(evs []engine.Event, sts []engine.State, m *config
 		}
 		if !inPeriod(m, s, time.Now()) {
 			if m != nil {
-				n.event(fmt.Sprintf("not sent to %s (outside time period %s): %s", s.Name, s.Period, buildSubject(m, list)))
+				n.record(engine.Event{Subscription: s.Name, Outcome: engine.OutcomeOutsidePeriod,
+					Message: fmt.Sprintf("not sent to %s (outside time period %s): %s", s.Name, s.Period, buildSubject(m, list))}, list)
 			}
 			continue
 		}
@@ -249,7 +250,9 @@ func (n *Notifier) Notify(ev engine.Event, st engine.State, m *config.Model) {
 		}
 		if !inPeriod(m, s, time.Now()) {
 			if m != nil {
-				n.event(fmt.Sprintf("not sent to %s (outside time period %s): %s", s.Name, s.Period, buildSubject(m, []item{{Ev: ev, St: st}})))
+				one := []item{{Ev: ev, St: st}}
+				n.record(engine.Event{Subscription: s.Name, Outcome: engine.OutcomeOutsidePeriod,
+					Message: fmt.Sprintf("not sent to %s (outside time period %s): %s", s.Name, s.Period, buildSubject(m, one))}, one)
 			}
 			continue
 		}
@@ -478,6 +481,38 @@ func (n *Notifier) event(msg string) {
 	}
 }
 
+// record logs a notification about the objects in list: which ones, what
+// it said about each, and (in ev) where it went and how that went. A
+// notification about one object also gets its key, so it shows on that
+// object's page; one about several, in one environment, gets that
+// environment.
+func (n *Notifier) record(ev engine.Event, list []item) {
+	log.Printf("notify: %s", ev.Message)
+	if n.OnEvent == nil {
+		return
+	}
+	ev.Type = "notification"
+	envs := map[string]bool{}
+	for _, it := range list {
+		what := label(it) + repeatMark(it)
+		if it.Tier > 0 && it.Ev.To != status.OK && it.Ev.Type != "ack" {
+			what += fmt.Sprintf(" · escalation tier %d", it.Tier)
+		}
+		ev.Notified = append(ev.Notified, engine.Notified{Key: it.Ev.Key, Host: it.Ev.Host, Env: it.Ev.Env, What: what})
+		envs[it.Ev.Env] = true
+	}
+	if len(list) == 1 {
+		it := list[0].Ev
+		ev.Key, ev.Kind, ev.Host, ev.Name, ev.From, ev.To = it.Key, it.Kind, it.Host, it.Name, it.From, it.To
+	}
+	if len(envs) == 1 {
+		for e := range envs {
+			ev.Env = e
+		}
+	}
+	n.OnEvent(ev)
+}
+
 func (n *Notifier) deliver(s *config.Subscription, items []item) {
 	n.mu.Lock()
 	m := n.model
@@ -503,7 +538,7 @@ func (n *Notifier) deliver(s *config.Subscription, items []item) {
 	sort.SliceStable(list, func(i, j int) bool { return list[i].Ev.To.Rank() > list[j].Ev.To.Rank() })
 
 	if len(s.Webhooks) > 0 {
-		n.sendWebhooks(m, s, buildMessage(m, s, list, changes))
+		n.sendWebhooks(m, s, buildMessage(m, s, list, changes), list)
 	}
 	if len(s.To) == 0 {
 		return
@@ -511,17 +546,21 @@ func (n *Notifier) deliver(s *config.Subscription, items []item) {
 	subject := buildSubject(m, list)
 	text, html := renderBody(m, s, list, changes)
 	smtpCfg := m.Cfg.Notifications.SMTP
+	mail := engine.Event{Channel: "email", Recipients: append([]string{}, s.To...), Subscription: s.Name}
 	if smtpCfg.Host == "" {
-		n.event(fmt.Sprintf("NOT SENT (no SMTP configured) to %s: %s", strings.Join(s.To, ", "), subject))
+		mail.Outcome, mail.Message = engine.OutcomeNotSent, fmt.Sprintf("NOT SENT (no SMTP configured) to %s: %s", strings.Join(s.To, ", "), subject)
+		n.record(mail, list)
 		return
 	}
 	err := Send(smtpCfg, s.To, subject, text, html)
 	n.delivered(err, "email")
 	if err != nil {
-		n.event(fmt.Sprintf("FAILED to email %s (%s): %v", strings.Join(s.To, ", "), s.Name, err))
+		mail.Outcome, mail.Message = engine.OutcomeFailed, fmt.Sprintf("FAILED to email %s (%s): %v", strings.Join(s.To, ", "), s.Name, err)
+		n.record(mail, list)
 		return
 	}
-	n.event(fmt.Sprintf("emailed %s (%s): %s", strings.Join(s.To, ", "), s.Name, subject))
+	mail.Outcome, mail.Message = engine.OutcomeSent, fmt.Sprintf("emailed %s (%s): %s", strings.Join(s.To, ", "), s.Name, subject)
+	n.record(mail, list)
 }
 
 func label(it item) string {
