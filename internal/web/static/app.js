@@ -694,9 +694,22 @@ function viewHosts() {
           <td style="min-width:150px">${svcs.length ? `${sbar(sc)}<div class="dim small" style="margin-top:3px">${svcs.length} services${sc.CRITICAL ? ` · <span style="color:var(--crit)">${sc.CRITICAL} crit</span>` : ''}${sc.WARNING ? ` · <span style="color:var(--warn)">${sc.WARNING} warn</span>` : ''}${sc.UNKNOWN ? ` · <span style="color:var(--unk)">${sc.UNKNOWN} unk</span>` : ''}</div>` : '<span class="dim small">none</span>'}</td>
           <td class="out">${hs ? `${pill(hs.status)} ${esc(hs.output)}` : '<span class="dim">no host check</span>'}</td>
           <td class="dim small nowrap">${hs ? ago(hs.last_check) : ''}</td></tr>`; }).join('') || `<tr><td colspan="9">${emptyBox('∅', 'No hosts match')}</td></tr>`}
-        </tbody></table></div>`;
+        </tbody></table></div>${hostlessCard()}`;
     },
   };
+}
+
+// Hostless checks belong to no host, so the Hosts page lists them apart.
+function hostlessCard() {
+  let hl = visStates().filter(isHostless);
+  if (!hl.length) return '';
+  const c = counts(hl);
+  hl = applySort(hl, 'hl', { state: (s) => -RANK[s.status] }, 'state').slice(0, 50);
+  return `<div class="card mt"><div class="card-h"><h3>Hostless checks</h3><span class="dim small">Run on the IANN server for things that aren't one machine: websites, APIs, scripts. <a href="#/docs/hostless">Docs</a></span>
+      <span class="grow"></span><span style="min-width:150px">${sbar(c)}</span><a class="btn sm ghost" href="#/services" data-go="#/services" data-setf="shost=hostless">All ${visStates().filter(isHostless).length} →</a></div>
+    <div class="table-wrap"><table class="tbl"><tbody>${hl.map((s) => `<tr class="click st-row s-${s.status}" data-go="${objLink(s.key)}"><td style="width:100px">${pill(s.status)}</td>
+      <td><div class="name">${esc(s.name)}</div><div>${stateTags(s)}</div></td><td>${envTag(s.environment)}</td>
+      <td class="out" title="${esc(s.output)}">${esc(s.output)}</td><td class="dim small nowrap">${ago(s.last_check)}</td></tr>`).join('')}</tbody></table></div></div>`;
 }
 
 function viewHost(name) {
@@ -749,10 +762,15 @@ function srcLink(src) {
 }
 
 // ───────────────────────────────────────────────────────────── services
+// A hostless check is a service with no host: it runs on the IANN server
+// for something that isn't one machine (a website, an API, a script).
+const isHostless = (s) => s.kind === 'service' && !s.host;
+const hostlessTag = () => '<span class="tag" title="A hostless check: it runs on the IANN server and belongs to no host">hostless</span>';
+
 function viewServices() {
   S.f.sstate = S.f.sstate || '';
   return {
-    head: pageHead('Services', 'Every service check – attached to hosts or standalone (like public websites).', bulkActions() + (can('edit_config') ? '<a class="btn primary" href="#/new/service">+ New service</a>' : '')),
+    head: pageHead('Services', 'Every service check: on hosts, or hostless (a website, an API, a script that checks many things), run from the IANN server.', bulkActions() + (can('edit_config') ? '<a class="btn primary" href="#/new/service">+ New service</a>' : '')),
     mount() {
       // Services added in the UI, including any that match no host yet.
       if (can('edit_config')) api('GET', '/api/objects').then((r) => { S.cache.uiServices = (r.objects.services || []).map((x) => x.name); refresh(); }).catch(() => {});
@@ -768,16 +786,18 @@ function viewServices() {
       let list = all;
       if (S.f.sstate) list = list.filter((s) => s.status === S.f.sstate);
       if (S.f.sgroup) list = list.filter((s) => (s.groups || []).includes(S.f.sgroup));
+      if (S.f.shost === 'hostless') list = list.filter(isHostless); else if (S.f.shost === 'hosts') list = list.filter((s) => !isHostless(s));
       if (S.f.sq) { const t = S.f.sq.toLowerCase(); list = list.filter((s) => (s.key + ' ' + s.output + ' ' + s.check).toLowerCase().includes(t)); }
       list = applySort(list, 's', { state: (s) => -RANK[s.status], name: (s) => s.name, host: (s) => s.host || '', env: (s) => s.environment, changed: (s) => -new Date(s.last_state_change), ms: (s) => s.duration_ms }, 'state');
       const groups = [...new Set(all.flatMap((s) => s.groups || []))].sort();
       return `${uiCard}<div class="filters">${seg('sstate', [['', 'All', all.length], ['CRITICAL', 'Critical', c.CRITICAL], ['WARNING', 'Warning', c.WARNING], ['UNKNOWN', 'Unknown', c.UNKNOWN], ['OK', 'OK', c.OK], ['PENDING', 'Pending', c.PENDING]], S.f.sstate)}
         <select data-f="sgroup"><option value="">All service groups</option>${groups.map((g) => `<option ${S.f.sgroup === g ? 'selected' : ''}>${esc(g)}</option>`).join('')}</select>
+        <select data-f="shost"><option value="">On hosts and hostless</option><option value="hosts" ${S.f.shost === 'hosts' ? 'selected' : ''}>On hosts</option><option value="hostless" ${S.f.shost === 'hostless' ? 'selected' : ''}>Hostless (${all.filter(isHostless).length})</option></select>
         <input type="search" placeholder="Filter services…" data-f="sq" value="${esc(S.f.sq || '')}">${selectAll(list.slice(0, 1000).map((s) => s.key))}</div>
         <div class="card table-wrap"><table class="tbl"><thead><tr>${canBulk() ? '<th></th>' : ''}${sortTh('s', 'state', 'State')}${sortTh('s', 'name', 'Service')}${sortTh('s', 'host', 'Host')}${sortTh('s', 'env', 'Env')}<th>Output</th>${sortTh('s', 'changed', 'For')}${sortTh('s', 'ms', 'Took')}<th>Checked</th></tr></thead><tbody>
         ${list.slice(0, 1000).map((s) => `<tr class="click st-row s-${s.status}" data-go="${objLink(s.key)}">${selBox(s.key)}<td style="width:100px">${pill(s.status)}</td>
           <td><div class="name">${esc(s.name)}</div><div>${stateTags(s)}</div></td>
-          <td>${s.host ? `<a href="#/host/${enc(s.host)}">${esc(s.host)}</a>` : '<span class="dim small">standalone</span>'}</td><td>${envTag(s.environment)}</td>
+          <td>${s.host ? `<a href="#/host/${enc(s.host)}">${esc(s.host)}</a>` : hostlessTag()}</td><td>${envTag(s.environment)}</td>
           <td class="out" title="${esc(s.output)}">${esc(s.output)}</td><td class="dim small nowrap">${since(s.last_state_change)}</td>
           <td class="dim small nowrap">${s.duration_ms ? s.duration_ms.toFixed(0) + 'ms' : ''}</td><td class="dim small nowrap">${ago(s.last_check)}</td></tr>`).join('') || `<tr><td colspan="9">${emptyBox('∅', 'No services match')}</td></tr>`}
         </tbody></table>${list.length > 1000 ? `<div class="empty">Showing 1000 of ${list.length}; refine the filter.</div>` : ''}</div>`;
@@ -868,7 +888,7 @@ function viewObject(key) {
       const t = S.test[key];
       const hist = S.hist.get(key) || [];
       const evs = (S.cache.objEvents && S.cache.objEvents.key === key ? S.cache.objEvents.evs : []).concat(S.events.filter((e) => e.key === key && !(S.cache.objEvents && S.cache.objEvents.evs.some((x) => x.id === e.id)))).slice(-40).reverse();
-      const crumbs = s.cluster ? `<a href="#/k8s">Kubernetes</a> / <a href="#/k8s/${enc(s.cluster)}">${esc(s.cluster)}</a> / ${s.kind === 'host' ? 'cluster check' : esc(s.name)}` : s.kind === 'host' ? `<a href="#/hosts">Hosts</a> / <a href="#/host/${enc(s.host)}">${esc(s.host)}</a> / host check` : s.host ? `<a href="#/hosts">Hosts</a> / <a href="#/host/${enc(s.host)}">${esc(s.host)}</a> / ${esc(s.name)}` : `<a href="#/services">Services</a> / ${esc(s.name)}`;
+      const crumbs = s.cluster ? `<a href="#/k8s">Kubernetes</a> / <a href="#/k8s/${enc(s.cluster)}">${esc(s.cluster)}</a> / ${s.kind === 'host' ? 'cluster check' : esc(s.name)}` : s.kind === 'host' ? `<a href="#/hosts">Hosts</a> / <a href="#/host/${enc(s.host)}">${esc(s.host)}</a> / host check` : s.host ? `<a href="#/hosts">Hosts</a> / <a href="#/host/${enc(s.host)}">${esc(s.host)}</a> / ${esc(s.name)}` : `<a href="#/services">Services</a> / <a href="#/services" data-go="#/services" data-setf="shost=hostless">Hostless checks</a> / ${esc(s.name)}`;
       const passive = s.passive && !s.cluster;
       const acts = [
         can('recheck') && !passive ? `<button class="btn" data-act="recheck" data-key="${esc(key)}">${I.refresh.replace('<svg', '<svg width="15" height="15"')} Recheck</button>` : '',
@@ -910,7 +930,7 @@ function viewObject(key) {
           <dt>State type</dt><dd>${s.state_type} ${s.state_type === 'SOFT' ? `(attempt ${s.attempt}/${s.max_attempts})` : ''}</dd>
           <dt>State changes</dt><dd>${Math.round(s.flap_percent || 0)}% of recent results${s.flapping ? ' · <b>flapping</b>, alerts paused' : ''} <a class="small" href="#/docs/flapping">flap detection</a></dd>
           <dt>Last change</dt><dd>${dateTime(s.last_state_change)}</dd>
-          ${s.host ? `<dt>Host</dt><dd><a href="#/host/${enc(s.host)}">${esc(s.host)}</a></dd>` : ''}
+          ${s.host ? `<dt>Host</dt><dd><a href="#/host/${enc(s.host)}">${esc(s.host)}</a></dd>` : s.kind === 'service' ? `<dt>Host</dt><dd>${hostlessTag()} runs on the IANN server <a class="small" href="#/docs/hostless">hostless checks</a></dd>` : ''}
           ${s.depends_on && s.depends_on.length ? `<dt>Depends on</dt><dd>${s.depends_on.map((k) => { const d = S.states.get(k); return `<a href="${objLink(k)}" class="mono small">${esc(k)}</a> ${d ? pill(d.status, 'sm') : ''}`; }).join('<br>')}</dd>` : ''}
           ${s.groups && s.groups.length ? `<dt>Groups</dt><dd>${s.groups.map((g) => `<a class="tag" href="#/${s.kind === 'host' ? 'hostgroup' : 'servicegroup'}/${enc(g)}">${esc(g)}</a>`).join(' ')}</dd>` : ''}
           ${s.description ? `<dt>Description</dt><dd>${esc(s.description)}</dd>` : ''}

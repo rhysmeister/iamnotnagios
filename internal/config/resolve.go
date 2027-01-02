@@ -1010,12 +1010,7 @@ func (r *resolver) services() {
 			continue
 		}
 		if len(s.Hosts) == 0 && len(s.HostGroups) == 0 {
-			// Host-less service (e.g. a public website).
-			o := &Object{Key: s.Name, Kind: "service", Name: s.Name, Environment: r.env(s.Environment),
-				Description: s.Description, Notes: s.Notes, NotesURL: s.NotesURL, Groups: append([]string{}, s.Groups...), Src: s.Src}
-			if r.bindCheck(o, ref, s.Args, s, s.Src, obj) {
-				r.addObject(o, nil, s)
-			}
+			r.hostless(s, ref, obj)
 			continue
 		}
 		for _, hn := range hosts {
@@ -1026,6 +1021,30 @@ func (r *resolver) services() {
 			r.serviceOnHost(s, ref, h, "")
 		}
 	}
+}
+
+// hostless creates a hostless check: a service with no hosts, run on the
+// IANN server (or passive), that stands for something that isn't one
+// machine: a public website, a third-party API, a script that checks many
+// things. Its key is its name.
+func (r *resolver) hostless(s *Service, ref, obj string) {
+	if h, clash := r.m.Hosts[s.Name]; clash {
+		r.errf(s.Src, obj, "rename the service, or attach it to the host with 'hosts: ["+s.Name+"]'",
+			"hostless check %q has the name of host %s (defined at %s): a hostless check's name is its key, like a host's", s.Name, s.Name, h.Src)
+		return
+	}
+	o := &Object{Key: s.Name, Kind: "service", Name: s.Name, Environment: r.env(s.Environment),
+		Description: s.Description, Notes: s.Notes, NotesURL: s.NotesURL, Groups: append([]string{}, s.Groups...), Src: s.Src}
+	if !r.bindCheck(o, ref, s.Args, s, s.Src, obj) {
+		return
+	}
+	// A host builtin (disk, memory…) without a host measures the IANN
+	// server, which is rarely what a hostless check means.
+	if b := o.Command.Builtin; b != "" && !NetworkBuiltins[b] && !s.Passive && s.RunOn == "" {
+		r.warnf(s.Src, obj, "to monitor the IANN server, add it as a host (address: localhost) and attach the service to it; or set 'run_on: local' to keep this",
+			"hostless check uses the host builtin %q, so it measures the IANN server itself", b)
+	}
+	r.addObject(o, nil, s)
 }
 
 // serviceOnHost creates the check for service s on host h.

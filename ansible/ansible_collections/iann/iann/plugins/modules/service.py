@@ -40,17 +40,19 @@ options:
     type: str
   hosts:
     description:
-      - "Where it runs (globs allowed). Neither = standalone"
+      - "Where it runs (globs allowed). Neither = a hostless check, run on the IANN server (see Hostless
+        checks)"
     type: list
     elements: str
   host_groups:
     description:
-      - "Where it runs (globs allowed). Neither = standalone"
+      - "Where it runs (globs allowed). Neither = a hostless check, run on the IANN server (see Hostless
+        checks)"
     type: list
     elements: str
   environment:
     description:
-      - "Standalone services only"
+      - "Hostless checks only (services on a host take the host's)"
     type: str
   check:
     description:

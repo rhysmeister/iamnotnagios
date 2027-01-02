@@ -2,8 +2,10 @@
 #  Hosts, host groups, services and service groups.
 #
 #  Services can be attached to hosts (`hosts:` / `host_groups:` – globs
-#  allowed) or stand alone (no hosts – e.g. a public website). Host-bound
-#  services inherit the host's environment.
+#  allowed) or be hostless checks (no hosts): IANN runs them on its own
+#  server for things that aren't one machine – a public website, an API, a
+#  script that checks many things. Host-bound services inherit the host's
+#  environment; a hostless check has its own `environment:`.
 # ─────────────────────────────────────────────────────────────────────────────
 
 hosts:
@@ -51,7 +53,8 @@ services:
     check: memory
     groups: [capacity]
 
-  # Host-less services: not tied to any machine.
+  # Hostless checks: no hosts, run on the IANN server, key = the name.
+  # Host macros ($HOSTADDRESS$) don't exist here: give a literal url/host.
   - name: example.com
     environment: prod
     command: http

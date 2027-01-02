@@ -8,6 +8,25 @@ user-visible change. Before tagging a release, move them under a heading
 
 ## [Unreleased]
 
+### Added
+
+- **Hostless checks** are now a documented, first-class concept: a service with no `hosts` or
+  `host_groups` runs on the IANN server for something that isn't one machine (a website, an
+  API, a script that checks many things, or a passive job result).
+  - **Documentation → Hostless checks** explains how they differ from services on hosts
+    (key, environment, macros, dependencies, groups, subscriptions, downtimes) and the two ways
+    to report on "a script that checks many things".
+  - The Hosts page lists them in a **Hostless checks** card. The Services page can filter to
+    them (or to services on hosts). A hostless check's page says it runs on the IANN server.
+  - The service editor explains what leaving hosts empty means.
+  - `iann validate` warns when a hostless check uses a host builtin (`disk`, `memory`, `cpu`…),
+    because that measures the IANN server itself. `run_on: local` says that's intended.
+
+### Changed
+
+- A hostless check can't have the name of a host, because both use the name as their key. This
+  used to pass when the host had `check: none`. It is now an error that says so, with a hint.
+
 ## [1.0.0-rc.1] - 2026-12-31
 
 The first release candidate for 1.0. Coming from 0.x, read **Documentation → Upgrading to 1.0**

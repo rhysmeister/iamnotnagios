@@ -99,7 +99,7 @@ services:
   - name: postgres
     hosts: [db01]
     command: check_pg
-  - name: shop.example.com                    # standalone (no host)
+  - name: shop.example.com                    # hostless check (no host)
     environment: prod
     command: http
     args: { url: "https://shop.example.com/health", contains: ok, warn_ms: 800 }
