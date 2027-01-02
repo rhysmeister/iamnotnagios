@@ -7,7 +7,7 @@ const W = {
   step: 1, meta: null, busy: false, err: '',
   addrs: '', user: '', port: 22, auth: 'password', password: '',
   // How IANN reaches the hosts: ssh, or docker / kubectl / winrm with their settings.
-  conn: 'ssh', dk: { user: '', socket: '' }, kc: { namespace: '', container: '', cluster: '' },
+  conn: 'ssh', via: '', dk: { user: '', socket: '' }, kc: { namespace: '', container: '', cluster: '' },
   wr: { user: '', password_env: '', port: '', https: false, insecure: false, auth: 'ntlm' }, connInit: false, profilesOS: 'linux',
   // Discovery results plus the user's choices: { include, name, description, ports[],
   // own, env, hostGroups, serviceGroup }. With own set, the host uses its own
@@ -31,6 +31,10 @@ const wOS = () => (W.conn === 'winrm' ? 'windows' : 'linux');
 const wConnName = () => (CONN_TYPES.find((c) => c[0] === W.conn) || CONN_TYPES[0])[1];
 // Where IANN reaches a discovered host, as on the host page: docker://web01, winrm://admin@10.0.0.5:5985…
 function wConnLabel(h) {
+  const via = h.via || (h.conn && (h.conn.docker || h.conn.kubectl || {}).via);
+  return wConnTarget(h) + (via ? ` via ${via}` : '');
+}
+function wConnTarget(h) {
   const c = h.conn;
   if (!c) return `${h.address}${h.port !== W.port ? ':' + h.port : ''}`;
   if (c.type === 'docker') return `docker://${c.docker.user ? c.docker.user + '@' : ''}${c.docker.container}`;
@@ -129,11 +133,22 @@ function wAddrField(label, placeholder, hint) {
   return `<label class="field"><span>${label}</span><textarea id="w-addrs" rows="6" class="mono" placeholder="${placeholder}">${esc(W.addrs)}</textarea><div class="hint">${hint} Up to 100 at a time.</div></label>`;
 }
 
+// The jump host (via) for ssh, docker and kubectl: a host of the
+// configuration that IANN reaches with SSH, or [user@]address[:port].
+function wViaField() {
+  const hosts = (W.meta.connections && W.meta.connections.ssh_hosts) || [];
+  const what = { ssh: 'IANN logs in to each host through it, like <span class="mono">ssh -J</span>', docker: 'IANN reaches the Docker socket on it through SSH', kubectl: 'kubectl reaches the API server through it' }[W.conn];
+  return `<label class="field"><span>Through a jump host <span class="dim">(optional)</span></span><input id="w-via" class="mono" list="w-via-hosts" value="${esc(W.via)}" autocomplete="off" spellcheck="false" placeholder="bastion or jump@10.0.0.1:22">
+      <datalist id="w-via-hosts">${hosts.map((n) => `<option value="${esc(n)}">`).join('')}</datalist>
+      <div class="hint">For hosts the IANN server can't reach. ${what}. A host of your configuration that IANN reaches with SSH, or <span class="mono">[user@]address[:port]</span>.</div></label>`;
+}
+
 function wConnectSSH() {
   const pw = W.auth === 'password';
   return `${wAddrField('Addresses', '10.0.0.21&#10;db01.example.com&#10;10.0.0.30-39&#10;web05:2222', 'One per line (or separated by spaces or commas). <span class="mono">10.0.0.30-39</span> is a range; <span class="mono">host:port</span> uses another SSH port.')}
       <div class="grid g2"><label class="field"><span>SSH user</span><input id="w-user" value="${esc(W.user)}" autocomplete="off"><div class="hint">IANN logs in as this user from now on. It needs no root, but passwordless sudo lets discovery name the process behind each port.</div></label>
         <label class="field"><span>SSH port</span><input id="w-port" type="number" min="1" max="65535" value="${W.port}"></label></div>
+      ${wViaField()}
       <div class="sec-title" style="margin-top:6px">How does IANN log in the first time?</div>
       <div class="wz-auth">
         <label class="wz-opt ${pw ? 'on' : ''}"><input type="radio" name="w-auth" value="password" ${pw ? 'checked' : ''}><div><b>With a password</b><div class="dim small">IANN logs in once with it, installs its own key in <span class="mono">~/.ssh/authorized_keys</span> and never needs the password again. It is not stored.</div></div></label>
@@ -145,7 +160,8 @@ function wConnectSSH() {
 function wConnectDocker() {
   return `${wAddrField('Containers', 'web01&#10;myapp-db-1', 'Container names or IDs, one per line, as <span class="mono">docker ps</span> shows them.')}
       <div class="grid g2"><label class="field"><span>User in the container <span class="dim">(optional)</span></span><input id="w-dk-user" value="${esc(W.dk.user)}" autocomplete="off" placeholder="the image's user"><div class="hint">Like <span class="mono">docker exec --user</span>.</div></label>
-        <label class="field"><span>Docker socket</span><input id="w-dk-socket" class="mono" value="${esc(W.dk.socket)}" spellcheck="false"><div class="hint">On the IANN server. IANN's user must be allowed to use it (the docker group).</div></label></div>
+        <label class="field"><span>Docker socket</span><input id="w-dk-socket" class="mono" value="${esc(W.dk.socket)}" spellcheck="false"><div class="hint">On the IANN server, or with a jump host, on the jump host (leave the default for its <span class="mono">/var/run/docker.sock</span>). The user must be allowed to use it (the docker group).</div></label></div>
+      ${wViaField()}
       <div class="callout tip">The containers need <span class="mono">/bin/sh</span>; distroless images have no shell to run checks in.</div>`;
 }
 
@@ -156,7 +172,8 @@ function wConnectKubectl() {
       ${wAddrField('Pods', 'web-0&#10;monitoring/prometheus-0', 'Pod names, one per line; <span class="mono">namespace/pod</span> for another namespace. Pods named by a Deployment change name when they restart: register StatefulSet pods, or monitor workloads in <b>Kubernetes</b>.')}
       <div class="grid g3"><label class="field"><span>Namespace</span><input id="w-kc-ns" class="mono" value="${esc(W.kc.namespace)}" spellcheck="false"></label>
         <label class="field"><span>Container <span class="dim">(optional)</span></span><input id="w-kc-ctr" class="mono" value="${esc(W.kc.container)}" spellcheck="false" placeholder="the pod's default"></label>
-        <label class="field"><span>Cluster</span><select id="w-kc-cluster"><option value="">kubectl's own context${k.context ? ' (' + esc(k.context) + ')' : ''}</option>${clusters.map((c) => `<option value="${esc(c)}" ${W.kc.cluster === c ? 'selected' : ''}>${esc(c)}</option>`).join('')}</select><div class="hint">Or a cluster from the <span class="mono">kubernetes:</span> section, with its kubeconfig.</div></label></div>`;
+        <label class="field"><span>Cluster</span><select id="w-kc-cluster"><option value="">kubectl's own context${k.context ? ' (' + esc(k.context) + ')' : ''}</option>${clusters.map((c) => `<option value="${esc(c)}" ${W.kc.cluster === c ? 'selected' : ''}>${esc(c)}</option>`).join('')}</select><div class="hint">Or a cluster from the <span class="mono">kubernetes:</span> section, with its kubeconfig.</div></label></div>
+      ${wViaField()}`;
 }
 
 function wConnectWinRM() {
@@ -172,7 +189,9 @@ function wConnectWinRM() {
 
 function wWhat() {
   const profile = W.conn === 'winrm' ? 'The <b>windows</b> profile covers CPU, memory, disks, uptime and stopped services.' : 'The <b>linux</b> profile covers CPU, memory, disks, processes and more.';
-  const ports = 'It tries each port from the IANN server: can it get there, and does the port speak HTTP, TLS or SSH?';
+  const ports = wVia()
+    ? 'Port checks run from the IANN server, which can\'t reach hosts behind a jump host: IANN suggests a <b>process check</b> for each listening port instead, and checks the host by logging in through the jump host.'
+    : 'It tries each port from the IANN server: can it get there, and does the port speak HTTP, TLS or SSH?';
   const pick = `You pick a name, groups and checks. ${profile}`;
   switch (W.conn) {
     case 'docker': return ['IANN runs a read-only script in each container through the Docker API: OS, CPUs, memory and the <b>listening ports</b>. It changes nothing.', ports, pick,
@@ -193,6 +212,7 @@ function wReadConnect() {
   set('w-user', (x) => { W.user = x.trim(); });
   set('w-port', (x) => { W.port = +x || 22; });
   set('w-pass', (x) => { W.password = x; });
+  set('w-via', (x) => { W.via = x.trim(); });
   set('w-dk-user', (x) => { W.dk.user = x.trim(); });
   set('w-dk-socket', (x) => { W.dk.socket = x.trim(); });
   set('w-kc-ns', (x) => { W.kc.namespace = x.trim(); });
@@ -206,10 +226,18 @@ function wReadConnect() {
   const ins = $('#w-wr-insecure'); if (ins) W.wr.insecure = ins.checked;
 }
 
+// The jump host, for the connection types that can have one.
+const wVia = () => (W.conn === 'winrm' ? '' : W.via);
+
 // The connection settings sent to discovery (null: SSH).
 function wConnReq() {
   switch (W.conn) {
-    case 'docker': return { type: 'docker', docker: { container: '', user: W.dk.user, socket: W.dk.socket } };
+    case 'docker': {
+      // Through a jump host, the global socket setting is the IANN server's:
+      // leave it out so the jump host's default socket is used.
+      const def = W.meta.connections ? W.meta.connections.docker.socket : '';
+      return { type: 'docker', docker: { container: '', user: W.dk.user, socket: wVia() && W.dk.socket === def ? '' : W.dk.socket } };
+    }
     case 'kubectl': return { type: 'kubectl', kubectl: { pod: '', namespace: W.kc.namespace, container: W.kc.container, cluster: W.kc.cluster } };
     case 'winrm': return { type: 'winrm', winrm: { user: W.wr.user, password_env: W.wr.password_env, port: +W.wr.port || 0, https: W.wr.https, insecure: W.wr.https && W.wr.insecure, auth: W.wr.auth } };
   }
@@ -233,7 +261,7 @@ async function wDiscover(addrs, merge) {
   W.busy = true; wRender();
   try {
     const ssh = W.conn === 'ssh';
-    const r = await api('POST', '/api/hosts/discover', { addresses: addrs, user: W.user, port: W.port, password: ssh && W.auth === 'password' ? W.password : '', connection: wConnReq() });
+    const r = await api('POST', '/api/hosts/discover', { addresses: addrs, user: W.user, port: W.port, password: ssh && W.auth === 'password' ? W.password : '', connection: wConnReq(), via: wVia() });
     // The profiles must suit the OS: switch to the defaults for it.
     if (W.profilesOS !== wOS()) {
       const defs = (W.meta.connections && W.meta.connections.default_profiles[wOS()]) || [];
@@ -412,6 +440,7 @@ function wPortTable(h) {
 }
 function wReach(p) {
   if (p.local_only) return '<span class="tag">localhost only</span>';
+  if (p.jump) return `<span class="tag" title="IANN reaches this host through ${esc(p.jump)}">via ${esc(p.jump)}</span>`;
   if (!p.reachable) return `<span class="tag err" title="${esc(p.error || '')}">unreachable</span>`;
   const proto = p.protocol === 'https' && !p.tls_trusted ? 'https · self-signed' : p.protocol;
   return `<span class="tag ok">✓ ${esc(proto || 'tcp')}</span>${p.banner ? `<div class="dim small mono ellipsis" style="max-width:200px" title="${esc(p.banner)}">${esc(p.banner)}</div>` : ''}`;
@@ -426,7 +455,7 @@ function wReadChecks() {
 function wPayload(dry) {
   const svcNames = new Set(wProfileServices().map((s) => s.name));
   return {
-    user: W.user, port: W.port, password: W.conn === 'ssh' && W.auth === 'password' ? W.password : '', install_key: W.conn === 'ssh' && W.auth === 'password',
+    user: W.user, port: W.port, password: W.conn === 'ssh' && W.auth === 'password' ? W.password : '', install_key: W.conn === 'ssh' && W.auth === 'password', via: wVia(),
     environment: W.env, host_groups: splitList(W.hostGroups), service_group: W.serviceGroup,
     profiles: [...W.profiles], exclude: [...W.exclude].filter((s) => svcNames.has(s)), dry_run: dry,
     hosts: includedHosts().map((h) => ({ name: h.name, address: h.address, port: h.port, description: h.description, conn: h.conn || null,
@@ -550,7 +579,7 @@ document.addEventListener('click', (e) => {
   if (okBtn) { wReadHosts(); wCommitName(okBtn.dataset.wnewok, okBtn.dataset.kind); return; }
   if (t.closest('[data-wnewx]')) { wReadHosts(); W.naming = null; W.err = ''; wRender(); return; }
   const ap = t.closest('[data-wports]');
-  if (ap) { wReadChecks(); for (const h of includedHosts()) for (const p of h.ports) p.selected = ap.dataset.wports === 'all' && p.reachable && !p.local_only; wRender(); }
+  if (ap) { wReadChecks(); for (const h of includedHosts()) for (const p of h.ports) p.selected = ap.dataset.wports === 'all' && (p.reachable || (p.jump && p.process)) && !p.local_only; wRender(); }
 });
 document.addEventListener('change', (e) => {
   if (!$('.wz')) return;

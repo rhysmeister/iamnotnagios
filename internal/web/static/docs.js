@@ -486,7 +486,7 @@
   'Four ways in, one result: a cluster entry IANN reloads immediately. Test shows what IANN can see before you add it.');
 
   const dRegister = svg(960, 330, [
-    ['1 · Connect', ['SSH · Docker · kubectl · WinRM', 'SSH: password once, or the key'], C.acc, 'acc'],
+    ['1 · Connect', ['SSH · Docker · kubectl · WinRM', 'optional jump host (via)'], C.acc, 'acc'],
     ['2 · Discover', ['OS · CPUs · memory · ports', 'sh script · or PowerShell'], C.vio, 'vio'],
     ['3 · Probe ports', ['from the IANN server:', 'connect → banner → TLS → HTTP'], C.pink, 'pink'],
     ['4 · Choose', ['name · environment · groups', 'profile and port checks'], C.warn, 'warn'],
@@ -498,9 +498,9 @@
     ['HTTPS, self-signed', 'http  insecure: true'],
     ['SSH on the login port', 'ssh  (login works)'],
     ['anything else', 'tcp  port: N'],
-    ['localhost only (Linux)', 'procs  name: PROCESS'],
+    ['localhost · jump host', 'procs  name: PROCESS'],
   ].map(([t, c], i) => `${box(16 + i * 188, 186, 168, 66, t, [c], i === 4 ? C.mute : C.acc, { mono: true, dashed: i === 4 })}`).join('') +
-  `${label(480, 292, 'Unreachable ports (a firewall) and localhost-only ports are listed but not ticked: you decide.', 'd-note')}
+  `${label(480, 292, 'Unreachable ports (a firewall) are listed but not ticked. Localhost-only ports, and every port behind a jump host, become process checks.', 'd-note')}
    ${label(480, 314, 'SSH installs only IANN’s public key (in ~/.ssh/authorized_keys). Docker, kubectl and WinRM install nothing.', 'd-note')}`,
   'Hosts → Add hosts: from a list of hosts, containers or pods to monitored hosts. Only hosts IANN can reach through their connection are registered.');
 
@@ -877,15 +877,41 @@ echo 'iann ALL=(root) NOPASSWD: /usr/sbin/ss, /usr/bin/ss' | sudo tee /etc/sudoe
       <h3>Containers, pods and Windows</h3>
       <p>At the top of the first step, choose how IANN reaches the hosts. One connection type per run: run the wizard again for another. Hosts written by the wizard get a block named after the type, exactly as you would write it yourself (see <a href="#/docs/connections">Connections</a>); the type's global section (<code>docker:</code>, <code>kubectl:</code>, <code>winrm:</code>) pre-fills the form.</p>
       ${table(['Type', 'You list', 'Settings', 'Needs'], [
-        ['SSH', 'Addresses: <code>10.0.0.21</code>, ranges <code>10.0.0.30-39</code>, <code>host:2222</code>', 'User, port, a password once (or IANN\'s key already installed)', 'An SSH user and a POSIX shell'],
-        ['Docker', 'Container names or IDs, as <code>docker ps</code> shows them', 'User in the container (optional), the Docker socket', 'The Docker socket on the IANN server, usable by IANN\'s user; <code>/bin/sh</code> in the container'],
-        ['kubectl', 'Pods: <code>web-0</code>, or <code>namespace/pod</code>', 'Namespace, container (optional), cluster: kubectl\'s own context or a <code>kubernetes:</code> entry with a kubeconfig', '<code>kubectl</code> on the IANN server, RBAC <code>create</code> on <code>pods/exec</code>; <code>/bin/sh</code> in the pod'],
+        ['SSH', 'Addresses: <code>10.0.0.21</code>, ranges <code>10.0.0.30-39</code>, <code>host:2222</code>', 'User, port, a password once (or IANN\'s key already installed), a jump host (optional)', 'An SSH user and a POSIX shell'],
+        ['Docker', 'Container names or IDs, as <code>docker ps</code> shows them', 'User in the container (optional), the Docker socket, a jump host (optional)', 'The Docker socket on the IANN server (or on the jump host), usable by IANN\'s user (or the jump host\'s SSH user); <code>/bin/sh</code> in the container'],
+        ['kubectl', 'Pods: <code>web-0</code>, or <code>namespace/pod</code>', 'Namespace, container (optional), cluster: kubectl\'s own context or a <code>kubernetes:</code> entry with a kubeconfig, a jump host (optional)', '<code>kubectl</code> on the IANN server, RBAC <code>create</code> on <code>pods/exec</code>; <code>/bin/sh</code> in the pod'],
         ['WinRM', 'Windows hosts: addresses, ranges, <code>host:5986</code>', 'User (<code>DOMAIN\\user</code> works), the <b>name</b> of the environment variable that holds the password, port, NTLM or Basic, HTTPS', 'WinRM enabled (<code>winrm quickconfig</code>), PowerShell 3+, the variable set in IANN\'s environment'],
       ])}
       <ul class="doc-steps">
         <li><b>Addresses of containers and pods.</b> Port checks connect to the host's address. For a container that is its name if IANN can resolve it (IANN on the same Docker network), else its IP address; for a pod, its IP address. Container and pod IPs can change when they restart: edit the address in <code>data/hosts.yaml</code> if you want a stable name. Pods created by a Deployment change name too: register StatefulSet pods, and watch workloads in <b>Kubernetes</b>.</li>
         <li><b>Windows</b> hosts are discovered with a read-only PowerShell script (CIM, and <code>Get-NetTCPConnection</code> for the ports). Only profiles for Windows (<code>windows</code>) are offered for them, and only Linux ones for the others. The wizard never asks for a WinRM password: it reads it from the variable you name, and writes only that name.</li>
       </ul>
+      <h3>Hosts behind a jump host</h3>
+      <p>For hosts, containers or clusters the IANN server can't reach, fill in <b>Through a jump host</b> (SSH, Docker and kubectl). Pick a host of your configuration that IANN reaches with SSH (the field lists them), or type <code>[user@]address[:port]</code>. Discovery, key installation and the key-only login check all go through it, and the password only ever goes to the host being added. The hosts are written with <code>via:</code> in their connection block, exactly as in <a href="#/docs/connections">Through a jump host (via)</a>.</p>
+      <ul class="doc-steps">
+        <li><b>Addresses are as the jump host sees them</b>: a private IP or a name its DNS knows. For Docker, the socket is the one on the jump host (by default its <code>/var/run/docker.sock</code>), and its SSH user must be allowed to use it.</li>
+        <li><b>No port probing.</b> The port checks (<code>tcp</code>, <code>http</code>, <code>tls</code>, <code>ssh</code>) run on the IANN server, so they couldn't reach these hosts. Each listening port with a known process becomes a <code>procs</code> check instead (ticked, except sshd), which runs on the host. Ports whose process IANN can't see are listed but not ticked.</li>
+        <li><b>The host check is <code>connection</code></b>, not <code>host-alive</code>: IANN can't ping the host, so it logs in through the jump host instead.</li>
+      </ul>
+      ${code(`
+# data/hosts.yaml, a host added through the jump host "bastion"
+hosts:
+  - name: db01
+    address: 10.20.0.5                # as the bastion sees it
+    description: Debian GNU/Linux 12 (bookworm) · 4 CPUs · 7.8 GiB
+    ssh:
+      user: iann
+      via: bastion
+    profiles: [linux]
+    tags: [registered]
+services:
+  - name: postgres
+    hosts: [db01]
+    command: procs
+    args:
+      name: postgres
+    description: Discovered on tcp/5432 (postgres)
+`)}
       <h3>The four steps</h3>
       <ol class="doc-steps">
         <li><b>Connect.</b> Choose the connection type (above). For SSH, enter up to 100 addresses: one per line or separated by spaces or commas. <code>10.0.0.30-39</code> is a range, and <code>host:2222</code> uses another SSH port. Give the SSH user and either the password (the same for every host) or choose the key. IANN connects to all of them in parallel and changes nothing. For the other types, list containers, pods or Windows hosts instead.</li>
@@ -903,6 +929,7 @@ echo 'iann ALL=(root) NOPASSWD: /usr/sbin/ss, /usr/bin/ss' | sudo tee /etc/sudoe
         ['SSH on the port IANN logs in on', '<code>ssh</code>: IANN can log in', '✓'],
         ['Anything else that accepts connections', '<code>tcp</code> on the port', '✓'],
         ['Bound to 127.0.0.1 / ::1 only', '<code>procs</code> with the process name (needs sudo for the name). IANN can\'t connect to it', ''],
+        ['Any port of a host behind a jump host', '<code>procs</code> with the process name: the port checks run on the IANN server and can\'t reach it. Without a process name: <code>tcp</code>, not ticked', '✓ (not sshd)'],
         ['Listening, but IANN can\'t connect', '<code>tcp</code>: probably a firewall between IANN and the host', ''],
       ])}
       <p>Service names come from well-known ports (<code>postgres</code>, <code>redis</code>, <code>https</code>, <code>smb</code>, <code>winrm</code>…), then the process name, then <code>tcp-PORT</code>. A name that clashes with a profile check gets the port added.</p>

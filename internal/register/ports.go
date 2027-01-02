@@ -36,6 +36,7 @@ type Port struct {
 	Protocol   string `json:"protocol,omitempty"`    // ssh, http, https, tls, banner, tcp
 	TLSTrusted bool   `json:"tls_trusted,omitempty"` // certificate verifies for the address
 	Banner     string `json:"banner,omitempty"`
+	Jump       string `json:"jump,omitempty"` // behind this jump host: not probed
 	Error      string `json:"error,omitempty"`
 
 	Service  string `json:"service"`  // suggested service name
@@ -88,6 +89,17 @@ func Probe(ctx context.Context, address string, ls []Listener, timeout time.Dura
 		}(&out[i])
 	}
 	wg.Wait()
+	return out
+}
+
+// BehindJump is Probe for a host reached through a jump host: IANN's port
+// checks run on the IANN server, which can't reach the host, so nothing is
+// probed and Suggest offers process checks instead.
+func BehindJump(ls []Listener, jump string) []Port {
+	out := make([]Port, len(ls))
+	for i, l := range ls {
+		out[i] = Port{Listener: l, Jump: jump}
+	}
 	return out
 }
 
@@ -218,6 +230,16 @@ func Suggest(ports []Port, sshPort int, reserved []string) {
 		case p.LocalOnly:
 			p.Kind = KindTCP
 			p.Note = "listens on " + strings.Join(p.Addresses, ", ") + " only and IANN can't see which process: not monitored by default"
+		case p.Jump != "" && p.Process != "":
+			p.Kind = KindProcs
+			p.Note = "reached through the jump host " + p.Jump + ", so IANN's port checks can't connect; checked as a running process instead"
+			p.Selected = p.Port != sshPort || p.Process != "sshd"
+			if name == "" {
+				name = p.Process
+			}
+		case p.Jump != "":
+			p.Kind = KindTCP
+			p.Note = "reached through the jump host " + p.Jump + " and IANN can't see which process: not monitored by default"
 		case !p.Reachable:
 			p.Kind = KindTCP
 			p.Note = "IANN can't connect to this port (firewall?): " + p.Error

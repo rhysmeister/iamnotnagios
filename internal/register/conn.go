@@ -33,6 +33,7 @@ type DockerEntry struct {
 	Container string `yaml:"container" json:"container"`
 	User      string `yaml:"user,omitempty" json:"user,omitempty"`
 	Socket    string `yaml:"socket,omitempty" json:"socket,omitempty"`
+	Via       string `yaml:"via,omitempty" json:"via,omitempty"` // jump host
 }
 
 // KubectlEntry is a host's kubectl: block.
@@ -41,6 +42,7 @@ type KubectlEntry struct {
 	Namespace string `yaml:"namespace,omitempty" json:"namespace,omitempty"`
 	Container string `yaml:"container,omitempty" json:"container,omitempty"`
 	Cluster   string `yaml:"cluster,omitempty" json:"cluster,omitempty"`
+	Via       string `yaml:"via,omitempty" json:"via,omitempty"` // jump host
 }
 
 // WinRMEntry is a host's winrm: block. https is always written, so the
@@ -80,6 +82,9 @@ func (c *Conn) Validate() error {
 		if c.Kubectl != nil || c.WinRM != nil {
 			return fmt.Errorf("docker: settings of another connection type given")
 		}
+		if err := ValidateVia(d.Via); err != nil {
+			return fmt.Errorf("docker: %v", err)
+		}
 	case ConnKubectl:
 		k := c.Kubectl
 		if k == nil || !k8sNameRe.MatchString(k.Pod) {
@@ -93,6 +98,9 @@ func (c *Conn) Validate() error {
 		}
 		if c.Docker != nil || c.WinRM != nil {
 			return fmt.Errorf("kubectl: settings of another connection type given")
+		}
+		if err := ValidateVia(k.Via); err != nil {
+			return fmt.Errorf("kubectl: %v", err)
 		}
 	case ConnWinRM:
 		w := c.WinRM
@@ -117,6 +125,44 @@ func (c *Conn) Validate() error {
 	return nil
 }
 
+// viaRe matches a via: setting: a host name, or [user@]address[:port]
+// (an IPv6 address in brackets). The configuration checks the rest.
+var viaRe = regexp.MustCompile(`^([A-Za-z0-9_][A-Za-z0-9._-]*@)?[A-Za-z0-9\[][A-Za-z0-9._:\[\]-]*$`)
+
+// ValidateVia checks a via: setting ("" is none).
+func ValidateVia(via string) error {
+	if via != "" && !viaRe.MatchString(via) {
+		return fmt.Errorf("invalid jump host %q: give a host's name or [user@]address[:port]", via)
+	}
+	return nil
+}
+
+// Via is the connection's jump host, or "".
+func (c *Conn) Via() string {
+	switch {
+	case c == nil:
+	case c.Type == ConnDocker && c.Docker != nil:
+		return c.Docker.Via
+	case c.Type == ConnKubectl && c.Kubectl != nil:
+		return c.Kubectl.Via
+	}
+	return ""
+}
+
+// SetVia sets the connection's jump host. WinRM has none.
+func (c *Conn) SetVia(via string) error {
+	switch {
+	case via == "":
+	case c.Type == ConnDocker && c.Docker != nil:
+		c.Docker.Via = via
+	case c.Type == ConnKubectl && c.Kubectl != nil:
+		c.Kubectl.Via = via
+	default:
+		return fmt.Errorf("%s connections can't use a jump host: only ssh, docker and kubectl can", c.Type)
+	}
+	return nil
+}
+
 func ptrField(ok bool, f func() string) string {
 	if ok {
 		return f()
@@ -130,9 +176,9 @@ func (c *Conn) ConfigHost(name, address string) config.Host {
 	h := config.Host{Name: name, Address: address, Connection: c.Type}
 	switch c.Type {
 	case ConnDocker:
-		h.Docker = &config.HostDocker{Container: c.Docker.Container, User: c.Docker.User, Socket: c.Docker.Socket}
+		h.Docker = &config.HostDocker{Container: c.Docker.Container, User: c.Docker.User, Socket: c.Docker.Socket, Via: c.Docker.Via}
 	case ConnKubectl:
-		h.Kubectl = &config.HostKubectl{Pod: c.Kubectl.Pod, Namespace: c.Kubectl.Namespace, Container: c.Kubectl.Container, Cluster: c.Kubectl.Cluster}
+		h.Kubectl = &config.HostKubectl{Pod: c.Kubectl.Pod, Namespace: c.Kubectl.Namespace, Container: c.Kubectl.Container, Cluster: c.Kubectl.Cluster, Via: c.Kubectl.Via}
 	case ConnWinRM:
 		w := c.WinRM
 		https, insecure := w.HTTPS, w.Insecure

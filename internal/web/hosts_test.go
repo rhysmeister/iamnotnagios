@@ -8,6 +8,7 @@ import (
 	"crypto/rand"
 	"encoding/json"
 	"fmt"
+	"io"
 	"net"
 	"net/http"
 	"net/http/httptest"
@@ -36,6 +37,7 @@ type fakeHost struct {
 	home     string
 	password string
 	logins   []string // "password" or "key", in order
+	forwards []string // direct-tcpip targets it opened, as a jump host
 }
 
 func startFakeHost(t *testing.T, password string) *fakeHost {
@@ -94,6 +96,31 @@ func (fh *fakeHost) serve(nc net.Conn, cfg *ssh.ServerConfig) {
 	}
 	go ssh.DiscardRequests(reqs)
 	for nch := range chans {
+		if nch.ChannelType() == "direct-tcpip" { // as a jump host
+			var p struct {
+				Host     string
+				Port     uint32
+				OrigHost string
+				OrigPort uint32
+			}
+			_ = ssh.Unmarshal(nch.ExtraData(), &p)
+			dst := net.JoinHostPort(p.Host, strconv.Itoa(int(p.Port)))
+			tc, err := net.Dial("tcp", dst)
+			if err != nil {
+				nch.Reject(ssh.ConnectionFailed, err.Error())
+				continue
+			}
+			fh.forwards = append(fh.forwards, dst)
+			ch, creqs, err := nch.Accept()
+			if err != nil {
+				tc.Close()
+				continue
+			}
+			go ssh.DiscardRequests(creqs)
+			go func() { io.Copy(tc, ch); tc.Close() }()
+			go func() { io.Copy(ch, tc); ch.Close() }()
+			continue
+		}
 		ch, creqs, err := nch.Accept()
 		if err != nil {
 			continue
@@ -126,10 +153,14 @@ func (fh *fakeHost) serve(nc net.Conn, cfg *ssh.ServerConfig) {
 }
 
 func newWizardServer(t *testing.T) *Server {
+	return newWizardServerWith(t, "ssh: { user: iann }\nhosts:\n  - { name: legacy, address: 192.0.2.1, check: none }\n")
+}
+
+func newWizardServerWith(t *testing.T, yml string) *Server {
 	t.Helper()
 	dir := t.TempDir()
 	cfgPath := filepath.Join(dir, "iann.yaml")
-	if err := os.WriteFile(cfgPath, []byte("ssh: { user: iann }\nhosts:\n  - { name: legacy, address: 192.0.2.1, check: none }\n"), 0o644); err != nil {
+	if err := os.WriteFile(cfgPath, []byte(yml), 0o644); err != nil {
 		t.Fatal(err)
 	}
 	data := filepath.Join(dir, "data")

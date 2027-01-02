@@ -20,6 +20,9 @@ user-visible change. Before tagging a release, move them under a heading
   - **Test connection** checks each step: the jump host, then the target from there.
   - A host with `via` and no `check:` of its own gets the `connection` host check, not
     `host-alive`: the IANN server can't ping it.
+  - The host wizard has a **Through a jump host** field for SSH, Docker and kubectl. Discovery
+    and key installation go through it. Each listening port becomes a process check, because
+    the port checks run on the IANN server and couldn't reach the host.
 
 ## [1.0.0-rc.1] - 2026-12-31
 
