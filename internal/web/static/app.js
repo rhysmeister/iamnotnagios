@@ -859,6 +859,7 @@ function viewObject(key) {
     mount() {
       api('GET', '/api/events?limit=100&key=' + enc(key)).then((evs) => { S.cache.objEvents = { key, evs }; refresh(); }).catch(() => {});
       api('GET', '/api/state?key=' + enc(key)).then((st) => { S.hist.set(key, st.history || []); refresh(); }).catch(() => {});
+      api('GET', '/api/v1/routes?key=' + enc(key)).then((d) => { S.cache.routes = d; refresh(); }).catch(() => {});
       const s = S.states.get(key);
       if (s && s.passive && !s.cluster) loadPings(key);
     },
@@ -898,6 +899,7 @@ function viewObject(key) {
         <div class="card"><div class="card-h"><h3>Events</h3></div><div class="card-b flush" style="max-height:380px;overflow:auto">${timeline(evs)}</div></div>
       </div><div class="grid" style="align-content:start">
         ${commentsCard(s)}
+        ${routesCard(s)}
         <div class="card"><div class="card-h"><h3>How it runs</h3></div><div class="card-b"><dl class="kv">
           <dt>Check</dt><dd><b>${esc(s.check)}</b>${s.command !== s.check ? ` <span class="dim">→ command ${esc(s.command)}</span>` : ''}</dd>
           <dt>Runs on</dt><dd>${esc(s.ran_on || s.run_on)}</dd>
@@ -1578,6 +1580,50 @@ function rerenderSubs(subs) {
   if (holder) holder.innerHTML = subs.length ? subs.map((x, i) => subCard(x, i)).join('') : emptyBox('✉', 'No subscriptions yet.');
 }
 // commentsCard lists an object's comments, with a form to add one.
+// routesCard answers "who gets notified about this check?", from
+// /api/v1/routes: the subscriptions that match it, for which kinds of
+// notification, who they reach, when, and what stands in the way.
+const callout = (kind, html) => `<div class="callout ${kind}">${html}</div>`;
+function routesCard(s) {
+  const d = S.cache.routes;
+  if (!d || d.key !== s.key) return `<div class="card"><div class="card-h"><h3>Who gets notified</h3></div><div class="card-b">${spinner}</div></div>`;
+  const short = { WARNING: 'WARN', CRITICAL: 'CRIT', UNKNOWN: 'UNKN', RECOVERY: 'OK', ACK: 'ACK', DOWNTIME: 'DOWNTIME' };
+  const chipCls = { WARNING: 's-WARNING', CRITICAL: 's-CRITICAL', UNKNOWN: 's-UNKNOWN', RECOVERY: 's-OK' };
+  const broken = d.webhook_errors || {};
+  const mail = (to) => `<span class="rt-to${d.smtp_configured === false ? ' rt-bad' : ''}" ${d.smtp_configured === false ? 'title="No SMTP server configured: email is not sent"' : ''}>${esc(to)}</span>`;
+  const hook = (h) => `<span class="rt-to rt-hook${broken[h] ? ' rt-bad' : ''}" ${broken[h] ? `title="${esc(broken[h])}"` : ''}>⚡ ${esc(h)}</span>`;
+  const who = (to, hooks, hidden) => [...(to || []).map(mail), ...(hooks || []).map(hook), hidden ? `<span class="dim small">${to && to.length ? '+ ' : ''}${hidden} ${hidden === 1 ? 'address' : 'addresses'}</span>` : ''].filter(Boolean).join(' ') || '<span class="dim small">nobody</span>';
+  // "30m0s" → "30m", "1h0m0s" → "1h".
+  const sd = (v) => esc(String(v).replace(/([hm])0s$/, '$1').replace(/h0m$/, 'h'));
+  const when = (r) => {
+    const parts = [normDur(r.rollup) === '0s' ? 'immediately' : `rolled up every ${sd(r.rollup)}`];
+    if (r.renotify && normDur(r.renotify) !== '0s') parts.push(`repeats every ${sd(r.renotify)} until acknowledged`);
+    if (r.period) parts.push(`🕘 ${esc(r.period)} <b class="${r.period_open ? 'rt-open' : 'rt-closed'}">${r.period_open ? 'open now' : 'closed now'}</b>${r.catch_up ? ', catch up' : ''}`);
+    return parts.join(' · ');
+  };
+  const routes = d.routes || [];
+  const rows = routes.map((r) => `<div class="rt">
+    <div class="rt-h"><b>${esc(r.subscription)}</b>${r.user ? ' <span class="tag">user</span>' : ''}${r.src && r.src.file && d.details ? ` <span class="dim small">${srcLink(r.src)}</span>` : ''}</div>
+    <div class="rt-kinds">${(d.kinds || []).map((k) => `<span class="rt-k ${r.kinds.includes(k) ? 'on ' + (chipCls[k] || '') : ''}" title="${esc(k)}: ${r.kinds.includes(k) ? 'sent' : 'not sent'}">${short[k] || esc(k)}</span>`).join('')}</div>
+    <div class="rt-who">${who(r.to, r.webhooks, r.hidden)}</div>
+    ${(r.escalate || []).map((t, i) => `<div class="rt-who small"><span class="dim">⤴ unacknowledged after ${sd(t.after)}:</span> ${who(t.to, t.webhooks, (r.esc_hidden || [])[i] || 0)}</div>`).join('')}
+    <div class="dim small">${when(r)}</div></div>`).join('');
+  const notes = [];
+  if (!routes.length) notes.push(callout('warn', `<b>Nobody.</b> No subscription matches this check, so its problems show only here and in the UI. ${can('view_config') ? '<a href="#/notifications">Add a subscription</a>' : ''}`));
+  else {
+    const any = (k) => routes.some((r) => r.kinds.includes(k));
+    const missing = ['CRITICAL', 'RECOVERY'].filter((k) => !any(k));
+    if (missing.length) notes.push(callout('warn', `No subscription sends <b>${missing.join(' or ')}</b> for this check.`));
+    if (d.smtp_configured === false && routes.some((r) => (r.to || []).length || r.hidden)) notes.push(callout('warn', 'No SMTP server is configured: email recipients are <b>not</b> sent anything. Set <code>notifications.smtp</code>.'));
+    if (Object.keys(broken).length) notes.push(callout('warn', `Webhook problem: ${Object.entries(broken).map(([n, e]) => `<b>${esc(n)}</b>: ${esc(e)}`).join('; ')}`));
+  }
+  const held = isProblem(s) && (s.acked ? 'it is acknowledged' : s.downtime ? 'it is in downtime' : s.flapping ? 'it is flapping' : s.host_down ? 'its host is down' : s.unreachable ? 'it is unreachable' : s.dependency_down ? 'a dependency is down' : '');
+  if (held) notes.push(callout('tip', `Right now new alerts for this check are held: ${held}. The recovery still goes to whoever was told.`));
+  const note = d.details ? '' : '<div class="dim small" style="margin-top:8px">Other people\'s addresses are counted, not shown.</div>';
+  return `<div class="card"><div class="card-h"><h3>Who gets notified</h3><span class="dim small">${routes.length} subscription${routes.length === 1 ? '' : 's'}</span><div class="tools"><a class="small" href="#/docs/notifications">how matching works</a></div></div>
+    <div class="card-b">${notes.join('')}<div class="rts">${rows}</div>${note}</div></div>`;
+}
+
 function commentsCard(s) {
   const cs = (s.comments || []).slice().reverse();
   const mine = can('ack');

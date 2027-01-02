@@ -8,6 +8,16 @@ user-visible change. Before tagging a release, move them under a heading
 
 ## [Unreleased]
 
+### Added
+
+- **Who gets notified** on each check's page: every subscription (configured or a user's own)
+  that matches the check, using the notifier's own matching, with the kinds it sends
+  (WARNING, CRITICAL, UNKNOWN, RECOVERY, ACK, DOWNTIME), the email addresses and webhooks,
+  escalation tiers, roll-up, repeats and whether its time period is open now. It warns when
+  nobody would be told, when nothing sends CRITICAL or RECOVERY, when there is no SMTP server,
+  when a webhook's URL can't be read, and when alerts are held right now (acknowledged, downtime,
+  flapping…). Viewers see other people's addresses as a count. Also `GET /api/v1/routes?key=…`.
+
 ## [1.0.0-rc.1] - 2026-12-31
 
 The first release candidate for 1.0. Coming from 0.x, read **Documentation → Upgrading to 1.0**

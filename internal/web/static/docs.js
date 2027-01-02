@@ -14,7 +14,7 @@
 'use strict';
 
 (function () {
-  const DOCS_UPDATED = '2026-12-31';
+  const DOCS_UPDATED = '2027-01-02';
 
   // ───────────────────────────────────────────── diagram helpers
   const C = { acc: 'var(--accent)', vio: 'var(--accent2)', ok: 'var(--ok)', warn: 'var(--warn)', crit: 'var(--crit)', unk: 'var(--unk)', mute: 'var(--pend)', pink: 'var(--pink)' };
@@ -274,6 +274,19 @@
     ${box(700, 58, 220, 68, 'Downtime ends', ['web01 still CRITICAL → notified'], C.crit)}${line(650, 92, 698, 92, { col: 'crit' })}
     ${line(180, 130, 180, 176, { dashed: true })}${label(180, 194, 'DOWNTIME STARTED', 'd-note')}${line(650, 130, 650, 176, { dashed: true })}${label(650, 194, 'DOWNTIME ENDED', 'd-note')}`,
   'Problems in a downtime are checked and shown, but not notified. A problem still there when it ends is notified then. db01 is not covered, so it alerts as usual. Subscriptions that list DOWNTIME also hear when it starts and ends.');
+
+  const dRoutes = svg(960, 236, `
+    ${box(20, 80, 190, 76, 'web01/disk', ['prod · host web01', 'groups: storage'], C.vio)}
+    ${box(290, 10, 300, 56, 'prod-oncall', ['environments: [prod] · CRITICAL, RECOVERY'], C.ok)}
+    ${box(290, 90, 300, 56, 'everything', ['no filters · every problem and recovery'], C.ok)}
+    ${box(290, 170, 300, 56, 'dev-team', ['environments: [dev]'], C.mute, { dashed: true })}
+    ${line(210, 105, 288, 40, { col: 'ok' })}${line(210, 118, 288, 118, { col: 'ok' })}${line(210, 131, 288, 196, { dashed: true })}
+    ${label(250, 190, 'no match', 'd-note')}
+    ${box(670, 10, 270, 56, 'oncall@ · second@', ['⤴ after 30m: lead@ + ops-slack'], C.acc)}
+    ${box(670, 90, 270, 56, 'all@ · ⚡ ops-webhook', ['⚠ webhook URL variable not set'], C.warn)}
+    ${line(590, 38, 668, 38, { col: 'acc', flow: true })}${line(590, 118, 668, 118, { col: 'warn', flow: true })}
+    ${box(670, 170, 270, 56, 'Right now', ['held? acknowledged, downtime, flapping…'], C.mute)}`,
+  'Who gets notified: the check page runs each subscription\'s match criteria against the check, the same way a real alert does.');
 
   const dEscalate = svg(960, 200, `
     <path class="d-arrow" d="M40 80 L900 80" style="stroke:var(--text3)"/>
@@ -1041,6 +1054,17 @@ notifications:
 `)}
       <p>Match criteria: <code>environments</code>, <code>hosts</code>, <code>host_groups</code>, <code>services</code>, <code>service_groups</code>, <code>namespaces</code> (Kubernetes), <code>states</code> (WARNING, CRITICAL, UNKNOWN, RECOVERY; ACK for <a href="#/docs/acknowledging">acknowledgements</a> and DOWNTIME for a <a href="#/docs/downtime">downtime</a> starting and ending, which only go to subscriptions that list them). Every user can also manage their own subscriptions under <b>Notifications</b>. These go to their profile email and are limited to the environments they can see.</p>
       <p><b>Roll-up:</b> <code>rollup: 5m</code> collects a subscription's alerts and sends one digest when the window closes. <code>rollup: 0s</code> sends every alert as soon as it happens. Leave <code>rollup</code> out to use <code>notifications.default_rollup</code>. Digests still waiting are sent when IANN shuts down.</p>
+      <h3>Who gets notified?</h3>
+      <p>Each check's page has a <b>Who gets notified</b> card. It runs every subscription, from the configuration and users' own, against the check with the same matching as a real alert, and lists those that match.</p>
+      ${dRoutes}
+      ${table(['It shows', ''], [
+        ['The kinds', '<code>WARN</code> <code>CRIT</code> <code>UNKN</code> <code>OK</code> (recovery) <code>ACK</code> <code>DOWNTIME</code>: lit up for those the subscription sends. Without <code>states</code>, a subscription sends every problem and recovery, but not acknowledgements or downtimes'],
+        ['Who', 'Email addresses and webhooks, and each escalation tier with its <code>after</code>. Without permission to see the configuration (viewers), other people\'s addresses are counted, not shown'],
+        ['When', 'Immediately or rolled up, repeats (<code>renotify</code>), and the time period, with whether it is open now'],
+        ['Warnings', '<b>Nobody</b> when nothing matches; no subscription for CRITICAL or RECOVERY; no SMTP server (emails are struck through); a webhook whose URL can\'t be read'],
+        ['Right now', 'Whether new alerts for the check are held because it is acknowledged, in downtime, flapping, or its host, reachability or a dependency is down'],
+      ])}
+      <p><code>GET /api/v1/routes?key=web01/disk</code> returns the same: <code>routes</code> (each with <code>subscription</code>, <code>user</code> for a user's own, <code>kinds</code>, <code>to</code>, <code>webhooks</code>, <code>escalate</code>, <code>rollup</code>, <code>renotify</code>, <code>period</code>, <code>period_open</code>, <code>catch_up</code>, and <code>hidden</code> for addresses left out), <code>smtp_configured</code> and <code>webhook_errors</code>.</p>
       <h3>Escalation</h3>
       <p>When nobody responds, tell more people. Each tier of <code>escalate</code> adds recipients once the problem has been notified for <code>after</code> and is still not acknowledged.</p>
       ${dEscalate}
@@ -1852,7 +1876,7 @@ iann restore -to /etc/iann-0.x pre-1.0.tar.gz`)}Then start the 0.x binary. It ig
       <p>IANN follows <a href="https://semver.org/">semantic versioning</a>. Within 1.x, upgrading means replacing the binary: what is listed as stable below keeps working, so your configuration, scripts, dashboards and playbooks do too. New things are added in minor releases; something stable changes only in 2.0. Every release lists its changes in <code>CHANGELOG.md</code>.</p>
       ${table(['Stable within 1.x', 'What that means'], [
         ['The YAML configuration', 'Field names and what they do. New fields can appear. A default that would change what alerts is changed only in a major release. <code>version: 1</code> in the main file marks the format; it goes up only in a major release'],
-        ['<code>/api/v1/*</code>', 'Paths, parameters and fields: configuration, results, ping URLs, events, timelines, reports, audit. New fields can appear in responses, so ignore fields you don\'t know'],
+        ['<code>/api/v1/*</code>', 'Paths, parameters and fields: configuration, results, ping URLs, events, timelines, notification routes, reports, audit. New fields can appear in responses, so ignore fields you don\'t know'],
         ['<code>/api/health</code>', 'Its status codes (200, 503) and the <code>ok</code> field'],
         ['<code>/metrics</code>', 'Metric names, labels and their meaning'],
         ['The <code>iann.iann</code> Ansible collection', 'Module names and options; it follows the configuration'],
