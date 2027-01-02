@@ -412,7 +412,7 @@ func cmdUser(args []string) error {
 	fs := flag.NewFlagSet("user", flag.ExitOnError)
 	cfg := configFlag(fs)
 	role := fs.String("role", "viewer", "admin, operator or viewer")
-	email := fs.String("email", "", "email address")
+	email := fs.String("email", "", "email address (required for add)")
 	envs := fs.String("env", "", "comma separated environments this user may see (default all)")
 	pos := parseFlags(fs, args)
 	store, err := openUsers(*cfg)
@@ -435,7 +435,10 @@ func cmdUser(args []string) error {
 		return nil
 	case "add":
 		if len(pos) != 1 {
-			return errors.New("usage: iann user add NAME [-role R] [-email E]")
+			return errors.New("usage: iann user add NAME -email E [-role R] [-env E1,E2]")
+		}
+		if _, err := auth.ValidateEmail(*email); err != nil {
+			return fmt.Errorf("%v: give it with -email", err)
 		}
 		pw, err := readPassword("Password for " + pos[0] + ": ")
 		if err != nil {
@@ -552,7 +555,8 @@ func cmdServe(args []string) error {
 		if generated {
 			pw = auth.RandomPassword()
 		}
-		if err := users.Create(auth.User{Username: "admin", Name: "Administrator", Role: auth.RoleAdmin, MustChangePW: generated}, pw); err != nil {
+		admin := auth.User{Username: "admin", Name: "Administrator", Role: auth.RoleAdmin, MustChangePW: generated, Email: os.Getenv("IANN_ADMIN_EMAIL")}
+		if err := users.CreateFirstAdmin(admin, pw); err != nil {
 			return fmt.Errorf("create admin: %w", err)
 		}
 		if generated {

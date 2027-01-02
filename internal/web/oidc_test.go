@@ -129,10 +129,10 @@ hosts:
 		t.Fatal(err)
 	}
 	users.TTL = time.Hour
-	if err := users.Create(auth.User{Username: "root", Role: auth.RoleAdmin}, "a-long-password-1"); err != nil {
+	if err := users.Create(auth.User{Username: "root", Email: "root@example.com", Role: auth.RoleAdmin}, "a-long-password-1"); err != nil {
 		t.Fatal(err)
 	}
-	if err := users.Create(auth.User{Username: "carol", Role: auth.RoleViewer}, "a-long-password-2"); err != nil {
+	if err := users.Create(auth.User{Username: "carol", Email: "carol@example.com", Role: auth.RoleViewer}, "a-long-password-2"); err != nil {
 		t.Fatal(err)
 	}
 	s := &Server{Engine: e, Users: users, SSH: sm}

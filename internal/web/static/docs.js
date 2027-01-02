@@ -14,7 +14,7 @@
 'use strict';
 
 (function () {
-  const DOCS_UPDATED = '2026-12-31';
+  const DOCS_UPDATED = '2027-01-02';
 
   // ───────────────────────────────────────────── diagram helpers
   const C = { acc: 'var(--accent)', vio: 'var(--accent2)', ok: 'var(--ok)', warn: 'var(--warn)', crit: 'var(--crit)', unk: 'var(--unk)', mute: 'var(--pend)', pink: 'var(--pink)' };
@@ -1275,6 +1275,12 @@ services:
         ['Change configuration through the API (and Ansible)', '', '', '✓'],
       ].map((r) => r.map((c, i) => (i && c ? `<span style="color:var(--ok);font-weight:800">${c}</span>` : c))))}
       <p>Accounts are local (created here or with <code>iann user add</code>) or come from your identity provider with <a href="#/docs/sso">single sign-on</a>, tagged <b>SSO</b>.</p>
+      <p><b>Every user needs an email address</b>: their alerts and password resets go to it. It is required to create a user and to save one, on the Users page, in your profile, with <code>iann user add -email</code>, through the users API and in the <code>iann.iann.user</code> module. Two kinds of account are created without one, because nobody is there to give it:</p>
+      <ul class="doc-steps">
+        <li>The <code>admin</code> IANN creates on its first start. Set <code>IANN_ADMIN_EMAIL</code> to give it one, or add it on the Users page.</li>
+        <li>Single sign-on accounts whose identity provider sends no verified <code>email</code> claim.</li>
+      </ul>
+      <p>Accounts without an email, including ones from before this rule, still sign in. The Users page tags them <span class="tag warn">no email</span>, and they need one the next time they are saved.</p>
       <p>Users can be limited to <b>environments</b>. They then see only those hosts, services, events and groups. Admins always see everything.</p>
       <p><b>Security:</b> passwords are hashed with bcrypt (cost 12). Sessions use random tokens in HttpOnly, SameSite=Strict cookies, and only hashes are stored. Changes require a CSRF header. Failed logins are rate-limited (after 10 failures in 10 minutes from one address, or for one username, sign-in is refused until older failures pass the 10 minutes; behind a reverse proxy set <code>server.trusted_proxies</code>), a strict Content-Security-Policy is applied, and generated passwords must be changed at first login.</p>
       ${code(`
@@ -1399,8 +1405,8 @@ curl -X POST https://iann.example.com/api/action \\
       <p>Accounts have their own endpoints, as on the <b>Users</b> page. They need an admin's token (<code>manage_users</code>) and are kept in <code>data/users.json</code>, not in the configuration.</p>
       ${table(['Request', 'Does'], [
         ['<code>GET /api/users</code>', 'Every user, without password hashes'],
-        ['<code>POST /api/users</code>', 'Create one: <code>username</code>, <code>name</code>, <code>email</code>, <code>role</code>, <code>environments</code>, <code>password</code> and <code>must_change_password</code>. Without a password IANN generates one, returns it once and asks for a new one at first sign-in'],
-        ['<code>PUT /api/users/NAME</code>', 'Set <code>name</code>, <code>email</code>, <code>role</code>, <code>environments</code> and <code>disabled</code> (all of them: fields left out are cleared)'],
+        ['<code>POST /api/users</code>', 'Create one: <code>username</code>, <code>name</code>, <code>email</code> (required), <code>role</code>, <code>environments</code>, <code>password</code> and <code>must_change_password</code>. Without a password IANN generates one, returns it once and asks for a new one at first sign-in'],
+        ['<code>PUT /api/users/NAME</code>', 'Set <code>name</code>, <code>email</code> (required), <code>role</code>, <code>environments</code> and <code>disabled</code> (all of them: fields left out are cleared)'],
         ['<code>PUT /api/users/NAME/password</code>', 'Set the password to <code>password</code>, optionally with <code>must_change_password</code>. Ends the user\'s sessions. Not for single sign-on users'],
         ['<code>POST /api/users/NAME/reset</code>', 'Generate a password, returned once, that must be changed at first sign-in'],
         ['<code>DELETE /api/users/NAME</code>', 'Delete the user and their API tokens. Not your own account, and not the last admin'],
@@ -1835,6 +1841,7 @@ iann backup -c /etc/iann/iann.yaml -o pre-1.0.tar.gz`)}</li>
         ['API tokens', 'Existing tokens keep their user\'s full rights. Replace them with scoped ones (<code>read</code>, <code>results:write</code>, …) when you can (see API tokens)'],
         ['Disk', 'IANN keeps more: <code>data/history/</code> (400 days by default) and <code>data/audit.log</code> (up to 60 MiB). Set <code>server.history_retention</code> if that is too long, and size the volume'],
         ['Reverse proxy', 'The audit log and the sign-in limit see the proxy\'s address until you set <code>server.trusted_proxies</code> (see Audit log)'],
+        ['User emails', 'Every user needs one to be created or saved: <code>POST</code>/<code>PUT /api/users</code> without <code>email</code> return 400, <code>iann user add</code> needs <code>-email</code>, and so does the <code>iann.iann.user</code> module. Existing accounts without one still sign in (tagged <b>no email</b> on the Users page): add their addresses, and add <code>email</code> to scripts and playbooks that create users'],
       ])}
       <h3>Configuration</h3>
       <p>Nothing you wrote for 0.x stops working. Five fields have new names or are deprecated (see <a href="#/docs/compatibility">Compatibility</a>); the old names work until 2.0, and <code>iann validate</code> says what to write instead:</p>
@@ -1886,7 +1893,7 @@ iann restore -to /etc/iann-0.x pre-1.0.tar.gz`)}Then start the 0.x binary. It ig
         ['<code>iann validate</code>', 'Check configuration; exit 1 on errors'],
         ['<code>iann test KEY</code>', 'Run one check now and explain the result'],
         ['<code>iann list</code>', 'List every check, its environment and where it runs'],
-        ['<code>iann user add NAME [-role R] [-email E] [-env E1,E2]</code><br><code>iann user passwd NAME</code> / <code>iann user list</code>', 'Manage users offline. <code>-role</code> is admin, operator or viewer (default viewer); <code>-env</code> limits the environments they see'],
+        ['<code>iann user add NAME -email E [-role R] [-env E1,E2]</code><br><code>iann user passwd NAME</code> / <code>iann user list</code>', 'Manage users offline. <code>-email</code> is required; <code>-role</code> is admin, operator or viewer (default viewer); <code>-env</code> limits the environments they see'],
         ['<code>iann token create USER -name N [-expires 90d] [-scopes S]</code>', 'Create an API token (printed once); <code>-expires never</code> for none; <code>-scopes</code> limits it (see Token scopes)'],
         ['<code>iann token list [USER]</code> / <code>iann token revoke ID</code>', 'List or revoke API tokens; a running server picks the change up at once'],
         ['<code>iann downtime add KEY... -for 2h | -until T [-start T] [-comment C] [-no-services]</code>', 'Silence hosts or services, now or from <code>-start</code>; a running server applies it within seconds'],
@@ -1903,7 +1910,7 @@ iann restore -to /etc/iann-0.x pre-1.0.tar.gz`)}Then start the 0.x binary. It ig
         ['<code>iann k8s list</code> / <code>remove NAME</code>', 'Clusters added by the UI or CLI'],
         ['<code>iann k8s rbac [-namespace NS] [-kubeconfig]</code>', 'Print the read-only RBAC manifest (and a token script)'],
       ])}
-      <p>Config path: <code>-c</code>, <code>$IANN_CONFIG</code>, <code>./iann.yaml</code>, then <code>/etc/iann/iann.yaml</code>. Environment overrides: <code>IANN_DATA_DIR</code>, <code>IANN_ADMIN_PASSWORD</code> (first start only).</p>` },
+      <p>Config path: <code>-c</code>, <code>$IANN_CONFIG</code>, <code>./iann.yaml</code>, then <code>/etc/iann/iann.yaml</code>. Environment overrides: <code>IANN_DATA_DIR</code>, <code>IANN_ADMIN_PASSWORD</code> and <code>IANN_ADMIN_EMAIL</code> (first start only: the <code>admin</code> account's password and email).</p>` },
   ];
 
   window.IANN_DOCS = { sections, updated: DOCS_UPDATED };

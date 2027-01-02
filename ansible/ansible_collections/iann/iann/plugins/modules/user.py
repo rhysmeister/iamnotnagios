@@ -32,7 +32,8 @@ options:
     type: str
   email:
     description:
-      - The user's email address, used by their alert subscriptions.
+      - The user's email address, used by their alert subscriptions and password resets.
+      - Required to create a user, and to change a user that has none (such as the admin IANN creates on its first start).
     type: str
   role:
     description:
@@ -216,6 +217,9 @@ def main():
             if p[opt] is not None:
                 want[field] = p[opt]
         update = dict((field, want[field]) for field in FIELDS)
+        changing = current is None or any(not same(field, current.get(field), want[field]) for field in FIELDS)
+        if changing and not (want.get("email") or "").strip():
+            module.fail_json(msg="email is required to %s user %s" % ("create" if current is None else "change", name), **result)
 
         if current is None:
             result.update(changed=True, created=True, password_changed=True)

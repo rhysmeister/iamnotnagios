@@ -1344,7 +1344,7 @@ async function loadUsers() {
   c.innerHTML = `<div class="card table-wrap"><table class="tbl"><thead><tr><th>User</th><th>Role</th><th>Environments</th><th>Email</th><th>Last login</th><th></th></tr></thead><tbody>
   ${users.map((u) => `<tr><td><div class="row" style="gap:10px"><div class="avatar" style="width:28px;height:28px;font-size:12px">${esc((u.name || u.username)[0].toUpperCase())}</div><div><div class="name">${esc(u.username)} ${u.disabled ? '<span class="tag err">disabled</span>' : ''}${u.must_change_password ? ' <span class="tag">must change password</span>' : ''}${u.source === 'oidc' ? ' <span class="tag" title="Signs in with single sign-on; no IANN password">SSO</span>' : ''}</div><div class="dim small">${esc(u.name || '')}</div></div></div></td>
     <td><span class="tag">${esc(u.role)}</span></td><td>${u.environments && u.environments.length ? u.environments.map(envTag).join(' ') : '<span class="dim small">all</span>'}</td>
-    <td class="small">${esc(u.email || '')}</td><td class="small dim">${ago(u.last_login)}</td>
+    <td class="small">${u.email ? esc(u.email) : '<span class="tag warn" title="Alerts and password resets need it. Add one: it is required the next time this user is saved.">no email</span>'}</td><td class="small dim">${ago(u.last_login)}</td>
     <td class="nowrap" style="text-align:right"><button class="btn sm" data-act="edit-user" data-u="${esc(u.username)}">Edit</button> ${u.source === 'oidc' ? '' : `<button class="btn sm" data-act="reset-pw" data-u="${esc(u.username)}">Reset password</button>`} ${u.username !== S.me.username ? `<button class="btn sm danger" data-act="del-user" data-u="${esc(u.username)}">Delete</button>` : ''}</td></tr>`).join('')}
   </tbody></table></div>`;
 }
@@ -1356,7 +1356,7 @@ function userForm(u) {
     body: `<form id="uf"><div id="uerr"></div>
       ${u.source === 'oidc' ? '<div class="callout tip" style="margin-top:0">Signs in with single sign-on. Name and email come from the identity provider at each sign-in, and so does the role when <span class="mono">auth.oidc.roles</span> is set. Disable the account to keep them out: deleting it lets them back in with a new account at the next sign-in.</div>' : ''}
       ${isNew ? '<label class="field"><span>Username</span><input name="username" required pattern="[a-zA-Z0-9][a-zA-Z0-9._@-]*"></label>' : ''}
-      <div class="grid g2" style="gap:12px"><label class="field"><span>Full name</span><input name="name" value="${esc(u.name || '')}"></label><label class="field"><span>Email</span><input name="email" type="email" value="${esc(u.email || '')}"></label></div>
+      <div class="grid g2" style="gap:12px"><label class="field"><span>Full name</span><input name="name" value="${esc(u.name || '')}"></label><label class="field"><span>Email</span><input name="email" type="email" required value="${esc(u.email || '')}" placeholder="alice@example.com"><div class="hint">Required: alerts and password resets go here.</div></label></div>
       <label class="field"><span>Role</span><select name="role">${['viewer', 'operator', 'admin'].map((r) => `<option ${u.role === r ? 'selected' : ''}>${r}</option>`).join('')}</select><div class="hint">viewer: read only · operator: + acknowledge, recheck, test SSH · admin: everything</div></label>
       <div class="field"><span class="sec-title" style="display:block;margin-bottom:6px">Environments</span><div class="chk-list">${envs.map((e) => `<label><input type="checkbox" name="env" value="${esc(e)}" ${(u.environments || []).includes(e) ? 'checked' : ''}> ${esc(e)}</label>`).join('')}</div><div class="hint">None selected = all environments. Admins always see everything.</div></div>
       ${isNew ? '<label class="field"><span>Password</span><input name="password" type="password" autocomplete="new-password" placeholder="leave empty to generate one"><div class="hint">Generated passwords must be changed at first login.</div></label>' : `<label class="row small" style="gap:8px"><input type="checkbox" name="disabled" ${u.disabled ? 'checked' : ''}> Account disabled</label>`}
@@ -1364,6 +1364,7 @@ function userForm(u) {
     foot: `<button class="btn" data-close>Cancel</button><button class="btn primary" id="usave">${isNew ? 'Create user' : 'Save'}</button>`,
     onMount: (m) => {
       $('#usave', m).onclick = async () => {
+        if (!$('#uf', m).reportValidity()) return; // the email is required
         const f = new FormData($('#uf', m));
         const body = { name: f.get('name'), email: f.get('email'), role: f.get('role'), environments: f.getAll('env'), disabled: !!f.get('disabled') };
         try {
@@ -1418,7 +1419,7 @@ function viewProfile() {
     $('#content').innerHTML = `<div class="grid g2">
       <div class="card"><div class="card-h"><h3>Details</h3></div><div class="card-b"><form id="pf">
         <label class="field"><span>Full name</span><input name="name" value="${esc(S.me.name || '')}"></label>
-        <label class="field"><span>Email (for alerts)</span><input name="email" type="email" value="${esc(S.me.email || '')}"></label>
+        <label class="field"><span>Email</span><input name="email" type="email" required value="${esc(S.me.email || '')}" placeholder="you@example.com"><div class="hint">Required: your alerts and password resets go to it.</div></label>
         <div class="row end"><button class="btn primary">Save</button></div></form></div></div>
       ${S.me.source === 'oidc' ? `<div class="card"><div class="card-h"><h3>Password</h3></div><div class="card-b muted">You sign in with single sign-on, so there is no IANN password to change. Your name, email and (if your administrator maps groups to roles) your role come from your identity provider at each sign-in.</div></div></div>` : `<div class="card"><div class="card-h"><h3>Change password</h3></div><div class="card-b"><form id="pw"><div id="pwerr"></div>
         <label class="field"><span>Current password</span><input name="current" type="password" autocomplete="current-password" required></label>

@@ -275,7 +275,8 @@ iann k8s rbac | kubectl apply -f -   read-only ServiceAccount for IANN
 ```
 
 Config path: `-c`, `$IANN_CONFIG`, `./iann.yaml`, then `/etc/iann/iann.yaml`.
-`$IANN_DATA_DIR` overrides `server.data_dir`; `$IANN_ADMIN_PASSWORD` sets the first admin password.
+`$IANN_DATA_DIR` overrides `server.data_dir`; `$IANN_ADMIN_PASSWORD` and `$IANN_ADMIN_EMAIL` set the first admin's password
+and email. Every other user needs an email address (`-email` is required).
 
 ## Deployment
 

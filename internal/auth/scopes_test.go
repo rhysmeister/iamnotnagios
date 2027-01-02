@@ -50,7 +50,7 @@ func TestScopedTokenStored(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := s.Create(User{Username: "cron", Role: RoleOperator}, "scope-test-pw-1"); err != nil {
+	if err := s.Create(User{Username: "cron", Email: "cron@example.com", Role: RoleOperator}, "scope-test-pw-1"); err != nil {
 		t.Fatal(err)
 	}
 	secret, tok, err := s.CreateScopedToken("cron", "backup", 0, []string{"results:write"})
