@@ -27,7 +27,7 @@ func (m *Manager) Locate(ctx context.Context, t *config.ConnTarget) (Where, erro
 	case "docker":
 		return m.docker.locate(ctx, t.Docker)
 	case "kubectl":
-		return locateKubectl(ctx, t.Kubectl)
+		return m.locateKubectl(ctx, t.Kubectl)
 	}
 	return Where{}, nil
 }
@@ -65,8 +65,8 @@ func (d *dockerClients) locate(ctx context.Context, t *config.DockerTarget) (Whe
 	return w, nil
 }
 
-func locateKubectl(ctx context.Context, t *config.KubectlTarget) (Where, error) {
-	r, err := runKubectlArgs(ctx, t, kubectlArgs(t, "get", "pod", t.Pod, "-o", "jsonpath={.status.podIP}"))
+func (m *Manager) locateKubectl(ctx context.Context, t *config.KubectlTarget) (Where, error) {
+	r, err := m.runKubectlArgs(ctx, t, kubectlArgs(t, "get", "pod", t.Pod, "-o", "jsonpath={.status.podIP}"))
 	if err != nil {
 		return Where{}, err
 	}

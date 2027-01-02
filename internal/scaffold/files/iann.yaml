@@ -73,6 +73,9 @@ ssh:
 # docker: { socket: unix:///var/run/docker.sock }
 # kubectl: { context: prod, namespace: default }
 # winrm: { user: 'CORP\iann', password_env: IANN_WINRM_PASSWORD }
+# Hosts, containers and clusters IANN can't reach directly: add via: to the
+# host's ssh:, docker: or kubectl: block, naming an ssh host (or user@host)
+# that can, e.g. ssh: { via: bastion }. See Documentation → Connections.
 
 notifications:
   default_rollup: 5m          # group alerts into one message every 5 minutes (0 = immediately)

@@ -2,6 +2,7 @@ package config
 
 import (
 	"fmt"
+	"net"
 	"net/netip"
 	"net/url"
 	"os"
@@ -138,11 +139,28 @@ type SSHTarget struct {
 	KeyFile     string `json:"key_file,omitempty"`
 	PasswordEnv string `json:"-"`
 	UseAgent    bool   `json:"-"`
+	// Via is the jump host the connection is tunnelled through (ssh: via),
+	// itself perhaps through another. Nil: IANN connects directly.
+	Via *SSHTarget `json:"via,omitempty"`
 }
 
 func (t *SSHTarget) HostPort() string {
-	return fmt.Sprintf("%s:%d", t.Address, t.Port)
+	return net.JoinHostPort(t.Address, strconv.Itoa(t.Port))
 }
+
+// Route is where the target is reached from: "" when directly, else
+// " via user@host:port" for each jump host, nearest last.
+func (t *SSHTarget) Route() string {
+	s := ""
+	for v := t.Via; v != nil; v = v.Via {
+		s += " via " + v.User + "@" + v.HostPort()
+	}
+	return s
+}
+
+// PoolKey names the connection to t, with its route: the same address
+// reached through different jump hosts is a different connection.
+func (t *SSHTarget) PoolKey() string { return t.User + "@" + t.HostPort() + t.Route() }
 
 // Object is a schedulable check: a host check or a service instance.
 type Object struct {
@@ -197,6 +215,7 @@ func Resolve(cfg *Config, files []string) *Model {
 	r.commands()
 	r.checks()
 	r.hosts()
+	r.resolveVia()
 	r.kubernetes()
 	r.selfCheck()
 	r.hostGroups()
@@ -219,8 +238,9 @@ func Resolve(cfg *Config, files []string) *Model {
 }
 
 type resolver struct {
-	m   *Model
-	cfg *Config
+	m    *Model
+	cfg  *Config
+	vias []pendingVia // via: settings, resolved once every host is known
 }
 
 func (r *resolver) errf(src Source, obj, hint, format string, a ...any) {
@@ -517,6 +537,11 @@ func (r *resolver) hosts() {
 		chk := h.Check
 		if chk == "" {
 			chk = r.cfg.Defaults.HostCheck
+			// The IANN server can't ping a host behind a jump host: check
+			// that its connection works, through the jump host, instead.
+			if chk == DefaultHostCheck && h.via() != "" {
+				chk = "connection"
+			}
 		}
 		if chk == "none" || chk == "" {
 			continue

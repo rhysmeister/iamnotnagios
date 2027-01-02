@@ -24,11 +24,16 @@ type Manager struct {
 	SSH    *sshx.Manager
 	docker *dockerClients
 	winrm  *winrm.Pool
+	socks  *socksProxies // kubectl.via
 }
 
 // New returns a Manager that uses ssh for SSH connections.
 func New(ssh *sshx.Manager) *Manager {
-	return &Manager{SSH: ssh, docker: newDockerClients(), winrm: winrm.NewPool()}
+	m := &Manager{SSH: ssh, docker: newDockerClients(ssh), winrm: winrm.NewPool(), socks: newSocksProxies(nil)}
+	if ssh != nil {
+		m.socks = newSocksProxies(ssh.Dial)
+	}
+	return m
 }
 
 // Run executes cmd on the target. A command that runs and exits non-zero is
@@ -41,7 +46,7 @@ func (m *Manager) Run(ctx context.Context, t *config.ConnTarget, cmd string) (st
 	case "docker":
 		return m.docker.run(ctx, t.Docker, cmd)
 	case "kubectl":
-		return runKubectl(ctx, t.Kubectl, cmd)
+		return m.runKubectl(ctx, t.Kubectl, cmd)
 	case "winrm":
 		return m.winrm.Run(ctx, winrmTarget(t.WinRM), cmd)
 	}
@@ -70,7 +75,7 @@ func (m *Manager) Diagnose(ctx context.Context, t *config.ConnTarget) []Step {
 	case "docker":
 		return m.docker.diagnose(ctx, t.Docker)
 	case "kubectl":
-		return diagnoseKubectl(ctx, t.Kubectl)
+		return m.diagnoseKubectl(ctx, t.Kubectl)
 	case "winrm":
 		return m.winrm.Diagnose(ctx, winrmTarget(t.WinRM))
 	}

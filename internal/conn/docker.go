@@ -16,6 +16,7 @@ import (
 	"time"
 
 	"github.com/iann/iann/internal/config"
+	"github.com/iann/iann/internal/sshx"
 	"github.com/iann/iann/internal/status"
 )
 
@@ -23,41 +24,85 @@ import (
 // Engine API (exec create, start, inspect), like `docker exec`, without the
 // docker CLI.
 
+// sshDialer opens a connection from an SSH host (sshx.Manager.Dial).
+type sshDialer func(ctx context.Context, t *config.SSHTarget, network, addr string) (net.Conn, error)
+
 type dockerClients struct {
-	mu      sync.Mutex
-	clients map[string]*http.Client
+	mu          sync.Mutex
+	clients     map[string]*http.Client
+	sshDial     sshDialer // for docker.via
+	diagnoseVia func(ctx context.Context, via *config.SSHTarget, network, addr string) ([]Step, bool)
 }
 
-func newDockerClients() *dockerClients { return &dockerClients{clients: map[string]*http.Client{}} }
+func newDockerClients(ssh *sshx.Manager) *dockerClients {
+	d := &dockerClients{clients: map[string]*http.Client{}}
+	if ssh != nil {
+		d.sshDial, d.diagnoseVia = ssh.Dial, ssh.DiagnoseVia
+	}
+	return d
+}
 
-// client returns the HTTP client and base URL for a socket:
+// socketAddr splits a socket setting into a network and address:
 // unix:///var/run/docker.sock, /var/run/docker.sock or tcp://host:2375.
-func (d *dockerClients) client(socket string) (*http.Client, string) {
+func socketAddr(socket string) (network, addr string) {
+	if strings.HasPrefix(socket, "tcp://") {
+		return "tcp", strings.TrimPrefix(socket, "tcp://")
+	}
+	return "unix", strings.TrimPrefix(socket, "unix://")
+}
+
+// client returns the HTTP client and base URL for a target's socket. With
+// via, the socket is on the via host and is reached through IANN's SSH
+// connection to it, like ssh -L.
+func (d *dockerClients) client(t *config.DockerTarget) (*http.Client, string) {
+	network, addr := socketAddr(t.Socket)
+	base := "http://docker"
+	if network == "tcp" {
+		base = "http://" + addr
+	}
+	key := t.Socket
+	if t.Via != nil {
+		key += " via " + t.Via.PoolKey()
+	}
 	d.mu.Lock()
 	defer d.mu.Unlock()
-	base := "http://docker"
-	if strings.HasPrefix(socket, "tcp://") {
-		base = "http://" + strings.TrimPrefix(socket, "tcp://")
-	}
-	if c, ok := d.clients[socket]; ok {
+	if c, ok := d.clients[key]; ok {
 		return c, base
 	}
 	tr := &http.Transport{MaxIdleConnsPerHost: 8, IdleConnTimeout: time.Minute}
-	if !strings.HasPrefix(socket, "tcp://") {
-		path := strings.TrimPrefix(socket, "unix://")
+	switch via := t.Via; {
+	case via != nil:
+		tr.DialContext = func(ctx context.Context, _, _ string) (net.Conn, error) {
+			return d.sshDial(ctx, via, network, addr)
+		}
+	case network == "unix":
 		tr.DialContext = func(ctx context.Context, _, _ string) (net.Conn, error) {
 			var dl net.Dialer
-			return dl.DialContext(ctx, "unix", path)
+			return dl.DialContext(ctx, "unix", addr)
 		}
 	}
 	c := &http.Client{Transport: tr}
-	d.clients[socket] = c
+	d.clients[key] = c
 	return c, base
 }
 
 func dockerErr(t *config.DockerTarget, err error) error {
 	msg := err.Error()
 	e := &status.ExecError{Kind: status.ErrConnDial, Msg: fmt.Sprintf("cannot reach the Docker API at %s: %v", t.Socket, err)}
+	if v := t.Via; v != nil {
+		e.Msg = fmt.Sprintf("cannot reach the Docker API at %s on %s: %v", t.Socket, v.Host, err)
+		var se *status.ExecError
+		if errors.As(err, &se) && se.Hint != "" {
+			e.Kind, e.Hint = se.Kind, se.Hint // the SSH connection to the via host, or its sshd
+			if strings.HasPrefix(se.Msg, "jump host ") {
+				e.Msg = "docker.via " + se.Msg
+			}
+			return e
+		}
+		e.Hint = fmt.Sprintf("IANN opens %s on %s as SSH user %s: is Docker running there, is this its socket, and may %s use it (the docker group)? "+
+			"sshd gives the same answer when it doesn't allow forwarding to sockets (AllowStreamLocalForwarding, or AllowTcpForwarding for tcp://).", t.Socket, v.Host, v.User, v.User)
+		return e
+	}
 	switch {
 	case strings.Contains(msg, "permission denied"):
 		e.Kind = status.ErrConnAuth
@@ -70,7 +115,7 @@ func dockerErr(t *config.DockerTarget, err error) error {
 
 // call makes one API request and decodes a JSON answer into out (if not nil).
 func (d *dockerClients) call(ctx context.Context, t *config.DockerTarget, method, path string, body, out any) (int, error) {
-	c, base := d.client(t.Socket)
+	c, base := d.client(t)
 	var rd io.Reader
 	if body != nil {
 		b, _ := json.Marshal(body)
@@ -131,7 +176,7 @@ func (d *dockerClients) run(ctx context.Context, t *config.DockerTarget, cmd str
 	if _, err := d.call(ctx, t, "POST", "/containers/"+url.PathEscape(t.Container)+"/exec", spec, &created); err != nil {
 		return status.ExecResult{}, err
 	}
-	c, base := d.client(t.Socket)
+	c, base := d.client(t)
 	b, _ := json.Marshal(map[string]bool{"Detach": false, "Tty": false})
 	req, err := http.NewRequestWithContext(ctx, "POST", base+"/exec/"+created.ID+"/start", bytes.NewReader(b))
 	if err != nil {
@@ -208,6 +253,15 @@ func (d *dockerClients) diagnose(ctx context.Context, t *config.DockerTarget) []
 		Version string `json:"Version"`
 	}
 	name := "Docker API " + t.Socket
+	if t.Via != nil {
+		// Through the via host: log in to it, then open the socket there.
+		network, addr := socketAddr(t.Socket)
+		st, ok := d.diagnoseVia(ctx, t.Via, network, addr)
+		if steps = append(steps, st...); !ok {
+			return steps
+		}
+		name += " on " + t.Via.Host
+	}
 	if _, err := d.call(ctx, t, "GET", "/version", nil, &ver); err != nil {
 		return append(steps, stepErr(name, err))
 	}

@@ -79,9 +79,19 @@ type dialCall struct {
 }
 
 type pooled struct {
-	client *ssh.Client
-	sem    chan struct{}
-	used   time.Time
+	client   *ssh.Client
+	sem      chan struct{}
+	used     time.Time
+	hostPort string  // the target's address, for dropping its connections
+	via      *pooled // the jump host's connection this one is tunnelled through
+}
+
+// touch marks p, and the jump host connections it runs through, as in use,
+// so the reaper doesn't close a jump host that other connections need.
+func (p *pooled) touch(now time.Time) {
+	for q := p; q != nil; q = q.via {
+		q.used = now
+	}
 }
 
 // New loads or creates IANN's SSH identity in dataDir/ssh.
@@ -247,7 +257,7 @@ func (m *Manager) Forget(hostPort string) {
 
 func (m *Manager) dropClientsLocked(hostPort string) {
 	for k, c := range m.clients {
-		if strings.HasSuffix(k, "@"+hostPort) {
+		if c.hostPort == hostPort {
 			c.client.Close()
 			delete(m.clients, k)
 		}
@@ -370,10 +380,22 @@ func (m *Manager) dial(ctx context.Context, t *config.SSHTarget, password string
 		timeout = 10 * time.Second
 	}
 	cc := &ssh.ClientConfig{User: t.User, Auth: auth, HostKeyCallback: m.hostKeyCallback(t, cfg.HostKeyPolicy, acceptNew), Timeout: timeout}
-	d := net.Dialer{Timeout: timeout}
-	conn, err := d.DialContext(ctx, "tcp", t.HostPort())
-	if err != nil {
-		return nil, classifyDial(t, err)
+	var conn net.Conn
+	if t.Via != nil {
+		// Through the jump host, like ssh -J: its pooled connection opens a
+		// TCP channel to the target; IANN logs in to the target over it.
+		dctx, cancel := context.WithTimeout(ctx, timeout)
+		conn, err = m.Dial(dctx, t.Via, "tcp", t.HostPort())
+		cancel()
+		if err != nil {
+			return nil, viaErr(t, err)
+		}
+	} else {
+		d := net.Dialer{Timeout: timeout}
+		conn, err = d.DialContext(ctx, "tcp", t.HostPort())
+		if err != nil {
+			return nil, classifyDial(t, err)
+		}
 	}
 	_ = conn.SetDeadline(time.Now().Add(timeout))
 	c, chans, reqs, err := ssh.NewClientConn(conn, t.HostPort(), cc)
@@ -401,6 +423,50 @@ func (m *Manager) dial(ctx context.Context, t *config.SSHTarget, password string
 	return ssh.NewClient(c, chans, reqs), nil
 }
 
+// viaErr explains a failure to reach t through its jump host.
+func viaErr(t *config.SSHTarget, err error) error {
+	var se *Error
+	if errors.As(err, &se) {
+		return err // already explained: the jump host's own failure, or a refused forward
+	}
+	return &Error{Kind: status.ErrSSHDial, Msg: fmt.Sprintf("jump host %s could not connect to %s: %v", t.Via.HostPort(), t.HostPort(), err),
+		Hint: fmt.Sprintf("The address is looked up and dialled from %s: check it from there (nc -z %s %d), and that its sshd allows TCP forwarding (AllowTcpForwarding).", t.Via.Host, t.Address, t.Port)}
+}
+
+// Dial opens a connection to addr ("host:port" for tcp, a socket path for
+// unix) from the SSH host t, over IANN's pooled connection to t, like ssh
+// -L. Docker and kubectl connections with via use it.
+func (m *Manager) Dial(ctx context.Context, t *config.SSHTarget, network, addr string) (net.Conn, error) {
+	for attempt := 0; ; attempt++ {
+		p, err := m.client(ctx, t)
+		if err != nil {
+			// Say it was the jump host: the caller's own target is another.
+			var se *Error
+			if errors.As(err, &se) {
+				return nil, &Error{Kind: se.Kind, Msg: "jump host " + t.User + "@" + t.HostPort() + ": " + se.Msg, Hint: se.Hint}
+			}
+			return nil, fmt.Errorf("jump host %s@%s: %w", t.User, t.HostPort(), err)
+		}
+		c, err := p.client.DialContext(ctx, network, addr)
+		if err == nil {
+			return c, nil
+		}
+		var refused *ssh.OpenChannelError
+		if errors.As(err, &refused) || ctx.Err() != nil || attempt > 0 {
+			if refused != nil && refused.Reason == ssh.Prohibited {
+				what := "TCP forwarding (AllowTcpForwarding)"
+				if network == "unix" {
+					what = "forwarding to sockets (AllowStreamLocalForwarding)"
+				}
+				return nil, &Error{Kind: status.ErrSSHDial, Msg: fmt.Sprintf("%s refused to forward to %s: %v", t.HostPort(), addr, err),
+					Hint: "The SSH server on " + t.Host + " does not allow " + what + " for " + t.User + ": allow it in its sshd_config."}
+			}
+			return nil, err
+		}
+		m.drop(t, p) // the pooled connection has gone stale: reconnect once
+	}
+}
+
 func classifyDial(t *config.SSHTarget, err error) error {
 	msg := err.Error()
 	e := &Error{Kind: status.ErrSSHDial, Msg: fmt.Sprintf("cannot connect to %s: %v", t.HostPort(), err)}
@@ -418,10 +484,10 @@ func classifyDial(t *config.SSHTarget, err error) error {
 }
 
 func (m *Manager) client(ctx context.Context, t *config.SSHTarget) (*pooled, error) {
-	key := t.User + "@" + t.HostPort()
+	key := t.PoolKey()
 	m.mu.Lock()
 	if p, ok := m.clients[key]; ok {
-		p.used = time.Now()
+		p.touch(time.Now())
 		m.mu.Unlock()
 		return p, nil
 	}
@@ -445,7 +511,10 @@ func (m *Manager) client(ctx context.Context, t *config.SSHTarget) (*pooled, err
 	m.mu.Lock()
 	delete(m.dialing, key)
 	if err == nil {
-		d.p = &pooled{client: c, sem: make(chan struct{}, 8), used: time.Now()}
+		d.p = &pooled{client: c, sem: make(chan struct{}, 8), used: time.Now(), hostPort: t.HostPort()}
+		if t.Via != nil {
+			d.p.via = m.clients[t.Via.PoolKey()]
+		}
 		m.clients[key] = d.p
 	}
 	d.err = err
@@ -465,7 +534,7 @@ func dialTimeout(ctx context.Context) time.Duration {
 }
 
 func (m *Manager) drop(t *config.SSHTarget, p *pooled) {
-	key := t.User + "@" + t.HostPort()
+	key := t.PoolKey()
 	m.mu.Lock()
 	if cur, ok := m.clients[key]; ok && cur == p {
 		delete(m.clients, key)
@@ -638,6 +707,14 @@ type DiagStep = status.DiagStep
 
 func (m *Manager) Diagnose(ctx context.Context, t *config.SSHTarget) []DiagStep {
 	var steps []DiagStep
+	if t.Via != nil {
+		// Through a jump host: the target is looked up and reached from there.
+		var ok bool
+		if steps, ok = m.diagnoseVia(ctx, t.Via, "tcp", t.HostPort()); !ok {
+			return steps
+		}
+		return m.diagnoseLogin(ctx, t, steps)
+	}
 	addrs, err := net.DefaultResolver.LookupHost(ctx, t.Address)
 	if err != nil {
 		return append(steps, DiagStep{Step: "DNS lookup " + t.Address, Detail: err.Error(), Hint: "check the host's 'address'"})
@@ -651,6 +728,46 @@ func (m *Manager) Diagnose(ctx context.Context, t *config.SSHTarget) []DiagStep 
 	}
 	conn.Close()
 	steps = append(steps, DiagStep{Step: "TCP connect " + t.HostPort(), OK: true, Detail: "port open"})
+	return m.diagnoseLogin(ctx, t, steps)
+}
+
+// DiagnoseVia checks the way to addr through the jump host via: logging in
+// to it (each jump host of its own, in turn), then opening addr from it.
+// ok reports whether addr could be opened.
+func (m *Manager) DiagnoseVia(ctx context.Context, via *config.SSHTarget, network, addr string) ([]DiagStep, bool) {
+	return m.diagnoseVia(ctx, via, network, addr)
+}
+
+func (m *Manager) diagnoseVia(ctx context.Context, via *config.SSHTarget, network, addr string) ([]DiagStep, bool) {
+	var steps []DiagStep
+	name := "Jump host " + via.User + "@" + via.HostPort() + via.Route()
+	if _, err := m.client(ctx, via); err != nil {
+		var se *Error
+		hint := ""
+		if errors.As(err, &se) {
+			hint = se.Hint
+		}
+		return append(steps, DiagStep{Step: name, Detail: err.Error(), Hint: hint}), false
+	}
+	steps = append(steps, DiagStep{Step: name, OK: true, Detail: "logged in"})
+	what := "TCP connect " + addr + " from " + via.Host
+	if network == "unix" {
+		what = "Open " + addr + " on " + via.Host
+	}
+	c, err := m.Dial(ctx, via, network, addr)
+	if err != nil {
+		var se *Error
+		hint := fmt.Sprintf("%s could not open it: check the address as seen from %s, and that it is listening there.", via.Host, via.Host)
+		if errors.As(err, &se) && se.Hint != "" {
+			hint = se.Hint
+		}
+		return append(steps, DiagStep{Step: what, Detail: err.Error(), Hint: hint}), false
+	}
+	c.Close()
+	return append(steps, DiagStep{Step: what, OK: true, Detail: "open"}), true
+}
+
+func (m *Manager) diagnoseLogin(ctx context.Context, t *config.SSHTarget, steps []DiagStep) []DiagStep {
 	m.mu.Lock()
 	m.dropClientsLocked(t.HostPort())
 	m.mu.Unlock()

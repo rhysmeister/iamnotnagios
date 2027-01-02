@@ -2,8 +2,11 @@ package config
 
 import (
 	"fmt"
+	"maps"
+	"net"
 	"os"
 	"slices"
+	"strconv"
 	"strings"
 	"time"
 )
@@ -34,19 +37,19 @@ func (t *ConnTarget) OS() string {
 func (t *ConnTarget) String() string {
 	switch t.Type {
 	case "ssh":
-		return fmt.Sprintf("ssh://%s@%s", t.SSH.User, t.SSH.HostPort())
+		return fmt.Sprintf("ssh://%s@%s", t.SSH.User, t.SSH.HostPort()) + t.SSH.Route()
 	case "docker":
 		s := "docker://" + t.Docker.Container
 		if t.Docker.User != "" {
 			s = "docker://" + t.Docker.User + "@" + t.Docker.Container
 		}
-		return s
+		return s + viaLabel(t.Docker.Via)
 	case "kubectl":
 		s := "kubectl://" + t.Kubectl.Namespace + "/" + t.Kubectl.Pod
 		if t.Kubectl.Container != "" {
 			s += "/" + t.Kubectl.Container
 		}
-		return s
+		return s + viaLabel(t.Kubectl.Via)
 	case "winrm":
 		scheme := "winrm"
 		if t.WinRM.HTTPS {
@@ -57,11 +60,21 @@ func (t *ConnTarget) String() string {
 	return t.Type
 }
 
+// viaLabel is " via ssh://user@host:port…" for a tunnelled connection.
+func viaLabel(v *SSHTarget) string {
+	if v == nil {
+		return ""
+	}
+	return " via ssh://" + v.User + "@" + v.HostPort() + v.Route()
+}
+
 // DockerTarget runs commands in a container with the Docker Engine API.
 type DockerTarget struct {
 	Container string `json:"container"`
 	User      string `json:"user,omitempty"`
-	Socket    string `json:"socket"`
+	Socket    string `json:"socket"` // with Via: the socket or address on the via host
+	// Via is the SSH host the Docker API is reached through. Nil: directly.
+	Via *SSHTarget `json:"via,omitempty"`
 }
 
 // KubectlTarget runs commands in a pod with kubectl exec.
@@ -72,6 +85,9 @@ type KubectlTarget struct {
 	Context    string `json:"context,omitempty"`
 	Kubeconfig string `json:"kubeconfig,omitempty"`
 	Binary     string `json:"binary"`
+	// Via is the SSH host kubectl reaches the API server through (a SOCKS5
+	// proxy IANN runs over the SSH connection). Nil: directly.
+	Via *SSHTarget `json:"via,omitempty"`
 }
 
 // WinRMTarget runs PowerShell on a Windows host over WinRM.
@@ -188,6 +204,12 @@ func (r *resolver) connection(h *Host) {
 		if b := h.Docker; b != nil {
 			d.Container = first(b.Container, d.Container)
 			d.User = b.User
+			if b.Via != "" {
+				// The socket is on the via host: IANN's own docker.socket
+				// (or DOCKER_HOST) says nothing about it.
+				d.Socket = "unix:///var/run/docker.sock"
+				r.via(h, "docker.via", b.Via, func(v *SSHTarget) { d.Via = v })
+			}
 			if b.Socket != "" {
 				d.Socket = b.Socket
 				r.checkSocket(h.Src, obj, b.Socket)
@@ -220,6 +242,9 @@ func (r *resolver) connection(h *Host) {
 			k.Container = b.Container
 			k.Context = first(b.Context, k.Context)
 			k.Kubeconfig = first(b.Kubeconfig, k.Kubeconfig)
+			if b.Via != "" {
+				r.via(h, "kubectl.via", b.Via, func(v *SSHTarget) { k.Via = v })
+			}
 		}
 		t.Kubectl = k
 	case "winrm":
@@ -282,6 +307,9 @@ func (r *resolver) sshTarget(h *Host) *SSHTarget {
 		t.User = first(b.User, t.User)
 		t.KeyFile = first(b.KeyFile, t.KeyFile)
 		t.PasswordEnv = first(b.PasswordEnv, t.PasswordEnv)
+		if b.Via != "" {
+			r.via(h, "ssh.via", b.Via, func(v *SSHTarget) { t.Via = v })
+		}
 	}
 	if t.User == "" {
 		t.User = "iann"
@@ -308,9 +336,13 @@ func (m *Model) ConnFor(h Host) (*ConnTarget, error) {
 	if m == nil || m.Cfg == nil {
 		return nil, fmt.Errorf("the configuration is not loaded")
 	}
-	tmp := &Model{Cfg: m.Cfg, HostSSH: map[string]*SSHTarget{}, HostConn: map[string]*ConnTarget{}}
+	// The model's hosts and SSH targets, so that via: can name them.
+	tmp := &Model{Cfg: m.Cfg, Hosts: map[string]*Host{}, HostSSH: map[string]*SSHTarget{}, HostConn: map[string]*ConnTarget{}}
+	maps.Copy(tmp.Hosts, m.Hosts)
+	maps.Copy(tmp.HostSSH, m.HostSSH)
 	r := &resolver{m: tmp, cfg: m.Cfg}
 	r.connection(&h)
+	r.resolveVia()
 	for _, p := range tmp.Problems {
 		if p.Severity == "error" {
 			msg := p.Message
@@ -325,4 +357,103 @@ func (m *Model) ConnFor(h Host) (*ConnTarget, error) {
 		return nil, fmt.Errorf("host %s has no connection: it would run its checks on the IANN server", h.Name)
 	}
 	return t, nil
+}
+
+// via is the host's via: setting for its connection, or "".
+func (h *Host) via() string {
+	switch {
+	case h.Connection == "ssh" && h.SSH != nil:
+		return h.SSH.Via
+	case h.Connection == "docker" && h.Docker != nil:
+		return h.Docker.Via
+	case h.Connection == "kubectl" && h.Kubectl != nil:
+		return h.Kubectl.Via
+	}
+	return ""
+}
+
+// pendingVia is a via: setting, resolved by resolveVia once every host's
+// connection is known (it may name a host defined further down).
+type pendingVia struct {
+	host  *Host
+	field string // ssh.via, docker.via, kubectl.via
+	spec  string
+	set   func(*SSHTarget)
+}
+
+func (r *resolver) via(h *Host, field, spec string, set func(*SSHTarget)) {
+	r.vias = append(r.vias, pendingVia{host: h, field: field, spec: strings.TrimSpace(spec), set: set})
+}
+
+// resolveVia sets the jump host of every connection with via: the SSH
+// connection of the host it names, or an address. Loops are errors.
+func (r *resolver) resolveVia() {
+	for _, p := range r.vias {
+		if t := r.viaTarget(p); t != nil {
+			p.set(t)
+		}
+	}
+	vias := r.vias
+	r.vias = nil
+	for _, p := range vias {
+		h := p.host
+		t := r.m.HostSSH[h.Name]
+		if t == nil || p.field != "ssh.via" {
+			continue
+		}
+		seen := map[*SSHTarget]bool{t: true}
+		for v := t.Via; v != nil; v = v.Via {
+			if seen[v] {
+				r.errf(h.Src, "host "+h.Name, "a host's via chain must end at a host IANN reaches directly", "ssh.via of %s loops back to itself", h.Name)
+				t.Via = nil
+				break
+			}
+			seen[v] = true
+		}
+	}
+}
+
+func (r *resolver) viaTarget(p pendingVia) *SSHTarget {
+	h, obj := p.host, "host "+p.host.Name
+	if p.spec == h.Name {
+		r.errf(h.Src, obj, "name another host, the one that can reach "+h.Name, "%s can't be %s's own %s", h.Name, h.Name, p.field)
+		return nil
+	}
+	if t, ok := r.m.HostSSH[p.spec]; ok {
+		return t
+	}
+	if o, ok := r.m.Hosts[p.spec]; ok {
+		r.errf(h.Src, obj, "a jump host must be one IANN reaches with ssh: give "+p.spec+" an ssh connection, or use its address",
+			"%s names %s, which connects with %s, not ssh", p.field, p.spec, o.Connection)
+		return nil
+	}
+	// [user@]address[:port], with the global ssh: settings.
+	g := r.cfg.SSH
+	t := &SSHTarget{Port: g.Port, User: g.User, KeyFile: g.KeyFile, PasswordEnv: g.PasswordEnv, UseAgent: g.UseAgent == nil || *g.UseAgent}
+	addr := p.spec
+	if u, rest, ok := strings.Cut(addr, "@"); ok {
+		t.User, addr = u, rest
+	}
+	if hst, port, err := net.SplitHostPort(addr); err == nil {
+		n, err := strconv.Atoi(port)
+		if err != nil || n < 1 || n > 65535 {
+			r.errf(h.Src, obj, "use host:port with a port from 1 to 65535", "%s %q has an invalid port", p.field, p.spec)
+			return nil
+		}
+		addr, t.Port = hst, n
+	} else {
+		addr = strings.Trim(addr, "[]") // [::1] without a port
+	}
+	if addr == "" || strings.ContainsAny(addr, " /") || t.User == "" && strings.Contains(p.spec, "@") {
+		r.errf(h.Src, obj, "name an ssh host from the configuration, or give [user@]address[:port]", "invalid %s %q", p.field, p.spec)
+		return nil
+	}
+	if t.User == "" {
+		t.User = "iann"
+	}
+	if t.Port == 0 {
+		t.Port = 22
+	}
+	t.Host, t.Address = addr, addr
+	return t
 }
