@@ -214,7 +214,7 @@ Import `contrib/grafana/iann-dashboard.json` into Grafana for graphs.
 
 **Acknowledgements**: acknowledge a problem until it recovers or for a time (1h…1d), sticky
 across WARNING↔CRITICAL or not. Subscriptions with `states: [..., ACK]` are told who took it
-(webhook alerts carry `by` and `comment`). Operators can also leave **comments** on any check.
+(webhook alerts carry `by` and `comment`). Each check's page shows **who gets notified** about it: the matching subscriptions, for which states, the recipients and escalation tiers, and warnings when nobody would be told (`GET /api/v1/routes?key=…`). Operators can also leave **comments** on any check.
 Tick rows on the Problems, Hosts or Services page to acknowledge, comment, schedule downtime
 or recheck them together; `POST /api/action` does the same by keys or by a `filter`.
 

@@ -108,6 +108,7 @@ func (s *Server) Handler() http.Handler {
 	h("GET /api/timeline", auth.ActView, s.timeline)
 	h("GET /api/v1/events", auth.ActView, s.events) // the stable names (Compatibility)
 	h("GET /api/v1/timeline", auth.ActView, s.timeline)
+	h("GET /api/v1/routes", auth.ActView, s.notifyRoutes)
 	h("GET /api/v1/reports/availability", auth.ActView, s.availability)
 	h("POST /api/action", auth.ActView, s.action)
 	h("POST /api/v1/results", auth.ActRecheck, s.submitResults)
