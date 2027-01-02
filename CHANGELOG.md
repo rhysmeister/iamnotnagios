@@ -8,6 +8,13 @@ user-visible change. Before tagging a release, move them under a heading
 
 ## [Unreleased]
 
+### Fixed
+
+- On a host's page, a service with a long output (common on Kubernetes nodes) made the
+  **Services** card wider than its column, so it ran under **Details** and **Recent events**.
+  The card now stays in its column and the output is cut off to fit (hover for all of it).
+  No card on any page can push past its column any more.
+
 ## [1.0.0-rc.1] - 2026-12-31
 
 The first release candidate for 1.0. Coming from 0.x, read **Documentation → Upgrading to 1.0**
