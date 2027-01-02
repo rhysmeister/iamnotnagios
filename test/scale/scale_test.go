@@ -153,7 +153,7 @@ func TestScale(t *testing.T) {
 	eng.Start(ctx)
 
 	users, _ := auth.Open(data)
-	users.Create(auth.User{Username: "admin", Role: auth.RoleAdmin}, "scale-test-password-1")
+	users.Create(auth.User{Username: "admin", Email: "admin@example.com", Role: auth.RoleAdmin}, "scale-test-password-1")
 	sess := users.NewSession("admin", "127.0.0.1")
 	srv := httptest.NewServer((&web.Server{Engine: eng, Users: users, SSH: ssh, Notifier: notifier, Version: "scale"}).Handler())
 	defer srv.Close()

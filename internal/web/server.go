@@ -469,11 +469,12 @@ func (s *Server) updateProfile(w http.ResponseWriter, r *http.Request, u *auth.U
 		httpErr(w, http.StatusBadRequest, "bad request")
 		return
 	}
-	if req.Email != "" && !strings.Contains(req.Email, "@") {
-		httpErr(w, http.StatusBadRequest, "invalid email address")
+	email, err := auth.ValidateEmail(req.Email)
+	if err != nil {
+		httpErr(w, http.StatusBadRequest, err.Error())
 		return
 	}
-	err := s.Users.Update(u.Username, func(x *auth.User) error { x.Name, x.Email = req.Name, req.Email; return nil })
+	err = s.Users.Update(u.Username, func(x *auth.User) error { x.Name, x.Email = req.Name, email; return nil })
 	if err != nil {
 		httpErr(w, http.StatusBadRequest, err.Error())
 		return
@@ -1233,8 +1234,14 @@ func (s *Server) updateUser(w http.ResponseWriter, r *http.Request, u *auth.User
 		httpErr(w, http.StatusBadRequest, "bad request")
 		return
 	}
+	email, err := auth.ValidateEmail(req.Email)
+	if err != nil {
+		httpErr(w, http.StatusBadRequest, err.Error())
+		return
+	}
+	req.Email = email
 	var changes []string
-	err := s.Users.Update(name, func(x *auth.User) error {
+	err = s.Users.Update(name, func(x *auth.User) error {
 		if x.Role != req.Role {
 			changes = append(changes, fmt.Sprintf("role %s → %s", x.Role, req.Role))
 		}

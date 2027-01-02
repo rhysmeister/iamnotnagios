@@ -8,6 +8,17 @@ user-visible change. Before tagging a release, move them under a heading
 
 ## [Unreleased]
 
+### Changed
+
+- **Every user needs an email address**, because alerts and password resets go to it.
+  - Creating or saving a user without one is refused: the Users page, your profile,
+    `iann user add` (`-email` is now required), `POST`/`PUT /api/users` (400) and the
+    `iann.iann.user` module.
+  - Existing accounts without an email still sign in. The Users page tags them **no email**,
+    and they need one the next time they are saved.
+  - The `admin` account made on first start can get its email from the new
+    `IANN_ADMIN_EMAIL`. Single sign-on accounts still take the email from the identity provider.
+
 ## [1.0.0-rc.1] - 2026-12-31
 
 The first release candidate for 1.0. Coming from 0.x, read **Documentation → Upgrading to 1.0**

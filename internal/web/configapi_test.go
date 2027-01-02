@@ -57,8 +57,8 @@ func newAPIEnvWith(t *testing.T, cfg string) *apiEnv {
 		t.Fatal(p)
 	}
 	users, _ := auth.Open(data)
-	users.Create(auth.User{Username: "root", Role: auth.RoleAdmin}, "a-long-password-1")
-	users.Create(auth.User{Username: "watcher", Role: auth.RoleViewer}, "a-long-password-2")
+	users.Create(auth.User{Username: "root", Email: "root@example.com", Role: auth.RoleAdmin}, "a-long-password-1")
+	users.Create(auth.User{Username: "watcher", Email: "watcher@example.com", Role: auth.RoleViewer}, "a-long-password-2")
 	adm, _, err := users.CreateToken("root", "ansible", 0)
 	if err != nil {
 		t.Fatal(err)

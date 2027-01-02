@@ -9,6 +9,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"net/mail"
 	"os"
 	"path/filepath"
 	"regexp"
@@ -189,8 +190,48 @@ func ValidatePassword(pw string) error {
 	return nil
 }
 
-// Create adds a new user.
+// ErrEmailRequired is returned when a user is saved without an email.
+var ErrEmailRequired = errors.New("an email address is required: IANN sends alerts and password resets to it")
+
+// ValidateEmail checks a user's email address and returns it trimmed. An
+// empty address is ErrEmailRequired.
+func ValidateEmail(email string) (string, error) {
+	email = strings.TrimSpace(email)
+	if email == "" {
+		return "", ErrEmailRequired
+	}
+	a, err := mail.ParseAddress(email)
+	if err != nil || a.Address != email || a.Name != "" {
+		return "", fmt.Errorf("%q is not an email address (like alice@example.com)", email)
+	}
+	return email, nil
+}
+
+// Create adds a new user. It needs an email address.
 func (s *Store) Create(u User, password string) error {
+	e, err := ValidateEmail(u.Email)
+	if err != nil {
+		return err
+	}
+	u.Email = e
+	return s.create(u, password)
+}
+
+// CreateFirstAdmin creates the admin account IANN makes on its first
+// start, when nobody is there to give an email address: email may be
+// empty (the Users page asks for one).
+func (s *Store) CreateFirstAdmin(u User, password string) error {
+	if u.Email != "" {
+		e, err := ValidateEmail(u.Email)
+		if err != nil {
+			return err
+		}
+		u.Email = e
+	}
+	return s.create(u, password)
+}
+
+func (s *Store) create(u User, password string) error {
 	if !usernameRe.MatchString(u.Username) {
 		return errors.New("username may contain letters, digits, '.', '_', '@', '-'")
 	}

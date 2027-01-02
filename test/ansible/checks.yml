@@ -148,6 +148,7 @@
     - name: Check mode creates no user
       iann.iann.user:
         name: bob
+        email: bob@example.com
         password: ansible-e2e-bob-12
       check_mode: true
       register: bob_dry
@@ -171,6 +172,13 @@
       register: nopw
       ignore_errors: true
 
+    - name: A new user needs an email
+      iann.iann.user:
+        name: bob
+        password: ansible-e2e-bob-12
+      register: noemail
+      ignore_errors: true
+
     - name: Refused for the token's own account
       iann.iann.user:
         name: admin
@@ -178,8 +186,9 @@
       register: self_delete
       ignore_errors: true
 
-    - name: Both refused, and why
+    - name: All refused, and why
       ansible.builtin.assert:
         that:
           - nopw is failed and 'password is required' in nopw.msg
+          - noemail is failed and 'email is required' in noemail.msg
           - self_delete is failed and 'yourself' in self_delete.msg

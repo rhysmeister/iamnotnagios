@@ -142,7 +142,7 @@ func TestMetricsAuth(t *testing.T) {
 	if c, _ := scrape(s, "iann_bogus"); c != http.StatusUnauthorized {
 		t.Errorf("bad token: %d", c)
 	}
-	if err := users.Create(auth.User{Username: "grafana", Role: auth.RoleViewer, Environments: []string{"test"}}, "metrics-test-pw-1"); err != nil {
+	if err := users.Create(auth.User{Username: "grafana", Email: "grafana@example.com", Role: auth.RoleViewer, Environments: []string{"test"}}, "metrics-test-pw-1"); err != nil {
 		t.Fatal(err)
 	}
 	tok, _, err := users.CreateToken("grafana", "prometheus", 0)
