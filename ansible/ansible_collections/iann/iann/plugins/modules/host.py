@@ -98,6 +98,10 @@ options:
         description:
           - "Environment variable with a password (key login is preferred)"
         type: str
+      via:
+        description:
+          - "Jump host: an ssh host's name, or [user@]address[:port] (see Connections)"
+        type: str
   docker:
     description:
       - "Docker settings (below); implies connection: docker"
@@ -115,8 +119,13 @@ options:
         type: str
       socket:
         description:
-          - "Docker API: unix:///path or tcp://host:port"
+          - "Docker API: unix:///path or tcp://host:port. With via: on the via host (default
+            unix:///var/run/docker.sock)"
           - "IANN's default: docker.socket."
+        type: str
+      via:
+        description:
+          - "Reach the Docker API through this SSH host: a host's name, or [user@]address[:port]"
         type: str
   kubectl:
     description:
@@ -151,6 +160,10 @@ options:
         description:
           - "kubeconfig file"
           - "IANN's default: kubectl.kubeconfig."
+        type: str
+      via:
+        description:
+          - "Reach the API server through this SSH host: a host's name, or [user@]address[:port]"
         type: str
   winrm:
     description:
@@ -255,11 +268,13 @@ FIELDS = dict(
         port=dict(type="int"),
         key_file=dict(type="str"),
         password_env=dict(type="str", no_log=True),
+        via=dict(type="str"),
     )),
     docker=dict(type="dict", options=dict(
         container=dict(type="str"),
         user=dict(type="str"),
         socket=dict(type="str"),
+        via=dict(type="str"),
     )),
     kubectl=dict(type="dict", options=dict(
         pod=dict(type="str"),
@@ -268,6 +283,7 @@ FIELDS = dict(
         cluster=dict(type="str"),
         context=dict(type="str"),
         kubeconfig=dict(type="str"),
+        via=dict(type="str"),
     )),
     winrm=dict(type="dict", options=dict(
         user=dict(type="str"),

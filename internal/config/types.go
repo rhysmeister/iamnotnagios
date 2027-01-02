@@ -288,12 +288,14 @@ type HostSSH struct {
 	Port        int    `yaml:"port"`
 	KeyFile     string `yaml:"key_file"`
 	PasswordEnv string `yaml:"password_env"`
+	Via         string `yaml:"via"` // jump host: an ssh host's name, or [user@]address[:port]
 }
 
 type HostDocker struct {
 	Container string `yaml:"container"` // default: the host's address
 	User      string `yaml:"user"`      // user in the container (docker exec --user)
-	Socket    string `yaml:"socket"`
+	Socket    string `yaml:"socket"`    // with via: the socket on the via host
+	Via       string `yaml:"via"`       // reach the Docker API through this SSH host
 }
 
 type HostKubectl struct {
@@ -303,6 +305,7 @@ type HostKubectl struct {
 	Cluster    string `yaml:"cluster"` // a kubernetes[] entry: use its kubeconfig and context
 	Context    string `yaml:"context"`
 	Kubeconfig string `yaml:"kubeconfig"`
+	Via        string `yaml:"via"` // reach the API server through this SSH host
 }
 
 type HostWinRM struct {

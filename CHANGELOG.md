@@ -8,6 +8,17 @@ user-visible change. Before tagging a release, move them under a heading
 
 ## [Unreleased]
 
+### Added
+
+- **Jump hosts:** `via:` in a host's `ssh:`, `docker:` or `kubectl:` block reaches it through
+  an SSH host that can, naming another host (its user, key and approved host key, and its own
+  `via`, so jump hosts chain) or `[user@]address[:port]`.
+  - `ssh`: like `ssh -J`; the host's own key is checked, and Install key works through it.
+  - `docker`: the Docker API socket on the via host, tunnelled through SSH: no TCP port to open.
+  - `kubectl`: kubectl on the IANN server reaches the API server through a SOCKS5 proxy over SSH,
+    password-protected so only IANN's kubectl can use it. The kubeconfig needs no change.
+  - **Test connection** checks each step: the jump host, then the target from there.
+
 ## [1.0.0-rc.1] - 2026-12-31
 
 The first release candidate for 1.0. Coming from 0.x, read **Documentation → Upgrading to 1.0**

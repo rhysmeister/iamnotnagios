@@ -14,7 +14,7 @@
 'use strict';
 
 (function () {
-  const DOCS_UPDATED = '2026-12-31';
+  const DOCS_UPDATED = '2027-01-02';
 
   // ───────────────────────────────────────────── diagram helpers
   const C = { acc: 'var(--accent)', vio: 'var(--accent2)', ok: 'var(--ok)', warn: 'var(--warn)', crit: 'var(--crit)', unk: 'var(--unk)', mute: 'var(--pend)', pink: 'var(--pink)' };
@@ -210,6 +210,18 @@
     ${line(580, 55, 688, 55, { col: 'ok' })}${line(580, 143, 688, 143, { col: 'ok' })}${line(580, 231, 688, 231, { col: 'ok' })}
     ${line(580, 319, 688, 319, { col: 'vio' })}${line(580, 407, 688, 407, { dashed: true })}`,
   'A host\'s connection decides how IANN reaches it. A block (ssh:, docker:, kubectl:, winrm:) implies its type; defaults.connection covers hosts with none.');
+
+  const dVia = svg(960, 320, `
+    ${box(20, 115, 180, 90, 'IANN', ['SSH connection pool', 'SOCKS5 proxy (kubectl)'], C.acc, { glow: true })}
+    ${box(350, 115, 210, 90, 'Jump host (via)', ['sshd · TCP forwarding', 'IANN\'s key · its host key'], C.vio)}
+    ${line(200, 160, 348, 160, { col: 'vio', flow: true, label: 'one SSH connection', lx: 274, ly: 150 })}
+    ${box(680, 20, 260, 76, 'Host (ssh.via)', ['IANN logs in to it through the', 'tunnel · its own host key'], C.ok)}
+    ${box(680, 122, 260, 76, 'Docker API (docker.via)', ['/var/run/docker.sock', 'on the jump host'], C.ok)}
+    ${box(680, 224, 260, 76, 'API server (kubectl.via)', ['TLS from kubectl to the server', 'kubeconfig stays on IANN'], C.ok)}
+    ${arrow('M560 140 C620 140 620 58 678 58', { col: 'ok', flow: true })}
+    ${line(560, 160, 678, 160, { col: 'ok', flow: true })}
+    ${arrow('M560 180 C620 180 620 262 678 262', { col: 'ok', flow: true })}`,
+  'With via, IANN keeps one SSH connection to the jump host and opens each host, Docker socket or API server from there. Names and addresses are looked up on the jump host.');
 
   const lanes = [['Operator', 120], ['IANN', 480], ['Host', 840]];
   const msg = (y, from, to, t, col, dashed) => { const a = lanes[from][1]; const b = lanes[to][1]; return line(a + (b > a ? 6 : -6), y, b + (b > a ? -8 : 8), y, { col, dashed, label: t, lx: (a + b) / 2, ly: y - 8 }); };
@@ -796,13 +808,40 @@ hosts:
     connection: local        # checks run on the IANN server
 `)}
       ${table(['Type', 'Runs', 'Needs on the IANN server', 'Settings (host block, or the global section)'], [
-        ['<code>ssh</code>', '<code>/bin/sh</code> on the host', 'network access to sshd', 'user, port, key_file, password_env. See <a href="#/docs/ssh">SSH &amp; host keys</a>.'],
-        ['<code>docker</code>', '<code>/bin/sh -c</code> in the container, like <code>docker exec</code>', 'the Docker API socket (no docker CLI)', '<code>container</code> (default: the host\'s address), <code>user</code>, <code>socket</code> (<code>unix:///var/run/docker.sock</code> or <code>$DOCKER_HOST</code>; <code>tcp://host:2375</code>)'],
-        ['<code>kubectl</code>', '<code>/bin/sh -c</code> in the pod, with <code>kubectl exec</code>', 'kubectl, and credentials that may <code>create pods/exec</code>', '<code>pod</code> (default: the host\'s address), <code>namespace</code> (default), <code>container</code>, <code>context</code>, <code>kubeconfig</code>, or <code>cluster</code> to reuse a <code>kubernetes:</code> entry\'s kubeconfig and context. Global: also <code>binary</code>.'],
+        ['<code>ssh</code>', '<code>/bin/sh</code> on the host', 'network access to sshd (or to a jump host)', 'user, port, key_file, password_env, <code>via</code>. See <a href="#/docs/ssh">SSH &amp; host keys</a>.'],
+        ['<code>docker</code>', '<code>/bin/sh -c</code> in the container, like <code>docker exec</code>', 'the Docker API socket (no docker CLI)', '<code>container</code> (default: the host\'s address), <code>user</code>, <code>socket</code> (<code>unix:///var/run/docker.sock</code> or <code>$DOCKER_HOST</code>; <code>tcp://host:2375</code>), <code>via</code>'],
+        ['<code>kubectl</code>', '<code>/bin/sh -c</code> in the pod, with <code>kubectl exec</code>', 'kubectl, and credentials that may <code>create pods/exec</code>', '<code>pod</code> (default: the host\'s address), <code>namespace</code> (default), <code>container</code>, <code>context</code>, <code>kubeconfig</code>, or <code>cluster</code> to reuse a <code>kubernetes:</code> entry\'s kubeconfig and context. Global: also <code>binary</code>., <code>via</code>'],
         ['<code>winrm</code>', 'PowerShell on a Windows host', 'network access to WinRM (5985, or 5986 with HTTPS)', '<code>user</code> (user, <code>DOMAIN\\user</code> or <code>user@domain</code>), <code>password_env</code>, <code>port</code>, <code>https</code>, <code>insecure</code>, <code>auth</code> (ntlm or basic). Global: also <code>ca_file</code>, <code>connect_timeout</code>.'],
         ['<code>local</code>', 'the IANN server\'s shell', '', 'none'],
       ])}
       <p>Every type runs the same checks: shell commands and Nagios plugins, and the <a href="#/docs/execution">host builtins</a>. Docker and kubectl need a shell in the container, so distroless and scratch images can only be checked from outside (<code>tcp</code>, <code>http</code>). The <code>connection</code> builtin logs in and runs a trivial command, whatever the type. <code>ssh</code> is another name for it. <b>Test connection</b> on a host's page goes through it step by step, and says which step fails and why.</p>
+      <h3>Through a jump host (via)</h3>
+      <p>Hosts, containers and clusters that the IANN server can't reach directly can be reached <b>through an SSH host that can</b>: a bastion, or the Docker host itself. Give the <code>ssh:</code>, <code>docker:</code> or <code>kubectl:</code> block <code>via:</code>.</p>
+      ${dVia}
+      <ul>
+        <li><code>via</code> names another host in the configuration that IANN reaches with <code>ssh</code>: its user, port, key and approved host key are used, and its own <code>via</code> too, so jump hosts can be chained. Or it is an address, <code>[user@]address[:port]</code>, reached with the global <code>ssh:</code> settings.</li>
+        <li><b>ssh</b>, like <code>ssh -J</code>: IANN logs in to the host through the jump host, with the host's own user and key, and checks the host's own key. The host's address is looked up from the jump host.</li>
+        <li><b>docker</b>: the Docker API on the jump host, through SSH. Nothing needs to listen on a TCP port. <code>socket</code> is then the socket on the jump host (default <code>unix:///var/run/docker.sock</code>), and the jump host's SSH user must be allowed to use it (the <code>docker</code> group).</li>
+        <li><b>kubectl</b>: kubectl still runs on the IANN server with its kubeconfig, and reaches the API server through the jump host. IANN gives it a SOCKS5 proxy on 127.0.0.1 with a random password, so no other program can use the tunnel. TLS is end to end, so the kubeconfig needs no change, and the server's name is looked up on the jump host.</li>
+        <li>The jump host's sshd must allow forwarding: <code>AllowTcpForwarding</code> (ssh, kubectl, and docker on <code>tcp://</code>) and <code>AllowStreamLocalForwarding</code> (docker on a socket). Both are on by default.</li>
+        <li>One SSH connection to the jump host carries every tunnel, and stays open while any of them is in use. <b>Test connection</b> checks each step: the jump host, then the target from there.</li>
+      </ul>
+      ${code(`
+ssh: { user: iann }
+hosts:
+  - name: bastion
+    address: bastion.example.com
+    ssh: { user: jump }
+  - name: db01
+    address: 10.20.0.5          # as the bastion sees it
+    ssh: { via: bastion }
+    profiles: [linux]
+  - name: shop-api
+    docker: { container: api, via: "ops@docker02.example.com" }   # docker02's own Docker
+    profiles: [linux]
+  - name: orders-0
+    kubectl: { pod: orders-0, namespace: shop, via: bastion }     # a private API server
+`)}
       <h3>Windows</h3>
       <p>On a <code>winrm</code> host, command lines run in <b>PowerShell</b> (5.1 or later), and the Linux builtins (<code>cpu</code>, <code>disk</code>…) are an error: use the <code>win_*</code> builtins, or the built-in <b><code>windows</code> profile</b>. It gives <code>cpu</code>, <code>memory</code>, <code>disk</code>, <code>uptime</code> and <code>services</code> (automatic services that are stopped). The built-in service group <code>windows-default</code> holds them on every host with the profile. The builtins read CIM classes, not performance counter names, so they work on Windows in any language. They also run locally when IANN itself runs on Windows.</p>
       <p>A fresh Windows has WinRM on HTTP after <code>winrm quickconfig</code>. IANN then uses NTLM, which encrypts every message, as Windows requires. Use HTTPS (<code>https: true</code>, with <code>ca_file</code> or <code>insecure</code> for a self-signed certificate) to also use <code>auth: basic</code>. Kerberos and CredSSP are not supported, and neither is channel binding (<code>CbtHardeningLevel: Strict</code>) over HTTPS. A local account other than the built-in Administrator needs <code>LocalAccountTokenFilterPolicy=1</code>, or membership of <i>Remote Management Users</i>. The host check <code>host-alive</code> pings, and Windows Firewall drops ping by default: allow it, or set the host's <code>check</code> to <code>connection</code>.</p>
@@ -812,7 +851,7 @@ hosts:
       <ol class="doc-steps">
         <li>Give a host an <code>ssh:</code> block (or <code>connection: ssh</code>, or set <code>defaults: { connection: ssh }</code> for every host; see <a href="#/docs/connections">Connections</a>). Or let <a href="#/docs/add-hosts">the host wizard</a> do steps 1 and 2 for you.</li>
         <li>Install IANN's key: <b>SSH &amp; Keys → Install key</b>, or <code>iann ssh-install HOST</code>. You enter the password once; it is never stored.</li>
-        <li>Click <b>Test</b>. It checks DNS → TCP → login → command, and tells you exactly which step failed and why.</li>
+        <li>Click <b>Test</b>. It checks DNS → TCP → login → command (through a jump host: jump host → TCP from there → login → command), and tells you exactly which step failed and why.</li>
       </ol>
       ${table(['host_key_policy', 'New host', 'Changed key'], [
         ['<code>tofu</code> (default)', 'trusted automatically', 'blocked until approved in the UI'],
@@ -821,7 +860,8 @@ hosts:
         ['<code>insecure</code>', 'not verified', 'not verified (labs only)'],
       ])}
       ${callout('warn', '⚠ A changed host key may mean the host was rebuilt, or that someone is intercepting traffic. Compare the fingerprint with <code>ssh-keygen -lf /etc/ssh/ssh_host_ed25519_key.pub</code> on the host before you approve it.')}
-      <p>Authentication tries, in order: the host's or global <code>key_file</code>, IANN's own key, ssh-agent keys, and a password from <code>password_env</code>. Connections are pooled and reused: IANN keeps <b>one connection per host</b> and runs up to 8 checks on it at once, as separate sessions. Checks that start together on a host with no connection yet (after a restart, or a host just added) wait for one handshake, so sshd's <code>MaxStartups</code> never drops them. If the host refuses a session (<code>MaxSessions</code>, default 10, can briefly count sessions that have just ended), IANN waits and tries again on the same connection.</p>` },
+      <p>Authentication tries, in order: the host's or global <code>key_file</code>, IANN's own key, ssh-agent keys, and a password from <code>password_env</code>. Connections are pooled and reused: IANN keeps <b>one connection per host</b> and runs up to 8 checks on it at once, as separate sessions. Checks that start together on a host with no connection yet (after a restart, or a host just added) wait for one handshake, so sshd's <code>MaxStartups</code> never drops them. If the host refuses a session (<code>MaxSessions</code>, default 10, can briefly count sessions that have just ended), IANN waits and tries again on the same connection.</p>
+      <p><b>Through a jump host</b> (<code>ssh: { via: bastion }</code>, see <a href="#/docs/connections">Connections</a>), both host keys are checked: the jump host's, then the host's own, under its address as the jump host sees it. Install key and Test work the same way; the password is only ever sent to the host, never to the jump host, which IANN logs in to with its key.</p>` },
     { id: 'add-hosts', title: 'Adding hosts', html: `
       <p class="lead">The host wizard (<b>Hosts → Add hosts</b>, admins) takes you from a list of hosts to monitored hosts in about a minute. It reaches them through a <a href="#/docs/connections">connection</a>: <b>SSH</b> (the default), <b>Docker</b> containers, Kubernetes pods with <b>kubectl</b>, or Windows over <b>WinRM</b>. It reads what each host is and which TCP ports it listens on, works out which of those ports IANN can reach and what they speak, and suggests checks. When you confirm, it makes sure IANN can still reach each host (for SSH: installs IANN's key and proves it can log in <b>without a password</b>) and starts monitoring. Nothing else is installed on the host.</p>
       ${dRegister}
@@ -1728,9 +1768,9 @@ curl -s -H "Authorization: Bearer $IANN_TOKEN" \\
       <h3>defaults</h3>${ref([['interval', 'duration', '60s', 'Normal check interval'], ['retry_interval', 'duration', '15s', 'Interval while SOFT'], ['max_attempts', 'int', '3', 'Failures before HARD'], ['timeout', 'duration', '30s', 'Per-check timeout'], ['environment', 'string', 'prod (starter) / default', 'For objects that don\'t name one'], ['host_check', 'string', 'host-alive', 'Check for hosts; "none" disables it'], ['connection', 'enum', 'local', 'Connection of hosts that name none and have no connection block: ssh | docker | kubectl | winrm | local (see Connections)'], ['flap_detection', 'bool', 'true', 'Pause the alerts of checks whose results keep changing state (see Flapping)'], ['flap_threshold_high', '%', '20', 'Share of state changes in the last 21 results that starts flapping'], ['flap_threshold_low', '%', '5', 'Share below which flapping stops; lower than flap_threshold_high']])}
       <h3>ssh</h3>${ref([['user', 'string', 'iann', 'Default SSH user'], ['port', 'int', '22', ''], ['key_file', 'path', '', 'Extra private key'], ['password_env', 'string', '', 'Env var holding a password'], ['use_agent', 'bool', 'true', 'Use ssh-agent keys'], ['host_key_policy', 'enum', 'tofu', 'tofu | prompt | strict | insecure'], ['enable_for_all_hosts', 'bool', 'false', 'Deprecated: use defaults.connection: ssh'], ['connect_timeout', 'duration', '10s', '']])}
       <h3>hosts[]</h3>${ref([['name', 'string', '', 'Unique; letters, digits, . _ - (no /)'], ['address', 'string', 'name', 'IP or DNS name'], ['environment', 'string', 'defaults', 'Environment the host and its checks belong to'], ['groups', 'list', '', 'Host groups (created if undeclared)'], ['parents', 'list', '', 'Hosts this one is reached through (router, switch, hypervisor). When all are down it is unreachable and does not alert. See Dependencies'], ['check', 'string', 'host-alive', 'Check/command, or "none"'], ['connection', 'enum', 'its block\'s type, else defaults.connection, else local', 'How IANN reaches the host: ssh | docker | kubectl | winrm | local (see Connections)'], ['ssh', 'map', '', 'SSH settings (below); implies connection: ssh'], ['docker', 'map', '', 'Docker settings (below); implies connection: docker'], ['kubectl', 'map', '', 'kubectl settings (below); implies connection: kubectl'], ['winrm', 'map', '', 'WinRM settings (below); implies connection: winrm'], ['profiles', 'list', '', 'Service bundles to add, e.g. [linux]'], ['vars', 'map', '', 'Custom macros'], ['tags, description, notes, notes_url', '', '', 'Shown in the UI; notes_url becomes a Runbook button']])}
-      <h3>hosts[].ssh</h3>${ref([['enabled', 'bool', 'true with an ssh block', 'false: run this host\'s checks locally even though defaults.connection is ssh'], ['user', 'string', 'ssh.user', 'SSH login user'], ['port', 'int', '22', 'SSH port'], ['key_file', 'path', 'IANN\'s key', 'Private key for this host'], ['password_env', 'string', '', 'Environment variable with a password (key login is preferred)']])}
-      <h3>hosts[].docker</h3>${ref([['container', 'string', 'the host\'s address', 'Container name or ID'], ['user', 'string', 'the image\'s', 'User to run as in the container'], ['socket', 'string', 'docker.socket', 'Docker API: unix:///path or tcp://host:port']])}
-      <h3>hosts[].kubectl</h3>${ref([['pod', 'string', 'the host\'s address', 'Pod name'], ['namespace', 'string', 'kubectl.namespace', 'Namespace of the pod'], ['container', 'string', 'the pod\'s default', 'Container in the pod'], ['cluster', 'string', '', 'A kubernetes[] entry whose kubeconfig and context to use'], ['context', 'string', 'kubectl.context', 'kubeconfig context'], ['kubeconfig', 'path', 'kubectl.kubeconfig', 'kubeconfig file']])}
+      <h3>hosts[].ssh</h3>${ref([['enabled', 'bool', 'true with an ssh block', 'false: run this host\'s checks locally even though defaults.connection is ssh'], ['user', 'string', 'ssh.user', 'SSH login user'], ['port', 'int', '22', 'SSH port'], ['key_file', 'path', 'IANN\'s key', 'Private key for this host'], ['password_env', 'string', '', 'Environment variable with a password (key login is preferred)'], ['via', 'string', '', 'Jump host: an ssh host\'s name, or [user@]address[:port] (see Connections)']])}
+      <h3>hosts[].docker</h3>${ref([['container', 'string', 'the host\'s address', 'Container name or ID'], ['user', 'string', 'the image\'s', 'User to run as in the container'], ['socket', 'string', 'docker.socket', 'Docker API: unix:///path or tcp://host:port. With via: on the via host (default unix:///var/run/docker.sock)'], ['via', 'string', '', 'Reach the Docker API through this SSH host: a host\'s name, or [user@]address[:port]']])}
+      <h3>hosts[].kubectl</h3>${ref([['pod', 'string', 'the host\'s address', 'Pod name'], ['namespace', 'string', 'kubectl.namespace', 'Namespace of the pod'], ['container', 'string', 'the pod\'s default', 'Container in the pod'], ['cluster', 'string', '', 'A kubernetes[] entry whose kubeconfig and context to use'], ['context', 'string', 'kubectl.context', 'kubeconfig context'], ['kubeconfig', 'path', 'kubectl.kubeconfig', 'kubeconfig file'], ['via', 'string', '', 'Reach the API server through this SSH host: a host\'s name, or [user@]address[:port]']])}
       <h3>hosts[].winrm</h3>${ref([['user', 'string', 'winrm.user', 'user, DOMAIN\\user or user@domain'], ['password_env', 'string', 'winrm.password_env', 'Environment variable with the password'], ['port', 'int', '5985 / 5986 with https', 'WinRM port'], ['https', 'bool', 'winrm.https', 'Use the HTTPS listener'], ['insecure', 'bool', 'winrm.insecure', 'HTTPS: don\'t verify the certificate'], ['auth', 'enum', 'winrm.auth', 'ntlm | basic']])}
       <h3>docker</h3>${ref([['socket', 'string', 'unix:///var/run/docker.sock or $DOCKER_HOST', 'Docker API of the docker connection']])}
       <h3>kubectl</h3>${ref([['binary', 'path', 'kubectl', 'kubectl to run'], ['kubeconfig', 'path', 'kubectl\'s own', 'Default kubeconfig'], ['context', 'string', 'current context', 'Default context'], ['namespace', 'string', 'default', 'Default namespace']])}
